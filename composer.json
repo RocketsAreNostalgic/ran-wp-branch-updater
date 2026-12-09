@@ -45,6 +45,7 @@
     "test:screening": "@php tests/failure-detail-screening.php",
     "test:reasons": "@php tests/failure-reasons.php",
     "test:reasons-wordpress": "@php tests/failure-reasons-wordpress.php",
+    "test:chrooted-filesystem": "@php tests/chrooted-wp-filesystem.php",
     "standards": "phpcs --standard=.phpcs.xml -s && phpcs --standard=.phpcs-cli-compat.xml -s",
     "standards:fix": "bash -c 'for ruleset in .phpcs.xml .phpcs-cli-compat.xml; do phpcbf --standard=\"$ruleset\" --report=summary; result=$?; if [ \"$result\" -gt 1 ]; then exit \"$result\"; fi; done'",
     "analyze": [
@@ -74,6 +75,7 @@
       "@test:screening",
       "@test:reasons",
       "@test:reasons-wordpress",
+      "@test:chrooted-filesystem",
       "@test:release-control"
     ],
     "test:naming": "@php tests/naming-enforcement.php",
