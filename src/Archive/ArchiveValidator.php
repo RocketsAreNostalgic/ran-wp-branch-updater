@@ -44,6 +44,7 @@ final class ArchiveValidator {
 	public const CODE_PACKAGE_DIRECTORY_MISSING = 1025;
 	public const CODE_THEME_IDENTITY_MISMATCH   = 1026;
 	public const CODE_FILE_PARENT_COLLISION     = 1027;
+	public const CODE_PACKAGE_TYPE_MISMATCH     = 1028;
 	private const MAX_HEADER_VALUE_BYTES        = 500;
 	/** Stable grouping of the numeric causes into the closed FailureReason set. */
 	private const REASONS = array(
@@ -75,6 +76,7 @@ final class ArchiveValidator {
 		self::CODE_PLUGIN_MISSING            => FailureReason::PLUGIN_MISSING,
 		self::CODE_THEME_MISSING             => FailureReason::THEME_MISSING,
 		self::CODE_MULTIPLE_PLUGINS          => FailureReason::MULTIPLE_PLUGINS,
+		self::CODE_PACKAGE_TYPE_MISMATCH     => FailureReason::PACKAGE_TYPE_MISMATCH,
 	);
 
 	/** @return array{expanded:int,expected_version:string} */
@@ -294,9 +296,18 @@ final class ArchiveValidator {
 		if ( 'theme' === $d->package_type ) {
 			$style = $files[ $prefix . '/style.css' ] ?? null;
 			if ( null === $style ) {
+				if ( $this->has_plugin_header( $zip, $files, $prefix ) ) {
+					$this->fail( self::CODE_PACKAGE_TYPE_MISMATCH, 'The archive contains a plugin instead of the expected theme.' );
+				}
 				$this->fail( self::CODE_THEME_MISSING, 'The archive does not contain the expected theme.' );
 			}
 			$headers = $this->read_headers( $zip, $style['index'], 'Theme Name' );
+			if ( null === $headers ) {
+				if ( $this->has_plugin_header( $zip, $files, $prefix ) ) {
+					$this->fail( self::CODE_PACKAGE_TYPE_MISMATCH, 'The archive contains a plugin instead of the expected theme.' );
+				}
+				$this->fail( self::CODE_HEADER_MISSING, 'The package header is missing.', 'Theme Name' );
+			}
 			$this->assert_compatibility( $headers, $wordpress_version, $php_version );
 			return $this->version( $headers );
 		}
@@ -304,13 +315,16 @@ final class ArchiveValidator {
 		foreach ( $files as $name => $entry ) {
 			$relative = substr( $name, strlen( $prefix ) + 1 );
 			if ( ! str_contains( $relative, '/' ) && str_ends_with( $relative, '.php' ) ) {
-				$headers = $this->read_headers( $zip, $entry['index'], 'Plugin Name', false );
+				$headers = $this->read_headers( $zip, $entry['index'], 'Plugin Name' );
 				if ( null !== $headers ) {
 					$candidates[ $relative ] = $headers;
 				}
 			}
 		}
 		if ( 0 === count( $candidates ) ) {
+			if ( $this->has_theme_header( $zip, $files, $prefix ) ) {
+				$this->fail( self::CODE_PACKAGE_TYPE_MISMATCH, 'The archive contains a theme instead of the expected plugin.' );
+			}
 			$this->fail( self::CODE_PLUGIN_MISSING, 'The archive does not contain the expected plugin.' );
 		}
 		if ( 1 < count( $candidates ) ) {
@@ -325,8 +339,45 @@ final class ArchiveValidator {
 		$this->assert_compatibility( $headers, $wordpress_version, $php_version );
 		return $this->version( $headers );
 	}
-	/** @return ($required_file is true ? array<string,string> : array<string,string>|null) */
-	private function read_headers( ZipArchive $zip, int $index, string $required, bool $required_file = true ): ?array {
+	/** @param array<string,array{index:int,directory:bool}> $files */
+	private function has_theme_header( ZipArchive $zip, array $files, string $prefix ): bool {
+		$style = $files[ $prefix . '/style.css' ] ?? null;
+		return null !== $style && $this->has_named_header( $zip, $style['index'], 'Theme Name' );
+	}
+	/** @param array<string,array{index:int,directory:bool}> $files */
+	private function has_plugin_header( ZipArchive $zip, array $files, string $prefix ): bool {
+		foreach ( $files as $name => $entry ) {
+			$relative = substr( $name, strlen( $prefix ) + 1 );
+			if ( ! str_contains( $relative, '/' ) && str_ends_with( $relative, '.php' ) && $this->has_named_header( $zip, $entry['index'], 'Plugin Name' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+	private function has_named_header( ZipArchive $zip, int $index, string $header ): bool {
+		$contents = $zip->getFromIndex( $index, WordPressHeaders::MAX_BYTES, ZipArchive::FL_UNCHANGED );
+		if ( false === $contents ) {
+			return false;
+		}
+		$parsed = WordPressHeaders::parse(
+			strtr(
+				$contents,
+				array(
+					"\v" => "\x01",
+					"\f" => "\x01",
+				)
+			),
+			array( $header => $header )
+		);
+		$values = $parsed[ $header ] ?? array();
+		if ( 1 !== count( $values ) ) {
+			return false;
+		}
+		$value = $values[0];
+		return '' !== $value && strlen( $value ) <= self::MAX_HEADER_VALUE_BYTES && 0 === preg_match( '/[\p{Cc}\p{Cf}]/u', $value );
+	}
+	/** @return array<string,string>|null */
+	private function read_headers( ZipArchive $zip, int $index, string $required ): ?array {
 		$contents = $zip->getFromIndex( $index, WordPressHeaders::MAX_BYTES, ZipArchive::FL_UNCHANGED );
 		if ( false === $contents ) {
 			$this->fail( self::CODE_HEADER_UNREADABLE, 'The package header cannot be read.', $required );
@@ -360,9 +411,6 @@ final class ArchiveValidator {
 			}
 			$headers[ $header ] = $value;
 			if ( $required === $header && '' === $value ) {
-				if ( $required_file ) {
-					$this->fail( self::CODE_HEADER_MISSING, 'The package header is missing.', $required );
-				}
 				return null;
 			}
 		}

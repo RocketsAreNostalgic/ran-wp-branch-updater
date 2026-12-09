@@ -43,6 +43,7 @@ enum FailureReason: string {
 	case PLUGIN_MISSING          = 'plugin_missing';
 	case THEME_MISSING           = 'theme_missing';
 	case MULTIPLE_PLUGINS        = 'multiple_plugins';
+	case PACKAGE_TYPE_MISMATCH   = 'package_type_mismatch';
 	// Preflight.
 	case PREFLIGHT_MULTISITE             = 'preflight_multisite';
 	case PREFLIGHT_FILE_MODS_DISABLED    = 'preflight_file_mods_disabled';
