@@ -245,7 +245,7 @@ class WordPressCorePackageExecutor {
 				return self::invalid_package_source( 'source_invalid' );
 			}
 			global $wp_filesystem;
-			if ( $wp_filesystem instanceof \WP_Filesystem_Base && is_string( $wp_filesystem->method ) && '' !== $wp_filesystem->method && 'direct' !== $wp_filesystem->method ) {
+			if ( $wp_filesystem instanceof \WP_Filesystem_Base && is_string( $wp_filesystem->method ) && '' !== $wp_filesystem->method && 'direct' !== $wp_filesystem->method && ! self::is_local_remote_source( $source, $remote_source ) ) {
 				return self::select_remote_source( $wp_filesystem, $source, $remote_source, $slug, $subdirectory );
 			}
 			$source_root = realpath( $source );
@@ -283,6 +283,24 @@ class WordPressCorePackageExecutor {
 			}
 			return trailingslashit( $destination );
 		};
+	}
+
+	/**
+	 * Keep unjailed non-direct transports (such as unjailed ssh2 or FTP) on the
+	 * local realpath()/is_link() path whenever the working directory and source
+	 * exist on the local filesystem.
+	 */
+	private static function is_local_remote_source( string $source, string $remote_source ): bool {
+		$normalized_remote = self::normalize_remote_path( $remote_source );
+		if ( null === $normalized_remote || '/' === $normalized_remote || ! str_starts_with( $normalized_remote, '/' ) ) {
+			return false;
+		}
+		$remote_root = realpath( $remote_source );
+		if ( false === $remote_root || ! is_dir( $remote_root ) ) {
+			return false;
+		}
+		$trimmed_source = rtrim( $source, '/\\' );
+		return file_exists( $source ) || ( '' !== $trimmed_source && is_link( $trimmed_source ) );
 	}
 
 	private static function select_remote_source( \WP_Filesystem_Base $filesystem, string $source, string $remote_source, string $slug, ?string $subdirectory ): string|WP_Error {
@@ -371,8 +389,12 @@ class WordPressCorePackageExecutor {
 	}
 
 	/**
-	 * Walk each remote directory segment through dirlist() so symlinks, files,
-	 * missing entries, and transports that omit entry types all fail closed.
+	 * Walk each remote directory segment through dirlist() so files, missing
+	 * entries, transports that omit entry types, and symlinks reported as
+	 * type 'l' (ftpext/ftpsockets) all fail closed. WordPress Core's
+	 * WP_Filesystem_SSH2::dirlist() follows symlinks via is_dir() and only
+	 * emits 'd'/'f'; unjailed ssh2 sites remain on the local realpath()/is_link()
+	 * path via is_local_remote_source().
 	 *
 	 * @param list<string> $segments
 	 */

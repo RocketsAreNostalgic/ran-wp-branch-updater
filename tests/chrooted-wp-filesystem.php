@@ -359,25 +359,59 @@ foreach ( array( '../escape', 'packages/../escape', 'packages/./plugin', 'packag
 	$assert_error( $run_filter( $traversal_fs, 'demo', $bad_subdir, '/wp-content/upgrade/work/repo', '/wp-content/upgrade/work' ), 'subdirectory_missing', 'bad subdirectory: ' . $bad_subdir );
 }
 
-// 6. Reject symlinks (type => 'l') and files (type => 'f') on source, intermediate source, intermediate/leaf subdirectory, and destination.
-$symlink_source_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
-	'ssh2',
-	array(
-		'/work'      => 'd',
-		'/work/repo' => 'l',
-	)
-);
-$assert_error( $run_filter( $symlink_source_fs, 'demo', null, '/work/repo', '/work' ), 'source_invalid', 'symlink source' );
+// 6. Reject symlinks (type => 'l' on ftpext/ftpsockets) and files (type => 'f') on source, intermediate source, intermediate/leaf subdirectory, and destination.
+foreach ( array( 'ftpext', 'ftpsockets' ) as $ftp_transport ) {
+	$symlink_source_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
+		$ftp_transport,
+		array(
+			'/work'      => 'd',
+			'/work/repo' => 'l',
+		)
+	);
+	$assert_error( $run_filter( $symlink_source_fs, 'demo', null, '/work/repo', '/work' ), 'source_invalid', $ftp_transport . ' symlink source' );
 
-$symlink_mid_source_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
-	'ssh2',
-	array(
-		'/work'             => 'd',
-		'/work/nested'      => 'l',
-		'/work/nested/repo' => 'd',
-	)
-);
-$assert_error( $run_filter( $symlink_mid_source_fs, 'demo', null, '/work/nested/repo', '/work' ), 'source_invalid', 'symlink intermediate source segment' );
+	$symlink_mid_source_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
+		$ftp_transport,
+		array(
+			'/work'             => 'd',
+			'/work/nested'      => 'l',
+			'/work/nested/repo' => 'd',
+		)
+	);
+	$assert_error( $run_filter( $symlink_mid_source_fs, 'demo', null, '/work/nested/repo', '/work' ), 'source_invalid', $ftp_transport . ' symlink intermediate source segment' );
+
+	$symlink_mid_subdir_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
+		$ftp_transport,
+		array(
+			'/work'                      => 'd',
+			'/work/repo'                 => 'd',
+			'/work/repo/packages'        => 'l',
+			'/work/repo/packages/plugin' => 'd',
+		)
+	);
+	$assert_error( $run_filter( $symlink_mid_subdir_fs, 'demo', 'packages/plugin', '/work/repo', '/work' ), 'subdirectory_missing', $ftp_transport . ' symlink intermediate subdirectory' );
+
+	$symlink_leaf_subdir_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
+		$ftp_transport,
+		array(
+			'/work'                      => 'd',
+			'/work/repo'                 => 'd',
+			'/work/repo/packages'        => 'd',
+			'/work/repo/packages/plugin' => 'l',
+		)
+	);
+	$assert_error( $run_filter( $symlink_leaf_subdir_fs, 'demo', 'packages/plugin', '/work/repo', '/work' ), 'subdirectory_missing', $ftp_transport . ' symlink leaf subdirectory' );
+
+	$symlink_dest_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
+		$ftp_transport,
+		array(
+			'/work'      => 'd',
+			'/work/repo' => 'd',
+			'/work/demo' => 'l',
+		)
+	);
+	$assert_error( $run_filter( $symlink_dest_fs, 'demo', null, '/work/repo', '/work' ), 'destination_exists', $ftp_transport . ' symlink destination' );
+}
 
 $file_source_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
 	'ssh2',
@@ -386,50 +420,20 @@ $file_source_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
 		'/work/repo' => 'f',
 	)
 );
-$assert_error( $run_filter( $file_source_fs, 'demo', null, '/work/repo', '/work' ), 'source_invalid', 'file source' );
+$assert_error( $run_filter( $file_source_fs, 'demo', null, '/work/repo', '/work' ), 'source_invalid', 'ssh2 file source' );
 
-$symlink_mid_subdir_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
-	'ftpext',
-	array(
-		'/work'                      => 'd',
-		'/work/repo'                 => 'd',
-		'/work/repo/packages'        => 'l',
-		'/work/repo/packages/plugin' => 'd',
-	)
-);
-$assert_error( $run_filter( $symlink_mid_subdir_fs, 'demo', 'packages/plugin', '/work/repo', '/work' ), 'subdirectory_missing', 'symlink intermediate subdirectory' );
-
-$symlink_leaf_subdir_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
-	'ftpext',
-	array(
-		'/work'                      => 'd',
-		'/work/repo'                 => 'd',
-		'/work/repo/packages'        => 'd',
-		'/work/repo/packages/plugin' => 'l',
-	)
-);
-$assert_error( $run_filter( $symlink_leaf_subdir_fs, 'demo', 'packages/plugin', '/work/repo', '/work' ), 'subdirectory_missing', 'symlink leaf subdirectory' );
-
-$file_leaf_subdir_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
-	'ftpext',
-	array(
-		'/work'                      => 'd',
-		'/work/repo'                 => 'd',
-		'/work/repo/packages'        => 'd',
-		'/work/repo/packages/plugin' => 'f',
-	)
-);
-$assert_error( $run_filter( $file_leaf_subdir_fs, 'demo', 'packages/plugin', '/work/repo', '/work' ), 'subdirectory_missing', 'file leaf subdirectory' );
-
-$symlink_dest_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
-	'ftpext',
-	array(
-		'/work'      => 'd',
-		'/work/repo' => 'd',
-		'/work/demo' => 'l',
-	)
-);
-$assert_error( $run_filter( $symlink_dest_fs, 'demo', null, '/work/repo', '/work' ), 'destination_exists', 'symlink destination' );
+foreach ( array( 'ftpext', 'ssh2' ) as $file_transport ) {
+	$file_leaf_subdir_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
+		$file_transport,
+		array(
+			'/work'                      => 'd',
+			'/work/repo'                 => 'd',
+			'/work/repo/packages'        => 'd',
+			'/work/repo/packages/plugin' => 'f',
+		)
+	);
+	$assert_error( $run_filter( $file_leaf_subdir_fs, 'demo', 'packages/plugin', '/work/repo', '/work' ), 'subdirectory_missing', $file_transport . ' file leaf subdirectory' );
+}
 
 // 7. Reject unrelated existing destination (directory, file, or nested source root sharing slug name).
 $existing_dest_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
@@ -585,6 +589,80 @@ try {
 		if ( is_dir( $temp_root . $subpath ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this fixture's empty temporary directories.
 			rmdir( $temp_root . $subpath );
+		}
+	}
+}
+
+// 12. Unjailed ssh2 (where remote_source and source exist locally) retains local realpath()/is_link() symlink guards
+// even though Core's WP_Filesystem_SSH2::dirlist() follows symlinks and reports them as type 'd'.
+$unjailed_root = rtrim( sys_get_temp_dir(), '/\\' ) . '/branch-unjailed-ssh2-' . bin2hex( random_bytes( 8 ) );
+try {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- This standalone fixture owns its isolated temporary directory.
+	mkdir( $unjailed_root . '/remote/repo/packages', 0700, true );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- This standalone fixture owns its isolated temporary directory.
+	mkdir( $unjailed_root . '/outside', 0700, true );
+	symlink( $unjailed_root . '/outside', $unjailed_root . '/remote/evil-source' );
+	symlink( $unjailed_root . '/nonexistent-target', $unjailed_root . '/remote/dangling-source' );
+	symlink( $unjailed_root . '/outside', $unjailed_root . '/remote/repo/packages/evil-sub' );
+	symlink( $unjailed_root . '/outside', $unjailed_root . '/remote/demo' );
+
+	$canonical_remote = realpath( $unjailed_root . '/remote' );
+	if ( ! is_string( $canonical_remote ) || is_numeric( $canonical_remote ) ) {
+		throw new RuntimeException( 'FAIL: unjailed ssh2 fixture remote directory must resolve locally' );
+	}
+
+	// Model Core's WP_Filesystem_SSH2::dirlist() which reports symlinks as 'd' via is_dir().
+	$ssh2_nodes = array(
+		$unjailed_root . '/remote'                        => 'd',
+		$unjailed_root . '/remote/repo'                   => 'd',
+		$unjailed_root . '/remote/repo/packages'          => 'd',
+		$unjailed_root . '/remote/repo/packages/evil-sub' => 'd',
+		$unjailed_root . '/remote/evil-source'            => 'd',
+		$unjailed_root . '/remote/dangling-source'        => 'd',
+		$unjailed_root . '/remote/demo'                   => 'd',
+		$unjailed_root . '/remote/chroot-only-repo'       => 'd',
+		$canonical_remote                                 => 'd',
+		$canonical_remote . '/repo'                       => 'd',
+		$canonical_remote . '/repo/packages'              => 'd',
+		$canonical_remote . '/repo/packages/evil-sub'     => 'd',
+		$canonical_remote . '/evil-source'                => 'd',
+		$canonical_remote . '/dangling-source'            => 'd',
+		$canonical_remote . '/demo'                       => 'd',
+		$canonical_remote . '/chroot-only-repo'           => 'd',
+	);
+
+	$unjailed_ssh2 = new RAN_WP_Branch_Updater_ChrootedFilesystem( 'ssh2', $ssh2_nodes );
+	$assert_error( $run_filter( $unjailed_ssh2, 'fresh', null, $unjailed_root . '/remote/evil-source/', $unjailed_root . '/remote' ), 'source_invalid', 'unjailed ssh2 must reject escaping symlink source via local realpath()' );
+	$assert_error( $run_filter( $unjailed_ssh2, 'fresh', null, $unjailed_root . '/remote/dangling-source/', $unjailed_root . '/remote' ), 'source_invalid', 'unjailed ssh2 must reject dangling symlink source via local realpath()' );
+	$assert_error( $run_filter( $unjailed_ssh2, 'fresh', 'packages/evil-sub', $unjailed_root . '/remote/repo', $unjailed_root . '/remote' ), 'subdirectory_missing', 'unjailed ssh2 must reject escaping symlink subdirectory via local realpath()' );
+	$assert_error( $run_filter( $unjailed_ssh2, 'demo', null, $unjailed_root . '/remote/repo', $unjailed_root . '/remote' ), 'destination_exists', 'unjailed ssh2 must reject local symlink destination via local is_link()' );
+	$assert( array() === $unjailed_ssh2->moves, 'rejected unjailed ssh2 symlink cases must not move' );
+
+	// Unjailed ssh2 happy path executes on the local path and calls move() with canonical local paths.
+	$result = $run_filter( $unjailed_ssh2, 'clean-target', null, $unjailed_root . '/remote/repo', $unjailed_root . '/remote' );
+	$assert( $canonical_remote . '/clean-target/' === $result && 1 === count( $unjailed_ssh2->moves ) && $canonical_remote . '/repo' === $unjailed_ssh2->moves[0]['source'] && $canonical_remote . '/clean-target' === $unjailed_ssh2->moves[0]['destination'], 'unjailed ssh2 happy path must stay on canonical local path' );
+
+	// When remote_source coincidentally exists locally but source exists only inside the chroot, select_remote_source() runs cleanly.
+	$chroot_overlap_fs = new RAN_WP_Branch_Updater_ChrootedFilesystem(
+		'ssh2',
+		array(
+			$unjailed_root . '/remote'                  => 'd',
+			$unjailed_root . '/remote/chroot-only-repo' => 'd',
+		)
+	);
+	$result            = $run_filter( $chroot_overlap_fs, 'remote-target', null, $unjailed_root . '/remote/chroot-only-repo/', $unjailed_root . '/remote' );
+	$assert( $unjailed_root . '/remote/remote-target/' === $result && 1 === count( $chroot_overlap_fs->moves ), 'chrooted ssh2 with coincidental local parent must still use remote path' );
+} finally {
+	foreach ( array( '/remote/evil-source', '/remote/dangling-source', '/remote/repo/packages/evil-sub', '/remote/demo' ) as $link_subpath ) {
+		if ( is_link( $unjailed_root . $link_subpath ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this fixture's temporary symlinks.
+			unlink( $unjailed_root . $link_subpath );
+		}
+	}
+	foreach ( array( '/remote/repo/packages', '/remote/repo', '/remote', '/outside', '' ) as $dir_subpath ) {
+		if ( is_dir( $unjailed_root . $dir_subpath ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this fixture's empty temporary directories.
+			rmdir( $unjailed_root . $dir_subpath );
 		}
 	}
 }
