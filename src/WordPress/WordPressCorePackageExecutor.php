@@ -244,6 +244,10 @@ class WordPressCorePackageExecutor {
 			if ( ! is_string( $source ) || ! is_string( $remote_source ) ) {
 				return self::invalid_package_source( 'source_invalid' );
 			}
+			global $wp_filesystem;
+			if ( $wp_filesystem instanceof \WP_Filesystem_Base && is_string( $wp_filesystem->method ) && '' !== $wp_filesystem->method && 'direct' !== $wp_filesystem->method ) {
+				return self::select_remote_source( $wp_filesystem, $source, $remote_source, $slug, $subdirectory );
+			}
 			$source_root = realpath( $source );
 			$remote_root = realpath( $remote_source );
 			if ( false === $source_root || false === $remote_root || ! is_dir( $source_root ) || ! is_dir( $remote_root ) || ! self::is_canonical_child( $source_root, $remote_root ) ) {
@@ -263,7 +267,6 @@ class WordPressCorePackageExecutor {
 			if ( is_link( $destination ) ) {
 				return self::invalid_package_source( 'destination_exists' );
 			}
-			global $wp_filesystem;
 			if ( file_exists( $destination ) ) {
 				if ( ! self::destination_is_source_root( $source_root, $remote_root, $slug ) ) {
 					return self::invalid_package_source( 'destination_exists' );
@@ -280,6 +283,128 @@ class WordPressCorePackageExecutor {
 			}
 			return trailingslashit( $destination );
 		};
+	}
+
+	private static function select_remote_source( \WP_Filesystem_Base $filesystem, string $source, string $remote_source, string $slug, ?string $subdirectory ): string|WP_Error {
+		$remote_root = self::normalize_remote_path( $remote_source );
+		$source_root = self::normalize_remote_path( $source );
+		if ( null === $remote_root || null === $source_root || ! self::is_remote_child( $source_root, $remote_root ) || ! $filesystem->is_dir( $remote_root ) || ! $filesystem->is_dir( $source_root ) ) {
+			return self::invalid_package_source( 'source_invalid' );
+		}
+		$relative_source = '/' === $remote_root ? substr( $source_root, 1 ) : substr( $source_root, strlen( $remote_root ) + 1 );
+		$verified_source = self::verify_remote_directory_chain( $filesystem, $remote_root, explode( '/', $relative_source ) );
+		if ( null === $verified_source || ! hash_equals( $source_root, $verified_source ) ) {
+			return self::invalid_package_source( 'source_invalid' );
+		}
+		$selected_source = $source_root;
+		if ( null !== $subdirectory ) {
+			$verified_subdirectory = self::verify_remote_directory_chain( $filesystem, $source_root, explode( '/', $subdirectory ) );
+			if ( null === $verified_subdirectory || ! self::is_remote_child( $verified_subdirectory, $source_root ) ) {
+				return self::invalid_package_source( 'subdirectory_missing' );
+			}
+			$selected_source = $verified_subdirectory;
+		}
+		$destination = self::join_remote_path( $remote_root, $slug );
+		if ( hash_equals( $selected_source, $destination ) ) {
+			return trailingslashit( $selected_source );
+		}
+		$remote_entries = $filesystem->dirlist( $remote_root, true, false );
+		if ( ! is_array( $remote_entries ) ) {
+			return self::invalid_package_source( 'source_invalid' );
+		}
+		if ( isset( $remote_entries[ $slug ] ) && is_array( $remote_entries[ $slug ] ) && 'l' === ( $remote_entries[ $slug ]['type'] ?? null ) ) {
+			return self::invalid_package_source( 'destination_exists' );
+		}
+		if ( isset( $remote_entries[ $slug ] ) || $filesystem->exists( $destination ) ) {
+			if ( ! self::remote_destination_is_source_root( $source_root, $remote_root, $slug, $remote_entries ) ) {
+				return self::invalid_package_source( 'destination_exists' );
+			}
+			// Move the extracted root aside inside Core's working directory before moving the selected package into its place.
+			$staging_name = 'ran-source-' . bin2hex( random_bytes( 16 ) );
+			$staging      = self::join_remote_path( $remote_root, $staging_name );
+			if ( isset( $remote_entries[ $staging_name ] ) || $filesystem->exists( $staging ) || ! $filesystem->move( $source_root, $staging, false ) ) {
+				return self::invalid_package_source( 'move_failed' );
+			}
+			$selected_source = $staging . substr( $selected_source, strlen( $source_root ) );
+		}
+		if ( ! $filesystem->move( $selected_source, $destination, false ) ) {
+			return self::invalid_package_source( 'move_failed' );
+		}
+		return trailingslashit( $destination );
+	}
+
+	private static function normalize_remote_path( string $path ): ?string {
+		if ( '' === $path || str_contains( $path, '\\' ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $path ) ) {
+			return null;
+		}
+		$normalized = preg_replace( '#/+#', '/', $path );
+		if ( ! is_string( $normalized ) || '' === $normalized ) {
+			return null;
+		}
+		$is_absolute = str_starts_with( $normalized, '/' );
+		if ( '/' !== $normalized ) {
+			$normalized = rtrim( $normalized, '/' );
+		}
+		$body = $is_absolute ? substr( $normalized, 1 ) : $normalized;
+		if ( '' !== $body ) {
+			foreach ( explode( '/', $body ) as $segment ) {
+				if ( '' === $segment || '.' === $segment || '..' === $segment ) {
+					return null;
+				}
+			}
+		}
+		return $normalized;
+	}
+
+	private static function is_remote_child( string $path, string $parent_path ): bool {
+		if ( $path === $parent_path || str_starts_with( $path, '/' ) !== str_starts_with( $parent_path, '/' ) ) {
+			return false;
+		}
+		if ( '/' === $parent_path ) {
+			return true;
+		}
+		return str_starts_with( $path . '/', $parent_path . '/' );
+	}
+
+	private static function join_remote_path( string $base_path, string $relative_path ): string {
+		return '/' === $base_path ? '/' . $relative_path : $base_path . '/' . $relative_path;
+	}
+
+	/**
+	 * Walk each remote directory segment through dirlist() so symlinks, files,
+	 * missing entries, and transports that omit entry types all fail closed.
+	 *
+	 * @param list<string> $segments
+	 */
+	private static function verify_remote_directory_chain( \WP_Filesystem_Base $filesystem, string $base_path, array $segments ): ?string {
+		$current = $base_path;
+		foreach ( $segments as $segment ) {
+			if ( '' === $segment || '.' === $segment || '..' === $segment || str_contains( $segment, '\\' ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $segment ) ) {
+				return null;
+			}
+			$entries = $filesystem->dirlist( $current, true, false );
+			if ( ! is_array( $entries ) || ! isset( $entries[ $segment ] ) || ! is_array( $entries[ $segment ] ) || 'd' !== ( $entries[ $segment ]['type'] ?? null ) ) {
+				return null;
+			}
+			$current = self::join_remote_path( $current, $segment );
+			if ( ! $filesystem->is_dir( $current ) ) {
+				return null;
+			}
+		}
+		return $current;
+	}
+
+	/** @param array<string,mixed> $remote_entries */
+	private static function remote_destination_is_source_root( string $source_root, string $remote_root, string $slug, array $remote_entries ): bool {
+		$slash     = strrpos( $source_root, '/' );
+		$root_name = false === $slash ? $source_root : substr( $source_root, $slash + 1 );
+		if ( self::join_remote_path( $remote_root, $root_name ) !== $source_root || ! PackageDirectory::names_collide( $root_name, $slug ) ) {
+			return false;
+		}
+		if ( $root_name === $slug ) {
+			return true;
+		}
+		return isset( $remote_entries[ $root_name ] ) && ! isset( $remote_entries[ $slug ] );
 	}
 
 	private static function destination_is_source_root( string $source_root, string $remote_root, string $slug ): bool {
