@@ -76,7 +76,7 @@ contract now requires admitted API `4`; see [MIGRATING.md](../MIGRATING.md).
 | --- | --- | --- |
 | Provider | `selected_commit_unsupported`, `repository_mismatch`, `ref_mismatch`, `provider_error` | `provider_error`: `http_<status>` when the provider's exception code is 100-599, else none |
 | Archive | `archive_prepare_failed` (a failure that is not an archive validation), `archive_custody_changed` | custody: `cleaned`, `identity` or `digest` |
-| Validator | `zip_unavailable`, `zip_invalid`, `entry_limit`, `entry_invalid`, `path_unsafe`, `path_collision`, `layout_invalid`, `entry_unsupported`, `entry_encrypted`, `compressed_too_large`, `expanded_too_large`, `archive_corrupt`, `subdirectory_missing`, `package_dir_missing`, `identity_mismatch`, `header_missing`, `header_unreadable`, `version_missing`, `version_invalid`, `compat_invalid`, `requires_newer_php`, `requires_newer_wp`, `plugin_missing`, `theme_missing`, `multiple_plugins` | header failures: `Plugin Name`, `Theme Name`, `Version`, `Requires PHP` or `Requires at least` |
+| Validator | `zip_unavailable`, `zip_invalid`, `entry_limit`, `entry_invalid`, `path_unsafe`, `path_collision`, `layout_invalid`, `entry_unsupported`, `entry_encrypted`, `compressed_too_large`, `expanded_too_large`, `archive_corrupt`, `subdirectory_missing`, `package_dir_missing`, `identity_mismatch`, `header_missing`, `header_unreadable`, `version_missing`, `version_invalid`, `compat_invalid`, `requires_newer_php`, `requires_newer_wp`, `plugin_missing`, `theme_missing`, `multiple_plugins`, `package_type_mismatch` | header failures: `Plugin Name`, `Theme Name`, `Version`, `Requires PHP` or `Requires at least` |
 | Preflight | `preflight_multisite`, `preflight_file_mods_disabled`, `preflight_filesystem_not_direct`, `preflight_maintenance_active` | none |
 | Target policy | `target_is_working_copy` | none |
 | Lock | `lock_held`, `lock_token_invalid` (missing or malformed token), `lock_stale_release_failed`, `lock_stale_reinsert_failed`, `lock_storage`, `lock_release` | none |
@@ -85,7 +85,7 @@ contract now requires admitted API `4`; see [MIGRATING.md](../MIGRATING.md).
 | Ambiguous | `durability_uncertain`, `journal_uncertain` | none |
 | Cleanup | `cleanup_also_failed` | none |
 
-The 25 validator reasons group the 28 numeric `ArchiveValidator::CODE_*` causes:
+The 26 validator reasons group the 29 numeric `ArchiveValidator::CODE_*` causes:
 `CODE_FILE_PARENT_COLLISION` is `path_collision`, `CODE_MULTIPLE_ROOTS` is `layout_invalid`,
 `CODE_THEME_IDENTITY_MISMATCH` is `identity_mismatch`. The numeric codes and fixed messages
 are unchanged.
@@ -121,6 +121,7 @@ reason is recorded and tested; **documented** = deliberately unchanged, rational
 | E19 | `Runtime/Admitted*Failure.php`, `Branch*Failure.php`, `Persistence/BranchDeploymentJournalFailure.php` | durability | previous chain | thrown out of `run()` with closed `reason()` / `as_reason()` | C | `durability_uncertain`, `journal_uncertain`, `lock_storage`, `lock_release` | closed ids; message and `previous` never read | `reason()`, `as_reason()`, and `last_reason()`; `tests/failure-reasons.php` | fixed here; the host must log class and `reason()` (consumer) |
 | E20 | `AdmittedBranchRunner.php` | cleanup | verified `deployed` outcome plus cleanup failure | `deployed` preserved; cleanup recorded on `last_reason()` | C | cleanup `ReasonedFailure` or `cleanup_also_failed`, plus `cleanup_failed` | custody cause only; generic cleanup message never read | `tests/failure-reasons.php`, `tests/admitted-runner.php` | fixed |
 | E21 | `Runtime/AdmittedBranchRunner.php:91` | locked policy | target has a VCS marker | `policy_blocked` | B | `target_is_working_copy` | no path, marker contents or other detail leaves the check | `tests/failure-reasons.php` admitted marker matrix and late-lock marker, `tests/installed-wordpress.php` refusal and override | fixed |
+| E22 | `Archive/ArchiveValidator.php` | validate | expected plugin archive holds a theme (`Theme Name` in `style.css`), or expected theme archive holds a plugin (`Plugin Name` in a top-level `.php`) | `CODE_PACKAGE_TYPE_MISMATCH` | B | `package_type_mismatch` | closed id only; no header value, filename or path leaves the check | `tests/failure-reasons.php`, `tests/archive-normalisation-baseline.php` | fixed |
 
 For E10, the adapter reclaims expired rows through its exact-token release and
 retries races with other adapter callers. WordPress Core's

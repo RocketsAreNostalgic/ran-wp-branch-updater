@@ -233,6 +233,143 @@ $reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $wrong_identity, $deployment( 
 $missing_main = $zip( array( 'repository/demo/demo.php' => $plugin() ) );
 $reject( ArchiveValidator::CODE_PLUGIN_MISSING, $missing_main, $deployment( 'missing-main', 'update', 'demo', 'demo/missing.php' ), 'demo/missing.php' );
 
+// Cross-type detection (ran-booster#1534): report package_type_mismatch only for valid opposite-type headers.
+$theme_decl     = static fn( string $id, ?string $subdirectory = 'demo' ): BranchDeploymentDeclaration => new BranchDeploymentDeclaration(
+	$id,
+	'theme',
+	'demo',
+	'acme/demo',
+	'repository-id',
+	'main',
+	'abc123',
+	'install',
+	$subdirectory
+);
+$theme_style    = "/*\nTheme Name: Demo Theme\nVersion: 1.2.3\n*/\n";
+$plain_css      = "body {\n\tcolor: #111;\n}\n";
+$plain_php      = "<?php\n// Plain helper without a plugin header.\n";
+$reject_reason  = static function ( int $code, string $reason, string $path, BranchDeploymentDeclaration $d ) use ( $validate, $assert ): void {
+	try {
+		$validate( $path, $d );
+		$assert( false, 'archive validation unexpectedly succeeded for code ' . $code );
+	} catch ( \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure $expected ) {
+		$assert(
+			$code === $expected->getCode() && $reason === $expected->reason && null === $expected->detail,
+			'archive validation keeps code ' . $code . ' and reason ' . $reason . ', got ' . $expected->getCode() . '/' . ( $expected->reason ?? 'null' )
+		);
+	}
+};
+$theme_zip      = $zip(
+	array(
+		'repository/demo/style.css'     => $theme_style,
+		'repository/demo/functions.php' => $plain_php,
+	)
+);
+$root_theme_zip = $zip(
+	array(
+		'repository/style.css'     => $theme_style,
+		'repository/functions.php' => $plain_php,
+	)
+);
+$plugin_zip     = $zip( array( 'repository/demo/demo.php' => $plugin() ) );
+$root_plug_zip  = $zip( array( 'repository/demo.php' => $plugin() ) );
+$plug_with_css  = $zip(
+	array(
+		'repository/demo/demo.php'  => $plugin(),
+		'repository/demo/style.css' => $plain_css,
+	)
+);
+$reject_reason( ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH, 'package_type_mismatch', $theme_zip, $deployment( 'expected-plugin-got-theme' ) );
+$reject_reason( ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH, 'package_type_mismatch', $root_theme_zip, $deployment( 'expected-plugin-got-root-theme', 'install', null ) );
+$reject_reason( ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH, 'package_type_mismatch', $plugin_zip, $theme_decl( 'expected-theme-got-plugin' ) );
+$reject_reason( ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH, 'package_type_mismatch', $root_plug_zip, $theme_decl( 'expected-theme-got-root-plugin', null ) );
+$reject_reason( ArchiveValidator::CODE_PACKAGE_TYPE_MISMATCH, 'package_type_mismatch', $plug_with_css, $theme_decl( 'expected-theme-got-plugin-with-plain-css' ) );
+$assert( '1.2.3' === $validate( $plug_with_css, $deployment( 'valid-plugin-with-plain-css' ) )['expected_version'], 'valid plugin carrying a plain style.css still passes' );
+$assert( '1.2.3' === $validate( $theme_zip, $theme_decl( 'valid-theme-with-plain-php' ) )['expected_version'], 'valid theme carrying a plain functions.php still passes' );
+
+// Plain, empty, late, nested, uppercase, or malformed opposite-type files must NOT be misclassified.
+$reject_reason(
+	ArchiveValidator::CODE_PLUGIN_MISSING,
+	'plugin_missing',
+	$zip(
+		array(
+			'repository/demo/style.css' => $plain_css,
+			'repository/demo/demo.php'  => $plain_php,
+		)
+	),
+	$deployment( 'plugin-missing-with-plain-css' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_PLUGIN_MISSING,
+	'plugin_missing',
+	$zip( array( 'repository/demo/style.css' => "/*\nTheme Name:\nVersion: 1.2.3\n*/\n" ) ),
+	$deployment( 'plugin-missing-with-empty-theme-name' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_PLUGIN_MISSING,
+	'plugin_missing',
+	$zip( array( 'repository/demo/style.css' => str_repeat( ' ', 8192 ) . $theme_style ) ),
+	$deployment( 'plugin-missing-with-late-theme-name' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_PLUGIN_MISSING,
+	'plugin_missing',
+	$zip( array( 'repository/demo/assets/style.css' => $theme_style ) ),
+	$deployment( 'plugin-missing-with-nested-theme-style' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_PLUGIN_MISSING,
+	'plugin_missing',
+	$zip( array( 'repository/demo/style.css' => "/*\nTheme Name: One\nTheme Name: Two\n*/\n" ) ),
+	$deployment( 'plugin-missing-with-duplicate-theme-name' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_THEME_MISSING,
+	'theme_missing',
+	$zip( array( 'repository/demo/demo.php' => $plain_php ) ),
+	$theme_decl( 'theme-missing-with-plain-php' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_THEME_MISSING,
+	'theme_missing',
+	$zip( array( 'repository/demo/demo.php' => "<?php\n/*\nPlugin Name:\nVersion: 1.2.3\n*/\n" ) ),
+	$theme_decl( 'theme-missing-with-empty-plugin-name' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_THEME_MISSING,
+	'theme_missing',
+	$zip( array( 'repository/demo/demo.php' => str_repeat( ' ', 8192 ) . $plugin() ) ),
+	$theme_decl( 'theme-missing-with-late-plugin-name' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_THEME_MISSING,
+	'theme_missing',
+	$zip( array( 'repository/demo/includes/demo.php' => $plugin() ) ),
+	$theme_decl( 'theme-missing-with-nested-plugin' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_THEME_MISSING,
+	'theme_missing',
+	$zip( array( 'repository/demo/demo.PHP' => $plugin() ) ),
+	$theme_decl( 'theme-missing-with-uppercase-plugin-php' )
+);
+$reject_reason(
+	ArchiveValidator::CODE_THEME_MISSING,
+	'theme_missing',
+	$zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: One\nPlugin Name: Two\nVersion: 1.2.3" ) ) ),
+	$theme_decl( 'theme-missing-with-duplicate-plugin-name' )
+);
+$reject(
+	ArchiveValidator::CODE_HEADER_MISSING,
+	$zip(
+		array(
+			'repository/demo/style.css' => $plain_css,
+			'repository/demo/index.php' => $plain_php,
+		)
+	),
+	$theme_decl( 'theme-missing-name-with-plain-php' )
+);
+
 // Issue #135: Runtime WP/PHP version compatibility normalization and +build rejection.
 $compat_php = $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.2.0" ) ) );
 foreach ( array( '8.2.0-ubuntu1', '8.2.15-1+ubuntu22.04.1+deb.sury.org+1', '8.2.20-1~deb12u1', '8.2.0+build1', '8.2.0-alpine1' ) as $distro_php ) {

@@ -589,6 +589,8 @@ $zip_cases     = array(
 	'missing subdirectory'       => $case( array( 'repository/other/demo.php' => $plugin_source() ), FailureReason::SUBDIRECTORY_MISSING ),
 	'missing package directory'  => $case( array( 'repository/' => '' ), FailureReason::PACKAGE_DIR_MISSING, null, 'zip', array( 'subdirectory' => null ) ),
 	'no plugin header'           => $case( array( 'repository/demo/demo.php' => "<?php\n" ), FailureReason::PLUGIN_MISSING ),
+	'plugin missing plain css'   => $case( array( 'repository/demo/style.css' => "body { color: #000; }\n" ), FailureReason::PLUGIN_MISSING ),
+	'plugin got theme'           => $case( array( 'repository/demo/style.css' => $style() ), FailureReason::PACKAGE_TYPE_MISMATCH ),
 	'two plugins'                => $case(
 		array(
 			'repository/demo/one.php' => $plugin_source(),
@@ -605,6 +607,17 @@ $zip_cases     = array(
 	'requires newer php'         => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 99.0" ) ), FailureReason::REQUIRES_NEWER_PHP, 'Requires PHP' ),
 	'requires newer wordpress'   => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 99.0" ) ), FailureReason::REQUIRES_NEWER_WP, 'Requires at least' ),
 	'theme without style'        => $case( array( 'repository/demo/index.php' => '<?php' ), FailureReason::THEME_MISSING, null, 'zip', array( 'package_type' => 'theme' ) ),
+	'theme got plugin'           => $case( array( 'repository/demo/demo.php' => $plugin_source() ), FailureReason::PACKAGE_TYPE_MISMATCH, null, 'zip', array( 'package_type' => 'theme' ) ),
+	'theme got plugin plain css' => $case(
+		array(
+			'repository/demo/demo.php'  => $plugin_source(),
+			'repository/demo/style.css' => "body { color: #000; }\n",
+		),
+		FailureReason::PACKAGE_TYPE_MISMATCH,
+		null,
+		'zip',
+		array( 'package_type' => 'theme' ),
+	),
 	'theme without a name'       => $case( array( 'repository/demo/style.css' => $style( 'Version: 1.2.3' ) ), FailureReason::HEADER_MISSING, 'Theme Name', 'zip', array( 'package_type' => 'theme' ) ),
 	'update identity mismatch'   => $case(
 		array( 'repository/demo/demo.php' => $plugin_source() ),
@@ -670,6 +683,7 @@ $expected_reasons  = array(
 	'CODE_PACKAGE_DIRECTORY_MISSING' => FailureReason::PACKAGE_DIR_MISSING,
 	'CODE_THEME_IDENTITY_MISMATCH'   => FailureReason::IDENTITY_MISMATCH,
 	'CODE_FILE_PARENT_COLLISION'     => FailureReason::PATH_COLLISION,
+	'CODE_PACKAGE_TYPE_MISMATCH'     => FailureReason::PACKAGE_TYPE_MISMATCH,
 );
 $validator_failure = new ReflectionMethod( ArchiveValidator::class, 'fail' );
 $validator_codes   = array_filter( ( new ReflectionClass( ArchiveValidator::class ) )->getConstants(), static fn( string $name ): bool => str_starts_with( $name, 'CODE_' ), ARRAY_FILTER_USE_KEY );
