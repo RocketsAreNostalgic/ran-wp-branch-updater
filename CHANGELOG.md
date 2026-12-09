@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.0-beta.21](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/compare/v1.0.0-beta.20...v1.0.0-beta.21) (2026-12-09)
+
+
+### Bug Fixes
+
+* **archive:** report opposite package type in validator ([#158](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/158)) ([78af7ac](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/78af7ac7d0e5574dba6c894ec13e8c23eb57c6b1))
+* **wordpress:** support chrooted WP_Filesystem paths in executor ([#161](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/161)) ([5faa027](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/5faa0277c88c13c98e48d09612bafc65266b3af0))
+
 ## [1.0.0-beta.20](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/compare/v1.0.0-beta.19...v1.0.0-beta.20) (2026-11-24)
 
 
