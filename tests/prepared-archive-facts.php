@@ -906,8 +906,9 @@ namespace {
 	} catch ( \RuntimeException $e ) {
 		$oversized_error = $e;
 	}
-	if ( ! $oversized_error instanceof \RuntimeException
-		|| 'Archive file identity or size is invalid.' !== $oversized_error->getMessage()
+	if ( ! $oversized_error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::COMPRESSED_TOO_LARGE->value !== $oversized_error->reason
+		|| \RAN\WPBranchUpdater\V1\Archive\ArchiveValidator::CODE_COMPRESSED_TOO_LARGE !== $oversized_error->getCode()
 		|| null !== $oversized_error->getPrevious()
 		|| array() !== ( glob( $dir . '/ran-branch-*' ) ?: array() ) ) {
 		fwrite( STDERR, 'Zero-inode oversized write failed to clean up or altered exception' );
@@ -989,6 +990,152 @@ PHP,
 $assert( 'OK' === $zero_ino_output && array() === glob( $zero_ino_dir . '/*' ), 'zero-inode (ino === 0) custody and cleanup fallback semantics must hold' );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove zero-inode fixture directory.
 rmdir( $zero_ino_dir );
+
+// Issue #162: Oversized acquisition on normal inodes emits ReasonedFailure(COMPRESSED_TOO_LARGE) with CODE_COMPRESSED_TOO_LARGE.
+$oversized_dir = $root . '/oversized-normal';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated staging directory for oversized-download proof.
+mkdir( $oversized_dir, 0700, true );
+$oversized_normal_offer = new ArchiveOffer(
+	provider: 'fixture',
+	repository_id: 'repository-id',
+	resolved_ref: 'abc123',
+	copy_to: static function ( string $destination, int $max ): void {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write one byte past the limit into the staged fixture file.
+		if ( false === file_put_contents( $destination, str_repeat( 'X', $max + 1 ) ) ) {
+			throw new RuntimeException( 'Cannot write oversized fixture.' );
+		}
+	},
+	verify_head: static function (): void {}
+);
+$oversized_normal_error = null;
+try {
+	PreparedArchive::download_and_validate( $oversized_normal_offer, $deployment, $oversized_dir, 64 );
+} catch ( \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure $expected ) {
+	$oversized_normal_error = $expected;
+}
+$assert(
+	$oversized_normal_error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		&& \RAN\WPBranchUpdater\V1\Runtime\FailureReason::COMPRESSED_TOO_LARGE->value === $oversized_normal_error->reason
+		&& ArchiveValidator::CODE_COMPRESSED_TOO_LARGE === $oversized_normal_error->getCode()
+		&& null === $oversized_normal_error->detail
+		&& array() === glob( $oversized_dir . '/*' ),
+	'oversized download emits ReasonedFailure(compressed_too_large) with CODE_COMPRESSED_TOO_LARGE and cleans up'
+);
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove oversized-download fixture directory.
+rmdir( $oversized_dir );
+
+// Issue #163: Pre-existing 0755 staging directory with primed PHP stat cache succeeds on first run after chmod(0700).
+$stale_perms_dir = $root . '/stale-perms-0755';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create a 0755 staging directory to prime PHP stat cache before download_and_validate().
+mkdir( $stale_perms_dir, 0755, true );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Ensure exact 0755 permissions regardless of umask.
+chmod( $stale_perms_dir, 0755 );
+clearstatcache( true, $stale_perms_dir );
+$assert( ( fileperms( $stale_perms_dir ) & 0777 ) === 0755, 'staging directory stat cache is primed at 0755' );
+$stale_perms_artifact = PreparedArchive::download_and_validate( $offer(), $deployment, $stale_perms_dir );
+$stale_perms_artifact->cleanup();
+clearstatcache( true, $stale_perms_dir );
+$assert( ( fileperms( $stale_perms_dir ) & 0777 ) === 0700 && array() === glob( $stale_perms_dir . '/*' ), 'pre-existing 0755 staging directory succeeds on first run and is tightened to 0700' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove stale-perms fixture directory.
+rmdir( $stale_perms_dir );
+
+// Issue #163: Concurrent mkdir() race (EEXIST) succeeds for a concurrent real directory and fails closed for a concurrent symlink.
+$race_parent = $root . '/mkdir-race';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated parent directory for concurrent mkdir() race proofs.
+mkdir( $race_parent, 0700, true );
+$race_dir_output = $run_child(
+	<<<'PHP'
+namespace RAN\WPBranchUpdater\V1\Archive {
+	function mkdir( string $directory, int $permissions = 0777, bool $recursive = false ): bool {
+		\mkdir( $directory, 0755, $recursive );
+		return false;
+	}
+}
+namespace {
+	set_error_handler(
+		static function ( int $severity, string $message ): bool {
+			throw new \ErrorException( $message, 0, $severity );
+		}
+	);
+	require $argv[1];
+	$source = $argv[3];
+	$offer  = new \RAN\WPBranchUpdater\V1\Archive\ArchiveOffer(
+		'fixture', 'repository-id', 'abc123',
+		static function ( string $destination, int $max ) use ( $source ): void {
+			if ( ! copy( $source, $destination ) ) {
+				throw new \RuntimeException( 'copy failed' );
+			}
+		},
+		static function (): void {}
+	);
+	$deployment = new \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration(
+		'mkdir-race', 'plugin', 'demo', 'acme/demo', 'repository-id', 'main', 'abc123', 'install', 'demo', null
+	);
+	$artifact = \RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate( $offer, $deployment, $argv[2] );
+	$artifact->cleanup();
+	clearstatcache( true, $argv[2] );
+	if ( ( fileperms( $argv[2] ) & 0777 ) !== 0700 ) {
+		fwrite( STDERR, 'Concurrent mkdir directory was not tightened to 0700' );
+		exit( 1 );
+	}
+	echo 'OK';
+}
+PHP,
+	$autoload_path,
+	$race_parent . '/created-by-peer',
+	$source
+);
+$assert( 'OK' === $race_dir_output && is_dir( $race_parent . '/created-by-peer' ), 'concurrent mkdir() race for a real directory succeeds without warning' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove concurrent mkdir fixture directory.
+rmdir( $race_parent . '/created-by-peer' );
+
+$race_symlink_target = $race_parent . '/real-target';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real symlink target for concurrent symlink race proof.
+mkdir( $race_symlink_target, 0700, true );
+$race_symlink_output = $run_child(
+	<<<'PHP'
+namespace RAN\WPBranchUpdater\V1\Archive {
+	function mkdir( string $directory, int $permissions = 0777, bool $recursive = false ): bool {
+		\symlink( dirname( $directory ) . '/real-target', $directory );
+		return false;
+	}
+}
+namespace {
+	require $argv[1];
+	$acquired = false;
+	$offer    = new \RAN\WPBranchUpdater\V1\Archive\ArchiveOffer(
+		'fixture', 'repository-id', 'abc123',
+		static function ( string $destination, int $max ) use ( &$acquired ): void {
+			$acquired = '' !== $destination || $max >= 0;
+		},
+		static function (): void {}
+	);
+	$deployment = new \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration(
+		'mkdir-symlink-race', 'plugin', 'demo', 'acme/demo', 'repository-id', 'main', 'abc123', 'install', 'demo', null
+	);
+	$error = null;
+	try {
+		\RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate( $offer, $deployment, $argv[2] );
+	} catch ( \RuntimeException $e ) {
+		$error = $e;
+	}
+	if ( ! $error instanceof \RuntimeException || 'Archive directory is unsafe.' !== $error->getMessage() || $acquired ) {
+		fwrite( STDERR, 'Concurrent symlink race did not fail closed' );
+		exit( 1 );
+	}
+	echo 'OK';
+}
+PHP,
+	$autoload_path,
+	$race_parent . '/symlink-by-peer'
+);
+$assert( 'OK' === $race_symlink_output && is_link( $race_parent . '/symlink-by-peer' ), 'concurrent mkdir() symlink race fails closed as unsafe directory' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove concurrent symlink race link.
+unlink( $race_parent . '/symlink-by-peer' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove symlink target fixture directory.
+rmdir( $race_symlink_target );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove mkdir-race parent fixture directory.
+rmdir( $race_parent );
 
 $after_tmp = glob( rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-branch-*' );
 $after_tmp = is_array( $after_tmp ) ? $after_tmp : array();

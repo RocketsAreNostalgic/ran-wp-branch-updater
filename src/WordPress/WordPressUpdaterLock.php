@@ -27,6 +27,16 @@ class WordPressUpdaterLock implements MutationLock {
 
 	private ?FailureReason $contention_reason = null;
 
+	/**
+	 * Execute one callback while holding the exact auto_updater.lock token.
+	 *
+	 * Preserves storage failures (`LOCK_STORAGE`) rather than collapsing them to
+	 * release failures (`LOCK_RELEASE`), keeping any operation failure as cause.
+	 *
+	 * @throws ReasonedFailure                    When the lock is held or its stored token is invalid.
+	 * @throws BranchDeploymentLockStorageFailure When database access fails during acquire or release.
+	 * @throws BranchDeploymentLockReleaseFailure When exact-token ownership cannot be released.
+	 */
 	public function run( callable $operation ): mixed {
 		$token             = $this->acquire();
 		$operation_failure = null;
@@ -38,6 +48,12 @@ class WordPressUpdaterLock implements MutationLock {
 		} finally {
 			try {
 				$released = $this->release( $token );
+			} catch ( BranchDeploymentLockStorageFailure $failure ) {
+				if ( null === $operation_failure ) {
+					throw $failure;
+				}
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the operation failure as the exception cause, not rendered output.
+				throw new BranchDeploymentLockStorageFailure( $failure->getMessage(), 0, $operation_failure );
 			} catch ( Throwable $failure ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the previous Throwable as the exception cause, not rendered output.
 				throw new BranchDeploymentLockReleaseFailure( 'WordPress updater lock release failed.', 0, $operation_failure ?? $failure );
@@ -49,10 +65,19 @@ class WordPressUpdaterLock implements MutationLock {
 		}
 	}
 
+	/**
+	 * Return the active lock token when valid and unexpired, or null otherwise.
+	 *
+	 * Clears `$wpdb->last_error` before reading and rejects leading-zero or
+	 * overflowing timestamps without float coercion.
+	 *
+	 * @throws BranchDeploymentLockStorageFailure When reading lock storage fails.
+	 */
 	public function current_token(): ?string {
-		$row    = $this->read_row();
-		$stored = $row->option_value ?? null;
-		return self::valid_token( $stored ) && $stored > time() - self::TIMEOUT ? $stored : null;
+		$row       = $this->read_row();
+		$stored    = $row->option_value ?? null;
+		$timestamp = self::token_timestamp( $stored );
+		return is_string( $stored ) && null !== $timestamp && $timestamp > time() - self::TIMEOUT ? $stored : null;
 	}
 
 	/**
@@ -65,6 +90,12 @@ class WordPressUpdaterLock implements MutationLock {
 		return $this->insert( $token ) ? $token : null;
 	}
 
+	/**
+	 * Acquire an exact lock token, reclaiming only valid expired tokens.
+	 *
+	 * @throws ReasonedFailure                    With `lock_held` or `lock_token_invalid` on contention.
+	 * @throws BranchDeploymentLockStorageFailure When database access fails or throws.
+	 */
 	public function acquire(): string {
 		$this->contention_reason = FailureReason::LOCK_HELD;
 		$token                   = self::new_token();
@@ -77,12 +108,13 @@ class WordPressUpdaterLock implements MutationLock {
 				// The owner can release between our failed INSERT and the read.
 				continue;
 			}
-			$stored = $row->option_value ?? null;
-			if ( ! self::valid_token( $stored ) ) {
+			$stored    = $row->option_value ?? null;
+			$timestamp = self::token_timestamp( $stored );
+			if ( ! is_string( $stored ) || null === $timestamp ) {
 				$this->contention_reason = FailureReason::LOCK_TOKEN_INVALID;
 				break;
 			}
-			if ( $stored > time() - self::TIMEOUT ) {
+			if ( $timestamp > time() - self::TIMEOUT ) {
 				break;
 			}
 			if ( $this->release( $stored ) && $this->insert( $token ) ) {
@@ -93,10 +125,16 @@ class WordPressUpdaterLock implements MutationLock {
 		throw $this->contention_failure();
 	}
 
+	/**
+	 * Release the lock row only when its exact stored token matches.
+	 *
+	 * @throws BranchDeploymentLockStorageFailure When database access fails or throws.
+	 */
 	public function release( string $token ): bool {
 		global $wpdb;
-		$this->database();
-		$result = $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = %s', $wpdb->options, self::NAME, $token ) );
+		$result = $this->run_database_query(
+			static fn (): int|false => $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = %s', $wpdb->options, self::NAME, $token ) )
+		);
 		return $this->changed_row( $result );
 	}
 
@@ -109,8 +147,9 @@ class WordPressUpdaterLock implements MutationLock {
 	/** @phpstan-impure */
 	private function insert( string $token ): bool {
 		global $wpdb;
-		$this->database();
-		$result = $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, %s)', $wpdb->options, self::NAME, $token, 'off' ) );
+		$result = $this->run_database_query(
+			static fn (): int|false => $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, %s)', $wpdb->options, self::NAME, $token, 'off' ) )
+		);
 		return $this->changed_row( $result );
 	}
 
@@ -118,6 +157,7 @@ class WordPressUpdaterLock implements MutationLock {
 		if ( false === $result ) {
 			throw new BranchDeploymentLockStorageFailure( 'WordPress updater database is unavailable.' );
 		}
+		$this->assert_database();
 		if ( 1 === $result ) {
 			$this->invalidate_option_cache();
 		}
@@ -126,10 +166,33 @@ class WordPressUpdaterLock implements MutationLock {
 
 	private function read_row(): ?object {
 		global $wpdb;
-		$this->database();
-		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, self::NAME ) );
+		$row = $this->run_database_query(
+			static fn (): mixed => $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $wpdb->options, self::NAME ) )
+		);
 		$this->assert_database();
+		if ( null !== $row && ! is_object( $row ) ) {
+			throw new BranchDeploymentLockStorageFailure( 'WordPress updater database is unavailable.' );
+		}
 		return $row;
+	}
+
+	/**
+	 * Run one database query after resetting $wpdb->last_error, wrapping raw failures as storage errors.
+	 *
+	 * @template T
+	 * @param callable(): T $query
+	 * @return T
+	 */
+	private function run_database_query( callable $query ): mixed {
+		$this->database();
+		try {
+			return $query();
+		} catch ( BranchDeploymentLockStorageFailure $failure ) {
+			throw $failure;
+		} catch ( Throwable $failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the database Throwable as internal exception cause, not rendered output.
+			throw new BranchDeploymentLockStorageFailure( 'WordPress updater database is unavailable.', 0, $failure );
+		}
 	}
 
 	private static function new_token(): string {
@@ -138,15 +201,22 @@ class WordPressUpdaterLock implements MutationLock {
 		return sprintf( '%d.%09d%09d%09d', time(), random_int( 0, 999999999 ), random_int( 0, 999999999 ), random_int( 0, 999999999 ) );
 	}
 
-	/** @phpstan-assert-if-true string $token */
-	private static function valid_token( mixed $token ): bool {
-		return is_string( $token ) && 1 === preg_match( '/^[0-9]+(?:\.[0-9]{27})?$/D', $token );
+	/** Parse a lock token's integer timestamp without float coercion or overflow. */
+	private static function token_timestamp( mixed $token ): ?int {
+		if ( ! is_string( $token ) || 1 !== preg_match( '/\A([1-9][0-9]{0,18})(?:\.[0-9]{27})?\z/D', $token, $matches ) ) {
+			return null;
+		}
+		$timestamp = filter_var( $matches[1], FILTER_VALIDATE_INT );
+		return is_int( $timestamp ) ? $timestamp : null;
 	}
 
 	private function database(): void {
 		global $wpdb;
 		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! isset( $wpdb->options ) ) {
 			throw new BranchDeploymentLockStorageFailure( 'WordPress database is unavailable.' );
+		}
+		if ( property_exists( $wpdb, 'last_error' ) ) {
+			$wpdb->last_error = '';
 		}
 	}
 

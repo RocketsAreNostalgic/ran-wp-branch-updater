@@ -43,20 +43,16 @@ $iterator = new RecursiveCallbackFilterIterator(
 $expected = array();
 // Only these reviewed locked-tool API notifications are retained; no broad ignores.
 $analysis_exceptions = array(
-	'tests/analysis-coverage.php'     => array(
+	'tests/analysis-coverage.php' => array(
 		'// @phpstan-ignore phpstanApi.constructor, phpstanApi.method (Locked NeonAdapter reads the exact configuration consumed by this coverage contract.)',
 		'// @phpstan-ignore phpstanApi.constructor (Locked FileExcluder mirrors the actual CLI post-finder stub removal.)',
 		'// @phpstan-ignore phpstanApi.method (Use the locked CLI exclusion predicate rather than an approximation.)',
-	),
-	'src/Archive/PreparedArchive.php' => array(
-		'// @phpstan-ignore booleanOr.leftAlwaysFalse (retain symlink recheck at the custody boundary)',
 	),
 );
 $exception_targets   = array(
 	'// @phpstan-ignore phpstanApi.constructor, phpstanApi.method (Locked NeonAdapter reads the exact configuration consumed by this coverage contract.)' => '$config              = ( new PHPStan\\DependencyInjection\\NeonAdapter( array() ) )->load( $root . \'/\' . $configuration );',
 	'// @phpstan-ignore phpstanApi.constructor (Locked FileExcluder mirrors the actual CLI post-finder stub removal.)' => '$stub_excluder = new PHPStan\\File\\FileExcluder( $container->getByType( PHPStan\\File\\FileHelper::class ), $container->getParameter( \'stubFiles\' ) );',
 	'// @phpstan-ignore phpstanApi.method (Use the locked CLI exclusion predicate rather than an approximation.)' => '$actual = array_filter( $actual, static fn( string $file ): bool => ! $stub_excluder->isExcludedFromAnalysing( $file ) );',
-	'// @phpstan-ignore booleanOr.leftAlwaysFalse (retain symlink recheck at the custody boundary)' => 'if ( is_link( $directory ) || ( fileperms( $directory ) & 0777 ) !== 0700 ) {',
 );
 $found_exceptions    = array();
 foreach ( new RecursiveIteratorIterator( $iterator ) as $entry ) {

@@ -84,7 +84,16 @@ final class ArchiveValidator {
 		if ( ! class_exists( ZipArchive::class ) ) {
 			$this->fail( self::CODE_ZIP_UNAVAILABLE, 'The ZIP extension is unavailable.' );
 		}
-		if ( ! is_file( $path ) || filesize( $path ) < 1 || filesize( $path ) > $compressed_limit ) {
+		clearstatcache( true, $path );
+		if ( ! is_file( $path ) || ! is_readable( $path ) ) {
+			$this->fail( self::CODE_ZIP_INVALID, 'The archive is not a readable ZIP file.' );
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal or unreadable path fails closed as an invalid ZIP rather than compressed-size overflow.
+		$compressed_size = @filesize( $path );
+		if ( false === $compressed_size || $compressed_size < 1 ) {
+			$this->fail( self::CODE_ZIP_INVALID, 'The archive is not a readable ZIP file.' );
+		}
+		if ( $compressed_size > $compressed_limit ) {
 			$this->fail( self::CODE_COMPRESSED_TOO_LARGE, 'The archive size is invalid.' );
 		}
 		$this->assert_installed_identity_admission( $d, $installed );
@@ -96,27 +105,38 @@ final class ArchiveValidator {
 		try {
 			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive::$numFiles is an externally imposed extension property.
 			$this->assert_entry_count( $zip->numFiles );
-			$entries  = array();
-			$root     = null;
-			$expanded = 0;
+			$entries           = array();
+			$seen_keys         = array();
+			$collision_entries = array();
+			$root              = null;
+			$expanded          = 0;
 			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive::$numFiles is an externally imposed extension property.
 			for ( $index = 0; $index < $zip->numFiles; ++$index ) {
 				$stat = $zip->statIndex( $index, ZipArchive::FL_UNCHANGED );
 				if ( false === $stat || ! is_string( $stat['name'] ?? null ) || ! is_int( $stat['size'] ?? null ) || $stat['size'] < 0 || ! is_int( $stat['comp_size'] ?? null ) || $stat['comp_size'] < 0 || ! is_int( $stat['crc'] ?? null ) ) {
 					$this->fail( self::CODE_ENTRY_INVALID, 'The archive contains invalid entry metadata.' );
 				}
-				$name         = $stat['name'];
-				$is_directory = str_ends_with( $name, '/' );
-				$normalized   = $this->validate_entry_name( $name );
-				if ( isset( $entries[ $normalized ] ) ) {
+				$name          = $stat['name'];
+				$is_directory  = str_ends_with( $name, '/' );
+				$normalized    = $this->validate_entry_name( $name );
+				$collision_key = self::collision_key( $normalized );
+				if ( null === $collision_key ) {
+					$this->fail( self::CODE_PATH_UNSAFE, 'The archive contains an unsafe path.', 'path_unsafe_character' );
+				}
+				if ( isset( $entries[ $normalized ] ) || isset( $seen_keys[ $collision_key ] ) ) {
 					$this->fail( self::CODE_PATH_COLLISION, 'The archive contains duplicate paths.' );
 				}
-				$entries[ $normalized ] = array(
+				$seen_keys[ $collision_key ] = true;
+				$entries[ $normalized ]      = array(
 					'index'     => $index,
 					'directory' => $is_directory,
 				);
-				$entry_root             = explode( '/', $normalized, 2 )[0];
-				$root                 ??= $entry_root;
+				$collision_entries[]         = array(
+					'path'      => $collision_key,
+					'directory' => $is_directory,
+				);
+				$entry_root                  = explode( '/', $normalized, 2 )[0];
+				$root                      ??= $entry_root;
 				if ( ! hash_equals( $root, $entry_root ) ) {
 					$this->fail( self::CODE_MULTIPLE_ROOTS, 'The archive must contain one package root.' );
 				}
@@ -128,7 +148,7 @@ final class ArchiveValidator {
 			if ( null === $root ) {
 				$this->fail( self::CODE_LAYOUT_INVALID, 'The archive does not contain a package.' );
 			}
-			$this->assert_no_path_collisions( $entries );
+			$this->assert_no_path_collisions( $collision_entries );
 			return array(
 				'expanded'         => $expanded,
 				'expected_version' => $this->assert_package_identity( $zip, $d, $entries, $root, $subdirectory, $installed, $wordpress_version, $php_version ),
@@ -179,22 +199,57 @@ final class ArchiveValidator {
 		}
 	}
 	private function validate_entry_name( string $name ): string {
-		$path = ArchiveSafety::normalize_path( $name );
+		$path = ArchiveSafety::normalize_path( $name, true );
 		if ( null === $path ) {
-			$this->fail( self::CODE_PATH_UNSAFE, 'The archive contains an unsafe path.' );
+			$detail = $this->closed_safety_detail( ArchiveSafety::path_failure( $name, true ), ArchiveSafety::PATH_FAILURES );
+			$this->fail( self::CODE_PATH_UNSAFE, 'The archive contains an unsafe path.', $detail );
 		}
 		return $path['path'];
 	}
-	/** @param array<string,array{index:int,directory:bool}> $entries */
-	private function assert_no_path_collisions( array $entries ): void {
-		$paths = array();
-		foreach ( $entries as $path => $entry ) {
-			$paths[] = array(
-				'path'      => $path,
-				'directory' => $entry['directory'],
-			);
+	/** @param list<array{path:string,directory:bool}> $collision_entries */
+	private function assert_no_path_collisions( array $collision_entries ): void {
+		$this->reject_collision_failure( ArchiveSafety::collision_failure( $collision_entries ) );
+	}
+	/**
+	 * Fold an archive path to a case- and canonical-normalization-insensitive collision key.
+	 *
+	 * Preserves the ASCII fast path while failing closed when non-ASCII paths cannot be
+	 * safely case-folded or canonically normalized for destination filesystem collision checks.
+	 */
+	private static function collision_key( string $path ): ?string {
+		if ( 0 === preg_match( '/[^\x00-\x7f]/', $path ) ) {
+			return strtolower( $path );
 		}
-		$this->reject_collision_failure( ArchiveSafety::collision_failure( $paths ) );
+
+		$has_normalizer = class_exists( \Normalizer::class );
+		if ( $has_normalizer ) {
+			$normalized = \Normalizer::normalize( $path, \Normalizer::FORM_D );
+			if ( ! is_string( $normalized ) ) {
+				return null;
+			}
+		} else {
+			// Without ext-intl, fail closed on combining marks, Hangul Jamo, CJK Compatibility
+			// Ideographs, canonical singletons / composition exclusions, and Kirat Rai compositions
+			// whose NFC/NFD equivalence cannot be normalized safely without \Normalizer.
+			if ( 0 !== preg_match( '/[\p{M}\x{0374}\x{037E}\x{0387}\x{0958}-\x{095F}\x{09DC}-\x{09DF}\x{0A33}\x{0A36}\x{0A59}-\x{0A5B}\x{0A5E}\x{0B5C}\x{0B5D}\x{0F43}\x{0F4D}\x{0F52}\x{0F57}\x{0F5C}\x{0F69}\x{1100}-\x{11FF}\x{1F71}\x{1F73}\x{1F75}\x{1F77}\x{1F79}\x{1F7B}\x{1F7D}\x{1FBB}\x{1FBE}\x{1FC9}\x{1FCB}\x{1FD3}\x{1FDB}\x{1FE3}\x{1FEB}\x{1FEE}\x{1FEF}\x{1FF9}\x{1FFB}\x{1FFD}\x{2000}\x{2001}\x{2126}\x{212A}\x{212B}\x{2329}\x{232A}\x{2ADC}\x{F900}-\x{FAFF}\x{FB1D}-\x{FB4E}\x{16D63}\x{16D67}-\x{16D6A}\x{1D15E}-\x{1D164}\x{1D1BB}-\x{1D1C0}\x{2F800}-\x{2FA1F}]/u', $path ) ) {
+				return null;
+			}
+			$normalized = $path;
+		}
+
+		if ( ! function_exists( 'mb_convert_case' ) ) {
+			return null;
+		}
+		$folded = mb_convert_case( $normalized, MB_CASE_FOLD, 'UTF-8' );
+
+		if ( $has_normalizer ) {
+			$folded = \Normalizer::normalize( $folded, \Normalizer::FORM_C );
+			if ( ! is_string( $folded ) ) {
+				return null;
+			}
+		}
+
+		return substr_count( $folded, '/' ) === substr_count( $path, '/' ) ? $folded : null;
 	}
 	private function reject_collision_failure( ?string $failure ): void {
 		if ( null === $failure ) {
@@ -219,32 +274,34 @@ final class ArchiveValidator {
 		$operations = 0;
 		$attributes = 0;
 		$available  = $zip->getExternalAttributesIndex( $index, $operations, $attributes, ZipArchive::FL_UNCHANGED );
-		$this->reject_entry_type_failure( ArchiveSafety::entry_type_failure( $available ? $operations : null, $available ? $attributes : null, $named_directory ) );
+		$this->reject_entry_type_failure( ArchiveSafety::entry_type_reason( $available ? $operations : null, $available ? $attributes : null, $named_directory ) );
 	}
 	private function reject_entry_type_failure( ?string $failure ): void {
 		if ( null === $failure ) {
 			return;
 		}
-		if ( 'entry_type_unsupported' === $failure ) {
-			$this->fail( self::CODE_ENTRY_UNSUPPORTED, 'The archive contains a link or device entry.' );
+		$detail = $this->closed_safety_detail( $failure, ArchiveSafety::ENTRY_TYPE_REASONS );
+		if ( 'entry_metadata_unavailable' === $failure || 'entry_type_mismatch' === $failure || 'entry_metadata_invalid' === $failure ) {
+			$this->fail( self::CODE_ENTRY_INVALID, 'The archive contains invalid entry metadata.', $detail );
 		}
-		if ( 'entry_metadata_invalid' === $failure ) {
-			$this->fail( self::CODE_ENTRY_INVALID, 'The archive contains invalid entry metadata.' );
+		if ( 'entry_type_special' === $failure || 'entry_type_unsupported' === $failure ) {
+			$this->fail( self::CODE_ENTRY_UNSUPPORTED, 'The archive contains a link or device entry.', $detail );
 		}
-		$this->fail( self::CODE_ENTRY_UNSUPPORTED, 'The archive contains an unsupported entry.' );
+		$this->fail( self::CODE_ENTRY_UNSUPPORTED, 'The archive contains an unsupported entry.', $detail );
 	}
 	private function assert_compression_ratio( int $size, int $compressed_size, bool $is_directory = false ): void {
 		$failure = ArchiveSafety::entry_size_failure( $size, $compressed_size, $is_directory );
 		if ( null === $failure ) {
 			return;
 		}
+		$detail = $this->closed_safety_detail( $failure, ArchiveSafety::ENTRY_SIZE_FAILURES );
 		if ( 'entry_size_invalid' === $failure ) {
-			$this->fail( self::CODE_ENTRY_INVALID, 'The archive contains invalid entry metadata.' );
+			$this->fail( self::CODE_ENTRY_INVALID, 'The archive contains invalid entry metadata.', $detail );
 		}
 		if ( 'entry_directory_payload' === $failure ) {
-			$this->fail( self::CODE_ARCHIVE_INTEGRITY, 'The archive contains unreadable entry data.' );
+			$this->fail( self::CODE_ARCHIVE_INTEGRITY, 'The archive contains unreadable entry data.', $detail );
 		}
-		$this->fail( self::CODE_EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.' );
+		$this->fail( self::CODE_EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.', $detail );
 	}
 	private function verify_entry_contents( ZipArchive $zip, int $index, int $expected_size, int $expected_crc, int $expanded_limit ): void {
 		$stream = $zip->getStreamIndex( $index, ZipArchive::FL_UNCHANGED );
@@ -281,7 +338,7 @@ final class ArchiveValidator {
 	}
 	private function add_expanded_bytes( int $current, int $entry, int $limit ): int {
 		if ( $current < 0 || $entry < 0 || $current > $limit - $entry ) {
-			$this->fail( self::CODE_EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.' );
+			$this->fail( self::CODE_EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.', 'archive_expanded_limit' );
 		}
 		return $current + $entry;
 	}
@@ -333,7 +390,7 @@ final class ArchiveValidator {
 		$identifier = $d->expected_identifier ?? $installed;
 		$main       = null === $identifier ? null : basename( $identifier );
 		if ( null !== $main && ! isset( $candidates[ $main ] ) ) {
-			$this->fail( self::CODE_PLUGIN_MISSING, 'The archive does not contain the required plugin main file.' );
+			$this->fail( self::CODE_PACKAGE_IDENTITY, 'The archive does not contain the required plugin main file.' );
 		}
 		$headers = reset( $candidates );
 		$this->assert_compatibility( $headers, $wordpress_version, $php_version );
@@ -438,14 +495,20 @@ final class ArchiveValidator {
 		if ( '' !== $headers['Requires PHP'] ) {
 			$runtime_php  = RuntimeVersion::php( trim( $php_version ) );
 			$required_php = self::normalize_comparable_version( $headers['Requires PHP'] );
-			if ( null === $runtime_php || version_compare( self::normalize_comparable_version( $runtime_php ), $required_php, '<' ) ) {
+			if ( null === $runtime_php ) {
+				$this->fail( self::CODE_COMPATIBILITY_INVALID, 'The runtime PHP version cannot be verified.', 'Requires PHP' );
+			}
+			if ( version_compare( self::normalize_comparable_version( $runtime_php ), $required_php, '<' ) ) {
 				$this->fail( self::CODE_REQUIRES_NEWER_PHP, 'The package requires a newer PHP version.', 'Requires PHP' );
 			}
 		}
 		if ( '' !== $headers['Requires at least'] ) {
 			$runtime_wp  = RuntimeVersion::wordpress( trim( $wordpress_version ) );
 			$required_wp = self::normalize_comparable_version( $headers['Requires at least'] );
-			if ( null === $runtime_wp || version_compare( self::normalize_comparable_version( explode( '-', $runtime_wp, 2 )[0] ), $required_wp, '<' ) ) {
+			if ( null === $runtime_wp ) {
+				$this->fail( self::CODE_COMPATIBILITY_INVALID, 'The runtime WordPress version cannot be verified.', 'Requires at least' );
+			}
+			if ( version_compare( self::normalize_comparable_version( explode( '-', $runtime_wp, 2 )[0] ), $required_wp, '<' ) ) {
 				$this->fail( self::CODE_REQUIRES_NEWER_WP, 'The package requires a newer WordPress version.', 'Requires at least' );
 			}
 		}
@@ -456,9 +519,13 @@ final class ArchiveValidator {
 		}
 		return implode( '.', array_pad( explode( '.', $match[1] ), 4, '0' ) ) . strtolower( $match[2] );
 	}
+	/** @param list<string> $allowed */
+	private function closed_safety_detail( ?string $detail, array $allowed ): ?string {
+		return null !== $detail && in_array( $detail, $allowed, true ) ? $detail : null;
+	}
 	/** @return never */
-	private function fail( int $code, string $message, ?string $header = null ): never {
+	private function fail( int $code, string $message, ?string $detail = null ): never {
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the bounded internal validation message and numeric error code; neither is rendered output.
-		throw new ReasonedFailure( $message, self::REASONS[ $code ]->value, $header, $code );
+		throw new ReasonedFailure( $message, self::REASONS[ $code ]->value, $detail, $code );
 	}
 }

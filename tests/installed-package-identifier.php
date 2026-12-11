@@ -101,4 +101,56 @@ foreach ( array(
 	}
 }
 
+// Issue #163: BranchDeploymentDeclaration validates $subdirectory and $installed_identifier on construction.
+$padded_subdir = new BranchDeploymentDeclaration( 'padded-subdir', 'plugin', 'demo', 'fixture/repository', 'fixture', 'main', null, subdirectory: '  packages/demo/  ' );
+if ( 'packages/demo' !== $padded_subdir->subdirectory ) {
+	throw new RuntimeException( 'Valid subdirectory must be normalized on declaration construction.' );
+}
+$blank_subdir = new BranchDeploymentDeclaration( 'blank-subdir', 'plugin', 'demo', 'fixture/repository', 'fixture', 'main', null, subdirectory: '   ' );
+if ( null !== $blank_subdir->subdirectory ) {
+	throw new RuntimeException( 'Blank subdirectory must normalize to null on declaration construction.' );
+}
+foreach ( array( '../escape', '/demo', 'demo\\sub', 'packages//demo', "demo\n", 'packages/%2e%2e/demo' ) as $invalid_subdir ) {
+	try {
+		new BranchDeploymentDeclaration( 'invalid-subdir', 'plugin', 'demo', 'fixture/repository', 'fixture', 'main', null, subdirectory: $invalid_subdir );
+		throw new LogicException( 'Invalid subdirectory was admitted on declaration construction.' );
+	} catch ( RuntimeException $expected ) {
+		if ( 'Invalid branch deployment declaration.' !== $expected->getMessage() ) {
+			throw $expected;
+		}
+	}
+}
+foreach ( array( 'demo/demo.php', 'other/other.php', 'MixedCase/Bootstrap.php' ) as $valid_plugin_id ) {
+	$valid_decl = new BranchDeploymentDeclaration( 'valid-plugin-id', 'plugin', 'demo', 'fixture/repository', 'fixture', 'main', null, installed_identifier: $valid_plugin_id );
+	if ( $valid_plugin_id !== $valid_decl->installed_identifier ) {
+		throw new RuntimeException( 'Valid plugin installed identifier must be preserved.' );
+	}
+}
+foreach ( array( 'demo', 'MixedCase', 'other' ) as $valid_theme_id ) {
+	$valid_decl = new BranchDeploymentDeclaration( 'valid-theme-id', 'theme', 'demo', 'fixture/repository', 'fixture', 'main', null, installed_identifier: $valid_theme_id );
+	if ( $valid_theme_id !== $valid_decl->installed_identifier ) {
+		throw new RuntimeException( 'Valid theme installed identifier must be preserved.' );
+	}
+}
+foreach ( array( '', 'demo', 'demo/demo.php ', ' demo/demo.php', 'other/demo/demo.php', 'demo/demo.txt', '../demo.php', 'con/demo.php', "demo/\0demo.php", 'demo//demo.php', 'demo/demo.php/' ) as $invalid_plugin_id ) {
+	try {
+		new BranchDeploymentDeclaration( 'invalid-plugin-id', 'plugin', 'demo', 'fixture/repository', 'fixture', 'main', null, installed_identifier: $invalid_plugin_id );
+		throw new LogicException( 'Invalid plugin installed identifier was admitted: ' . $invalid_plugin_id );
+	} catch ( RuntimeException $expected ) {
+		if ( 'Invalid installed package identifier.' !== $expected->getMessage() ) {
+			throw $expected;
+		}
+	}
+}
+foreach ( array( '', 'demo/style.css', '../demo', 'demo ', ' demo', 'con', 'demo.', str_repeat( 'a', 192 ), "demo\n" ) as $invalid_theme_id ) {
+	try {
+		new BranchDeploymentDeclaration( 'invalid-theme-id', 'theme', 'demo', 'fixture/repository', 'fixture', 'main', null, installed_identifier: $invalid_theme_id );
+		throw new LogicException( 'Invalid theme installed identifier was admitted: ' . $invalid_theme_id );
+	} catch ( RuntimeException $expected ) {
+		if ( 'Invalid installed package identifier.' !== $expected->getMessage() ) {
+			throw $expected;
+		}
+	}
+}
+
 echo "PASS installed package identifier policy\n";

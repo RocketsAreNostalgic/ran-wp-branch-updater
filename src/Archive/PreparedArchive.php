@@ -42,9 +42,15 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 		if ( ( file_exists( $directory ) || is_link( $directory ) ) && ( is_link( $directory ) || ! is_dir( $directory ) ) ) {
 			throw new RuntimeException( 'Archive directory is unsafe.' );
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the private native archive directory before acquiring provider bytes.
-		if ( ! is_dir( $directory ) && ! mkdir( $directory, 0700, true ) ) {
-			throw new RuntimeException( 'Cannot create private archive directory.' );
+		if ( ! is_dir( $directory ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the private native archive directory before acquiring provider bytes; concurrent creation is rechecked below.
+			$created_dir = @mkdir( $directory, 0700, true );
+			if ( ! $created_dir ) {
+				clearstatcache( true, $directory );
+				if ( ! is_dir( $directory ) ) {
+					throw new RuntimeException( 'Cannot create private archive directory.' );
+				}
+			}
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify native archive directory type and ownership before changing permissions.
 		$pre_dir_stat = @lstat( $directory );
@@ -58,11 +64,10 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 		if ( ! @chmod( $directory, 0700 ) ) {
 			throw new RuntimeException( 'Archive directory is not private.' );
 		}
-		// @phpstan-ignore booleanOr.leftAlwaysFalse (retain symlink recheck at the custody boundary)
+		clearstatcache( true, $directory );
 		if ( is_link( $directory ) || ( fileperms( $directory ) & 0777 ) !== 0700 ) {
 			throw new RuntimeException( 'Archive directory is not private.' );
 		}
-		clearstatcache( true, $directory );
 		$resolved_directory = realpath( $directory );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Verify native staging directory writability before exclusive archive creation.
 		if ( false === $resolved_directory || ! is_dir( $resolved_directory ) || ! is_writable( $resolved_directory ) ) {
@@ -198,7 +203,6 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 				|| $written['ino'] !== $created['ino']
 				|| ( 0 === $created['ino'] && ( $written['uid'] !== $owned['uid'] || $written['gid'] !== $owned['gid'] ) )
 				|| $identity['size'] < 1
-				|| $identity['size'] > $maximum_artifact_bytes
 			) {
 				throw new RuntimeException( 'Archive file identity or size is invalid.' );
 			}
@@ -207,6 +211,17 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 				if ( ! is_array( $read_fstat ) || self::stat_snapshot( $read_fstat ) !== $written ) {
 					throw new RuntimeException( 'Archive file identity or size is invalid.' );
 				}
+			}
+			if ( $identity['size'] > $maximum_artifact_bytes ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the closed reason id and validator numeric code; neither is rendered output.
+				throw new ReasonedFailure(
+					'The archive size is invalid.',
+					FailureReason::COMPRESSED_TOO_LARGE->value,
+					null,
+					ArchiveValidator::CODE_COMPRESSED_TOO_LARGE
+				);
+			}
+			if ( null !== $read_handle ) {
 				$handle_digest = self::stream_digest( $read_handle, $written['size'] );
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal or read failure during initial fingerprinting fails closed cleanly.
 				$digest = @hash_file( 'sha256', $path );
