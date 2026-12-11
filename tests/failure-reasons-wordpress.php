@@ -21,12 +21,17 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 final class RAN_WP_Branch_Updater_WordPressState {
 	public static int $hook_calls     = 0;
 	public static int|false $priority = false;
+	/** @var array<string,callable> */
+	public static array $filters = array();
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This test-only database double shares one standalone proof.
 final class RAN_WP_Branch_Updater_WordPressDatabase {
-	public string $options    = 'wp_options';
-	public string $last_error = '';
+	public string $options             = 'wp_options';
+	public string $last_error          = '';
+	public ?Throwable $query_failure   = null;
+	public ?Throwable $get_row_failure = null;
+	public ?Throwable $prepare_failure = null;
 	/** @var list<int|false> */
 	public array $inserts = array();
 	/** @var list<int|false> */
@@ -35,16 +40,34 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 	public array $stored = array();
 	/** @var list<string> */
 	public array $queries = array();
+	public function current_last_error(): string {
+		return $this->last_error;
+	}
 	public function prepare( string $query, mixed ...$arguments ): string {
+		if ( null !== $this->prepare_failure ) {
+			$failure               = $this->prepare_failure;
+			$this->prepare_failure = null;
+			throw $failure;
+		}
 		return $query . ' ' . implode( ' ', array_map( 'strval', $arguments ) );
 	}
 	public function query( string $sql ): int|false {
 		$this->queries[] = $sql;
+		if ( null !== $this->query_failure ) {
+			$failure             = $this->query_failure;
+			$this->query_failure = null;
+			throw $failure;
+		}
 		return ( str_starts_with( $sql, 'INSERT' ) ? array_shift( $this->inserts ) : array_shift( $this->deletes ) ) ?? false;
 	}
 	public function get_row( string $sql ): ?object {
 		$this->queries[] = $sql;
-		$value           = array_shift( $this->stored );
+		if ( null !== $this->get_row_failure ) {
+			$failure               = $this->get_row_failure;
+			$this->get_row_failure = null;
+			throw $failure;
+		}
+		$value = array_shift( $this->stored );
 		return null === $value ? null : (object) array( 'option_value' => $value );
 	}
 }
@@ -52,11 +75,13 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs must retain their native global names and signatures in this standalone proof.
 function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 	++RAN_WP_Branch_Updater_WordPressState::$hook_calls;
+	RAN_WP_Branch_Updater_WordPressState::$filters[ $hook_name ] = $callback;
 	return true;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs must retain their native global names and signatures in this standalone proof.
 function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool {
 	++RAN_WP_Branch_Updater_WordPressState::$hook_calls;
+	unset( RAN_WP_Branch_Updater_WordPressState::$filters[ $hook_name ] );
 	return true;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs must retain their native global names and signatures in this standalone proof.
@@ -100,6 +125,8 @@ foreach ( array( 'file', 'plugin', 'theme' ) as $include ) {
 }
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines this exact constant; the real default adapter requires it.
 define( 'ABSPATH', $root . '/wp/' );
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines this exact constant; update_plugin() VCS filtering requires it.
+define( 'WP_PLUGIN_DIR', $root . '/wp/wp-content/plugins' );
 
 $sequence   = 0;
 $prepared   = static function ( string $type, array $entries, string $operation = 'install' ) use ( $root, &$sequence ): array {
@@ -145,6 +172,26 @@ $expectations = array(
 foreach ( $expectations as $label => [$outcome, $failure, $detail] ) {
 	$result = $run( $outcome );
 	$assert( $failure === $result->get_failure() && $detail === $result->get_detail(), $label . ': core failure ' . $failure->value . ' keeps only its closed detail' );
+}
+foreach ( array(
+	'disk_full_unzip_file',
+	'mkdir_failed_ziparchive',
+	'mkdir_failed_pclzip',
+	'mkdir_failed_copy_dir',
+	'copy_failed_ziparchive',
+	'copy_failed_pclzip',
+	'copy_failed_space',
+	'temp_backup_mkdir_failed',
+	'temp_backup_move_failed',
+	'temp_backup_restore_failed',
+	'plugin_update_fatal_error_rollback_failed',
+	'plugin_update_fatal_error',
+	'locked',
+	'unable_to_connect_to_filesystem',
+	'unable_to_clear_destination',
+) as $expanded_upgrader_code ) {
+	$result = $run( new WP_Error( $expanded_upgrader_code, $secret ) );
+	$assert( CorePackageExecutionFailure::WORDPRESS_FAILED === $result->get_failure() && $expanded_upgrader_code === $result->get_detail(), 'expanded allow-listed upgrader code passes through: ' . $expanded_upgrader_code );
 }
 
 // Request validation and theme-parent causes.
@@ -196,7 +243,7 @@ $archive_path = $artifact->get_path();
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Change the fixture archive mode to break custody.
 chmod( $archive_path, 0644 );
 $result = $core->install_plugin( $artifact, 'demo', 'demo' );
-$assert( CorePackageExecutionFailure::INVALID_REQUEST === $result->get_failure() && 'archive_changed' === $result->get_detail(), 'a changed archive is archive_changed' );
+$assert( CorePackageExecutionFailure::INVALID_REQUEST === $result->get_failure() && 'archive_changed_identity' === $result->get_detail(), 'a changed archive identity preserves archive_changed_identity' );
 try {
 	$artifact->assert_unchanged();
 	$assert( false, 'changed custody must be refused' );
@@ -207,6 +254,8 @@ try {
 chmod( $archive_path, 0600 );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Rewrite the fixture archive bytes in place, keeping size and inode.
 file_put_contents( $archive_path, str_repeat( 'x', (int) filesize( $archive_path ) ) );
+$result = $core->install_plugin( $artifact, 'demo', 'demo' );
+$assert( CorePackageExecutionFailure::INVALID_REQUEST === $result->get_failure() && 'archive_changed_digest' === $result->get_detail(), 'a changed archive digest preserves archive_changed_digest' );
 try {
 	$artifact->assert_unchanged();
 	$assert( false, 'changed bytes must be refused' );
@@ -215,12 +264,104 @@ try {
 }
 [, $artifact] = $prepared( 'plugin', $plugin_zip );
 $artifact->cleanup();
+$result = $core->install_plugin( $artifact, 'demo', 'demo' );
+$assert( CorePackageExecutionFailure::INVALID_REQUEST === $result->get_failure() && 'archive_changed_cleaned' === $result->get_detail(), 'a cleaned archive preserves archive_changed_cleaned' );
 try {
 	$artifact->assert_unchanged();
 	$assert( false, 'a cleaned archive must be refused' );
 } catch ( ReasonedFailure $failure ) {
 	$assert( 'cleaned' === $failure->detail, 'a cleaned archive is the cleaned cause' );
 }
+
+// Issue #162: Non-ReasonedFailure custody throws, late get_path() throws (theme_parent_failure / update_offer),
+// and pre_download_filter custody throws never leak uncaught or collapse to input_invalid / WORDPRESS_UNCERTAIN.
+$plain_custody_artifact = new class() implements \RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact {
+	public function get_path(): string {
+		throw new RuntimeException( 'plain custody path failure' );
+	}
+	public function get_expected_version(): string {
+		return '1.2.3';
+	}
+	public function assert_unchanged(): void {
+		throw new RuntimeException( 'plain custody assert failure' );
+	}
+};
+$plain_custody_result   = $core->install_plugin( $plain_custody_artifact, 'demo', 'demo' );
+$assert( CorePackageExecutionFailure::INVALID_REQUEST === $plain_custody_result->get_failure() && 'archive_changed' === $plain_custody_result->get_detail(), 'non-ReasonedFailure custody throw maps to archive_changed rather than input_invalid' );
+
+// Throw on 2nd get_path() (inside theme_parent_failure for theme install, or update_offer for plugin update).
+$failing_on_nth_path = static function ( int $fail_at, Throwable $throwable ): \RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact {
+	return new class( $fail_at, $throwable ) implements \RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact {
+		private int $path_calls = 0;
+		public function __construct( private int $fail_at, private Throwable $throwable ) {}
+		public function get_path(): string {
+			++$this->path_calls;
+			if ( $this->path_calls >= $this->fail_at ) {
+				throw $this->throwable;
+			}
+			return '/nonexistent/path.zip';
+		}
+		public function get_expected_version(): string {
+			return '1.2.3';
+		}
+		public function assert_unchanged(): void {}
+	};
+};
+$late_theme_custody  = $core->install_theme( $failing_on_nth_path( 2, new ReasonedFailure( 'changed', 'archive_custody_changed', 'identity' ) ), 'demo', 'demo' );
+$assert( CorePackageExecutionFailure::INVALID_REQUEST === $late_theme_custody->get_failure() && 'archive_changed_identity' === $late_theme_custody->get_detail(), 'custody throw inside theme_parent_failure is caught with closed custody detail' );
+$late_update_theme = $core->update_theme( $failing_on_nth_path( 2, new ReasonedFailure( 'changed', 'archive_custody_changed', 'digest' ) ), 'demo', 'demo', 'demo' );
+$assert( CorePackageExecutionFailure::INVALID_REQUEST === $late_update_theme->get_failure() && 'archive_changed_digest' === $late_update_theme->get_detail(), 'custody throw inside update_theme theme_parent_failure is caught with closed custody detail' );
+$late_offer_custody = $core->update_plugin( $failing_on_nth_path( 2, new ReasonedFailure( 'changed', 'archive_custody_changed', 'cleaned' ) ), 'demo', 'demo', 'demo/demo.php' );
+$assert( CorePackageExecutionFailure::INVALID_REQUEST === $late_offer_custody->get_failure() && 'archive_changed_cleaned' === $late_offer_custody->get_detail(), 'custody throw inside update_offer is caught with closed custody detail' );
+
+// Custody throw inside pre_download_filter() maps to INVALID_REQUEST with custody detail, not WORDPRESS_UNCERTAIN(exception).
+foreach ( array( 'install', 'update' ) as $pre_download_action ) {
+	[, $pre_download_artifact] = $prepared( 'plugin', $plugin_zip );
+	$pre_download_path         = $pre_download_artifact->get_path();
+	$pre_download_executor     = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $pre_download_path ): mixed {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Rewrite bytes in place right before upgrader_pre_download runs.
+			file_put_contents( $pre_download_path, str_repeat( 'y', (int) filesize( $pre_download_path ) ) );
+			$filter = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( ! is_callable( $filter ) ) {
+				throw new RuntimeException( 'Expected upgrader_pre_download filter to be registered.' );
+			}
+			$extra = array(
+				'type'   => $type,
+				'action' => $action,
+			);
+			if ( 'update' === $action ) {
+				$extra['plugin'] = 'demo/demo.php';
+			}
+			return $filter( false, $archive_path, null, $extra );
+		}
+	);
+	$pre_download_result       = 'install' === $pre_download_action
+		? $pre_download_executor->install_plugin( $pre_download_artifact, 'demo', 'demo' )
+		: $pre_download_executor->update_plugin( $pre_download_artifact, 'demo', 'demo', 'demo/demo.php' );
+	$assert( CorePackageExecutionFailure::INVALID_REQUEST === $pre_download_result->get_failure() && 'archive_changed_digest' === $pre_download_result->get_detail(), 'pre_download_filter custody throw (' . $pre_download_action . ') preserves archive_changed_digest instead of WORDPRESS_UNCERTAIN' );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up tampered fixture archive.
+	unlink( $pre_download_path );
+}
+
+// Issue #163: archive_header() rejects directory entries with trailing '/' instead of matching them as files.
+$dir_style_zip = $root . '/dir-style-entry.zip';
+$zip           = new ZipArchive();
+$zip->open( $dir_style_zip, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+$zip->addFromString( 'repository/demo/style.css/', "/*\nTheme Name: Demo\nTemplate: parent\n*/\n" );
+$zip->close();
+$dir_style_artifact = new class( $dir_style_zip ) implements \RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact {
+	public function __construct( private string $path ) {}
+	public function get_path(): string {
+		return $this->path;
+	}
+	public function get_expected_version(): string {
+		return '1.2.3';
+	}
+	public function assert_unchanged(): void {}
+};
+$archive_header     = new ReflectionMethod( WordPressCorePackageExecutor::class, 'archive_header' );
+$assert( false === $archive_header->invoke( new WordPressCorePackageExecutor(), $dir_style_artifact, 'demo', 'style.css' ), 'archive_header() must reject ZIP directory entries with trailing slashes' );
 
 // wp_get_theme() is not stubbed: a parent theme cannot be looked up here, so theme_parent_missing is covered by the installed WordPress lane.
 foreach ( array(
@@ -302,12 +443,19 @@ $database = new RAN_WP_Branch_Updater_WordPressDatabase();
 $wpdb  = $database;
 $stale = (string) ( time() - 7200 );
 foreach ( array(
-	'live token'           => array( array( (string) time() ), array( 0 ), array(), FailureReason::LOCK_HELD ),
-	'malformed token'      => array( array( 'abc' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'empty stored token'   => array( array( '' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'competing takeover'   => array( array( $stale, (string) time() ), array( 0, 0 ), array( 0 ), FailureReason::LOCK_HELD ),
-	'lost reinsert'        => array( array( $stale, (string) time() ), array( 0, 0, 0 ), array( 1 ), FailureReason::LOCK_HELD ),
-	'bounded retry budget' => array( array( null, null, null ), array( 0, 0, 0 ), array(), FailureReason::LOCK_HELD ),
+	'live token'              => array( array( (string) time() ), array( 0 ), array(), FailureReason::LOCK_HELD ),
+	'max int64 token'         => array( array( (string) PHP_INT_MAX ), array( 0 ), array(), FailureReason::LOCK_HELD ),
+	'malformed token'         => array( array( 'abc' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'empty stored token'      => array( array( '' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'zero token'              => array( array( '0' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'leading zero token'      => array( array( '0' . time() ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'int64 overflow token'    => array( array( '9223372036854775808' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'int64 overflow fraction' => array( array( '9223372036854775808.' . str_repeat( '0', 27 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'20-digit token'          => array( array( '1' . str_repeat( '0', 19 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'400-digit INF token'     => array( array( str_repeat( '9', 400 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'competing takeover'      => array( array( $stale, (string) time() ), array( 0, 0 ), array( 0 ), FailureReason::LOCK_HELD ),
+	'lost reinsert'           => array( array( $stale, (string) time() ), array( 0, 0, 0 ), array( 1 ), FailureReason::LOCK_HELD ),
+	'bounded retry budget'    => array( array( null, null, null ), array( 0, 0, 0 ), array(), FailureReason::LOCK_HELD ),
 ) as $label => [$stored, $inserts, $deletes, $expected_reason] ) {
 	$database->stored  = $stored;
 	$database->inserts = $inserts;
@@ -319,6 +467,19 @@ foreach ( array(
 		$assert( $expected_reason->value === $failure->reason && 'WordPress updater is already running.' === $failure->getMessage(), 'updater lock ' . $label . ': ' . $expected_reason->value );
 	}
 }
+// Issue #163: Overflowing / leading-zero tokens are not reported as current_token(), and stale $wpdb->last_error is cleared before lock queries.
+foreach ( array( str_repeat( '9', 400 ), '9223372036854775808', '0' . time(), '0' ) as $invalid_current ) {
+	$database->stored     = array( $invalid_current );
+	$database->last_error = 'stale prior unrelated error';
+	$assert( null === ( new WordPressUpdaterLock() )->current_token(), 'invalid or overflowing token is never a current_token(): ' . substr( $invalid_current, 0, 24 ) );
+	$assert( '' === $database->current_last_error(), 'stale last_error is cleared before current_token() read' );
+}
+$database->stored     = array( (string) PHP_INT_MAX );
+$database->last_error = 'stale prior unrelated error';
+$assert( (string) PHP_INT_MAX === ( new WordPressUpdaterLock() )->current_token(), 'PHP_INT_MAX token stays valid via integer comparison' );
+$database->inserts    = array( 1 );
+$database->last_error = 'stale prior unrelated error';
+$assert( is_numeric( ( new WordPressUpdaterLock() )->acquire() ) && '' === $database->current_last_error(), 'stale last_error is cleared before acquire()' );
 foreach ( array(
 	array( array( null ), array() ),
 	array( array( $stale, null ), array( 0 ) ),
@@ -350,20 +511,76 @@ try {
 } catch ( BranchDeploymentLockStorageFailure ) {
 	$assert( true, 'a lock storage failure keeps its own type; the runner maps it to lock_storage' );
 }
-foreach ( array( 0, false ) as $failed_release ) {
-	$database->inserts = array( 1 );
-	$database->deletes = array( $failed_release );
-	$primary           = new RuntimeException( 'Primary fixture failure.' );
-	try {
-		( new WordPressUpdaterLock() )->run(
-			static function () use ( $primary ): never {
-				throw $primary;
-			}
-		);
-		$assert( false, 'a failed lock release must escape' );
-	} catch ( BranchDeploymentLockReleaseFailure $failure ) {
-		$assert( $failure->getPrevious() === $primary, 'a failed lock release keeps the primary exception as its cause' );
-	}
+// Issue #162: Lost ownership (0 deleted) throws BranchDeploymentLockReleaseFailure; DB failure (false or raw exception) preserves BranchDeploymentLockStorageFailure.
+$database->inserts = array( 1 );
+$database->deletes = array( 0 );
+$primary           = new RuntimeException( 'Primary fixture failure.' );
+try {
+	( new WordPressUpdaterLock() )->run(
+		static function () use ( $primary ): never {
+			throw $primary;
+		}
+	);
+	$assert( false, 'a failed lock release must escape' );
+} catch ( BranchDeploymentLockReleaseFailure $failure ) {
+	$assert( $failure->getPrevious() === $primary && FailureReason::LOCK_RELEASE === $failure->reason(), 'lost lock ownership throws LOCK_RELEASE and keeps the primary exception as its cause' );
+}
+$database->inserts = array( 1 );
+$database->deletes = array( false );
+try {
+	( new WordPressUpdaterLock() )->run(
+		static function () use ( $primary ): never {
+			throw $primary;
+		}
+	);
+	$assert( false, 'a storage failure during lock release must escape' );
+} catch ( BranchDeploymentLockStorageFailure $failure ) {
+	$assert( $failure->getPrevious() === $primary && FailureReason::LOCK_STORAGE === $failure->reason(), 'storage failure during lock release preserves LOCK_STORAGE and the primary exception' );
+}
+$database->inserts = array( 1 );
+$database->deletes = array( false );
+try {
+	( new WordPressUpdaterLock() )->run( static fn(): bool => true );
+	$assert( false, 'a storage failure during lock release after success must escape as LOCK_STORAGE' );
+} catch ( BranchDeploymentLockStorageFailure $failure ) {
+	$assert( null === $failure->getPrevious() && FailureReason::LOCK_STORAGE === $failure->reason(), 'storage failure during lock release after success preserves LOCK_STORAGE' );
+}
+
+// Raw $wpdb exceptions in query(), get_row(), and prepare() become BranchDeploymentLockStorageFailure rather than degrading to lock_unavailable or LOCK_RELEASE.
+$raw_db_error            = new RuntimeException( 'mysqli connection lost' );
+$database->query_failure = $raw_db_error;
+try {
+	( new WordPressUpdaterLock() )->acquire();
+	$assert( false, 'raw query exception during acquire must become LOCK_STORAGE' );
+} catch ( BranchDeploymentLockStorageFailure $failure ) {
+	$assert( $failure->getPrevious() === $raw_db_error, 'raw query exception during acquire wraps into BranchDeploymentLockStorageFailure' );
+}
+$database->inserts         = array( 0 );
+$database->get_row_failure = $raw_db_error;
+try {
+	( new WordPressUpdaterLock() )->acquire();
+	$assert( false, 'raw get_row exception during acquire must become LOCK_STORAGE' );
+} catch ( BranchDeploymentLockStorageFailure $failure ) {
+	$assert( $failure->getPrevious() === $raw_db_error, 'raw get_row exception during acquire wraps into BranchDeploymentLockStorageFailure' );
+}
+$database->prepare_failure = $raw_db_error;
+try {
+	( new WordPressUpdaterLock() )->current_token();
+	$assert( false, 'raw prepare exception during current_token must become LOCK_STORAGE' );
+} catch ( BranchDeploymentLockStorageFailure $failure ) {
+	$assert( $failure->getPrevious() === $raw_db_error, 'raw prepare exception during current_token wraps into BranchDeploymentLockStorageFailure' );
+}
+$database->inserts = array( 1 );
+try {
+	( new WordPressUpdaterLock() )->run(
+		static function () use ( $database, $raw_db_error ): bool {
+			$database->query_failure = $raw_db_error;
+			return true;
+		}
+	);
+	$assert( false, 'raw query exception during run() release must become LOCK_STORAGE' );
+} catch ( BranchDeploymentLockStorageFailure $failure ) {
+	$assert( $failure->getPrevious() === $raw_db_error && FailureReason::LOCK_STORAGE === $failure->reason(), 'raw query exception during run() release preserves LOCK_STORAGE instead of LOCK_RELEASE' );
 }
 
 // Remove only this fixture's temporary tree.

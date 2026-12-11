@@ -76,12 +76,12 @@ contract now requires admitted API `4`; see [MIGRATING.md](../MIGRATING.md).
 | --- | --- | --- |
 | Provider | `selected_commit_unsupported`, `repository_mismatch`, `ref_mismatch`, `provider_error` | `provider_error`: `http_<status>` when the provider's exception code is 100-599, else none |
 | Archive | `archive_prepare_failed` (a failure that is not an archive validation), `archive_custody_changed` | custody: `cleaned`, `identity` or `digest` |
-| Validator | `zip_unavailable`, `zip_invalid`, `entry_limit`, `entry_invalid`, `path_unsafe`, `path_collision`, `layout_invalid`, `entry_unsupported`, `entry_encrypted`, `compressed_too_large`, `expanded_too_large`, `archive_corrupt`, `subdirectory_missing`, `package_dir_missing`, `identity_mismatch`, `header_missing`, `header_unreadable`, `version_missing`, `version_invalid`, `compat_invalid`, `requires_newer_php`, `requires_newer_wp`, `plugin_missing`, `theme_missing`, `multiple_plugins`, `package_type_mismatch` | header failures: `Plugin Name`, `Theme Name`, `Version`, `Requires PHP` or `Requires at least` |
+| Validator | `zip_unavailable`, `zip_invalid`, `entry_limit`, `entry_invalid`, `path_unsafe`, `path_collision`, `layout_invalid`, `entry_unsupported`, `entry_encrypted`, `compressed_too_large`, `expanded_too_large`, `archive_corrupt`, `subdirectory_missing`, `package_dir_missing`, `identity_mismatch`, `header_missing`, `header_unreadable`, `version_missing`, `version_invalid`, `compat_invalid`, `requires_newer_php`, `requires_newer_wp`, `plugin_missing`, `theme_missing`, `multiple_plugins`, `package_type_mismatch` | header failures: `Plugin Name`, `Theme Name`, `Version`, `Requires PHP` or `Requires at least`; safety failures: `ArchiveSafety::PATH_FAILURES`, `ArchiveSafety::ENTRY_TYPE_REASONS`, `ArchiveSafety::ENTRY_SIZE_FAILURES`, or `archive_expanded_limit` |
 | Preflight | `preflight_multisite`, `preflight_file_mods_disabled`, `preflight_filesystem_not_direct`, `preflight_maintenance_active` | none |
 | Target policy | `target_is_working_copy` | none |
 | Lock | `lock_held`, `lock_token_invalid` (missing or malformed token), `lock_stale_release_failed`, `lock_stale_reinsert_failed`, `lock_storage`, `lock_release` | none |
 | WordPress Core | `core_invalid_request`, `core_wordpress_refused`, `core_wordpress_failed`, `core_wordpress_restored`, `core_wordpress_uncertain`, `core_operation_mismatch` | an allow-listed upgrader WP_Error code, or a closed cause (see below) |
-| Postcondition | `baseline_unreadable`, `baseline_changed`, `identifier_mismatch`, `adopt_failed` | none |
+| Postcondition | `baseline_unreadable`, `baseline_changed`, `identifier_mismatch`, `adopt_failed` | `baseline_unreadable` / `baseline_changed`: retains the triggering Core failure's screened detail when present; others: none |
 | Ambiguous | `durability_uncertain`, `journal_uncertain` | none |
 | Cleanup | `cleanup_also_failed` | none |
 
@@ -91,7 +91,8 @@ The 26 validator reasons group the 29 numeric `ArchiveValidator::CODE_*` causes:
 are unchanged.
 
 Closed Core details: `exception`, `php_error` (a thrown Throwable; its class, code and message are
-withheld), `hook_removal_failed`, `input_invalid`, `archive_changed`, `identifier_mismatch`,
+withheld), `hook_removal_failed`, `input_invalid`, `archive_changed`, `archive_changed_cleaned`,
+`archive_changed_identity`, `archive_changed_digest`, `identifier_mismatch`,
 `artifact_unsupported`, `theme_archive_invalid`, `theme_parent_invalid`, `theme_parent_missing`,
 and the source-selection causes `source_invalid`, `subdirectory_missing`, `destination_exists`,
 `move_failed`.

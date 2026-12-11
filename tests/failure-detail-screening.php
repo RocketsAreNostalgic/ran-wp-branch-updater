@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
 
+use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WPBranchUpdater\V1\Runtime\AdmittedFailureReason;
@@ -109,6 +110,22 @@ foreach ( range( 100, 599 ) as $http_status ) {
 	$assert( AdmittedFailureReason::screen_detail( $http_detail ) === $http_detail, 'http status detail survives: ' . $http_detail );
 }
 
+// Every allow-listed WordPress upgrader error code, custody detail, and ArchiveSafety closed detail survives.
+$upgrader_codes  = ( new ReflectionClassConstant( WordPressCorePackageExecutor::class, 'UPGRADER_ERROR_CODES' ) )->getValue();
+$custody_details = ( new ReflectionClassConstant( WordPressCorePackageExecutor::class, 'CUSTODY_DETAILS' ) )->getValue();
+$assert( is_array( $upgrader_codes ) && count( $upgrader_codes ) >= 43, 'expanded upgrader error code allow-list is present' );
+$assert( is_array( $custody_details ) && 3 === count( $custody_details ), 'closed custody detail map is present' );
+foreach ( array_merge(
+	$upgrader_codes,
+	array_values( $custody_details ),
+	ArchiveSafety::PATH_FAILURES,
+	ArchiveSafety::ENTRY_TYPE_REASONS,
+	ArchiveSafety::ENTRY_SIZE_FAILURES,
+	array( 'archive_expanded_limit' )
+) as $closed_detail ) {
+	$assert( is_string( $closed_detail ) && AdmittedFailureReason::screen_detail( $closed_detail ) === $closed_detail, 'closed allow-listed detail survives: ' . (string) $closed_detail );
+}
+
 // Shared corpus: the installed ran/updater-support dev copy is the pinned contract (composer.lock binds the tag).
 // Every hostile and strict-only entry is dropped through the record and the reasoned failure; every benign entry
 // that is inside this package's charset survives as the exact bounded prefix, and every one outside it is dropped.
@@ -169,15 +186,17 @@ $assert( null === ReasonedFailure::find( new RuntimeException( 'plain' ) ), 'fin
 // A new site that passes anything else (for example message text) fails here until it is reviewed.
 $allowed_origins = array(
 	'$header',
+	'$detail',
 	'$required',
 	'$name',
 	'$changed',
 	'$parent_failure',
 	'$result->get_detail()',
 	'$this->detail',
+	'$this->reason?->detail',
 	'$this->error_detail( $result )',
+	'self::custody_detail( $failure )',
 	'$failure instanceof \Error ? \'php_error\' : \'exception\'',
-	'$failure instanceof ReasonedFailure ? \'archive_changed\' : \'input_invalid\'',
 );
 // Argument index of the detail for each constructor, factory or wrapper helper. Class names match
 // `new X(` however it is qualified; subclasses found in src/ and `new self(` / `new static(` inside a

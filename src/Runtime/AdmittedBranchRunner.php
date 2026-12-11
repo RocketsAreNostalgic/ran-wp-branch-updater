@@ -103,7 +103,7 @@ final class AdmittedBranchRunner {
 		try {
 			return $this->execute_locked( $deployment, $artifact );
 		} catch ( Throwable $failure ) {
-			$this->reason = $this->reason_of( $failure );
+			$this->reason ??= $this->reason_of( $failure );
 			throw $failure;
 		} finally {
 			$this->cleanup_locked_artifact( $artifact );
@@ -118,6 +118,7 @@ final class AdmittedBranchRunner {
 		$artifact->assert_unchanged();
 		$this->stage = 'policy_blocked';
 		if ( $this->target->maintenance_active() ) {
+			$this->reason = new AdmittedFailureReason( FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE );
 			return 'deployment_maintenance_active';
 		}
 		$this->target->assert_mutation_allowed();
@@ -179,7 +180,9 @@ final class AdmittedBranchRunner {
 			if ( 'install' !== $deployment->operation ) {
 				return 'restoration_uncertain';
 			}
-			if ( CorePackageExecutionFailure::WORDPRESS_REFUSED !== $failure && CorePackageExecutionFailure::WORDPRESS_FAILED !== $failure ) {
+			if ( CorePackageExecutionFailure::INVALID_REQUEST !== $failure
+				&& CorePackageExecutionFailure::WORDPRESS_REFUSED !== $failure
+				&& CorePackageExecutionFailure::WORDPRESS_FAILED !== $failure ) {
 				return 'restoration_uncertain';
 			}
 			$raw_target_directory = $this->target->target_directory( $deployment );
@@ -195,10 +198,11 @@ final class AdmittedBranchRunner {
 		}
 		$current = $this->target->baseline_now( $deployment, $baseline );
 		if ( null === $current || $current['version'] !== $baseline['version'] || $current['active'] !== $baseline['active'] ) {
-			$this->reason = new AdmittedFailureReason( null === $current ? FailureReason::BASELINE_UNREADABLE : FailureReason::BASELINE_CHANGED );
+			$this->reason = new AdmittedFailureReason( null === $current ? FailureReason::BASELINE_UNREADABLE : FailureReason::BASELINE_CHANGED, $this->reason?->detail );
 			return 'restoration_uncertain';
 		}
 		return match ( $failure ) {
+			CorePackageExecutionFailure::INVALID_REQUEST,
 			CorePackageExecutionFailure::WORDPRESS_RESTORED,
 			CorePackageExecutionFailure::WORDPRESS_REFUSED,
 			CorePackageExecutionFailure::WORDPRESS_FAILED => 'upgrader_failed',
@@ -251,7 +255,16 @@ final class AdmittedBranchRunner {
 	}
 
 	private function outcome_for_failure( Throwable $failure ): string {
-		return $this->fenced ? 'interrupted' : ( $failure instanceof AdmittedBranchStageFailure ? $failure->outcome_code : $this->stage );
+		if ( $this->fenced ) {
+			return 'interrupted';
+		}
+		if ( $failure instanceof AdmittedBranchStageFailure ) {
+			return $failure->outcome_code;
+		}
+		if ( FailureReason::ARCHIVE_CUSTODY_CHANGED === $this->reason_of( $failure )?->reason ) {
+			return 'archive_integrity_failed';
+		}
+		return $this->stage;
 	}
 
 	/** A cleanup that failed beside another cause is recorded with it; it never replaces that cause. */
@@ -261,11 +274,13 @@ final class AdmittedBranchRunner {
 
 	/** Maps only the failure's own closed type or reason; a message is never read. */
 	private function reason_of( ?Throwable $failure ): ?AdmittedFailureReason {
-		return match ( true ) {
-			$failure instanceof ReasonedFailure => $failure->as_reason(),
-			$this->is_ambiguous( $failure ) => $failure->as_reason(),
-			default => null,
-		};
+		if ( null === $failure ) {
+			return null;
+		}
+		if ( $this->is_ambiguous( $failure ) ) {
+			return $failure->as_reason();
+		}
+		return ReasonedFailure::find( $failure )?->as_reason();
 	}
 
 	/** @phpstan-assert-if-true AdmittedBranchDurabilityFailure|BranchDeploymentJournalFailure|BranchDeploymentLockReleaseFailure|BranchDeploymentLockStorageFailure $failure */

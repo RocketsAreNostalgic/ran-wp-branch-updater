@@ -144,7 +144,7 @@ final class RAN_WP_Branch_Updater_ReasonTarget implements AdmittedTargetFacts {
 		return $this->baseline;
 	}
 	public function maintenance_active(): bool {
-		return false;
+		return (bool) ( $this->o['maintenance_active'] ?? false );
 	}
 	public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {}
 	public function installed( BranchDeploymentDeclaration $deployment ): array {
@@ -155,6 +155,9 @@ final class RAN_WP_Branch_Updater_ReasonTarget implements AdmittedTargetFacts {
 		);
 	}
 	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
+		if ( isset( $this->o['baseline_now_failure'] ) && $this->o['baseline_now_failure'] instanceof Throwable ) {
+			throw $this->o['baseline_now_failure'];
+		}
 		return array_key_exists( 'baseline_now', $this->o ) ? $this->o['baseline_now'] : $baseline;
 	}
 	public function adopt( BranchDeploymentDeclaration $deployment ): bool {
@@ -164,11 +167,21 @@ final class RAN_WP_Branch_Updater_ReasonTarget implements AdmittedTargetFacts {
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- These test-only fault-injection doubles share one standalone behavioral proof.
 final class RAN_WP_Branch_Updater_ReasonExecutor implements AdmittedPackageExecutor {
-	public int $executions = 0;
-	public function __construct( private CorePackageExecutionResult $result, private ?Throwable $preflight, private ?Throwable $execution = null ) {}
+	public int $executions       = 0;
+	private int $preflight_calls = 0;
+	public function __construct(
+		private CorePackageExecutionResult $result,
+		private ?Throwable $preflight,
+		private ?Throwable $execution = null,
+		private ?Throwable $locked_preflight = null
+	) {}
 	public function preflight( BranchDeploymentDeclaration $deployment, AdmittedBranchArtifact $artifact ): void {
-		if ( null !== $this->preflight ) {
+		++$this->preflight_calls;
+		if ( 1 === $this->preflight_calls && null !== $this->preflight ) {
 			throw $this->preflight;
+		}
+		if ( 2 === $this->preflight_calls && null !== $this->locked_preflight ) {
+			throw $this->locked_preflight;
 		}
 	}
 	public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
@@ -216,7 +229,12 @@ final class RAN_WP_Branch_Updater_ReasonFixtures {
 			$journal,
 			$o['archives'] ?? new RAN_WP_Branch_Updater_ReasonArchives( $artifact, $o['prepare_failure'] ?? null ),
 			new RAN_WP_Branch_Updater_ReasonTarget( $baseline, $o ),
-			$o['executor'] ?? new RAN_WP_Branch_Updater_ReasonExecutor( $o['result'] ?? CorePackageExecutionResult::succeeded(), $o['preflight_failure'] ?? null, $o['execute_failure'] ?? null ),
+			$o['executor'] ?? new RAN_WP_Branch_Updater_ReasonExecutor(
+				$o['result'] ?? CorePackageExecutionResult::succeeded(),
+				$o['preflight_failure'] ?? null,
+				$o['execute_failure'] ?? null,
+				$o['locked_preflight_failure'] ?? null
+			),
 			$o['lock'] ?? new RAN_WP_Branch_Updater_ReasonLock( $o['lock_failure'] ?? null )
 		);
 		$bound    = $theme ? $bound->theme( 'acme/demo', 'fixture-1', 'main', 'demo', $o['subdirectory'] ?? null ) : $bound->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: 'demo', subdirectory: $o['subdirectory'] ?? null );
@@ -359,7 +377,7 @@ try {
 
 // Core results: one reason per CorePackageExecutionFailure, detail passes through the screen.
 $core_outcomes = array(
-	'invalid_request'     => 'restoration_uncertain',
+	'invalid_request'     => 'upgrader_failed',
 	'wordpress_refused'   => 'upgrader_failed',
 	'wordpress_failed'    => 'upgrader_failed',
 	'wordpress_restored'  => 'upgrader_failed',
@@ -377,6 +395,32 @@ foreach ( CorePackageExecutionFailure::cases() as $failure ) {
 		FailureReason::for_core( $failure )
 	);
 }
+$check(
+	'pre-mutation INVALID_REQUEST theme_parent_missing on update stays upgrader_failed',
+	array(
+		'package_type' => 'theme',
+		'baseline'     => array(
+			'identifier' => 'demo',
+			'version'    => '1.0.0',
+			'active'     => false,
+		),
+		'result'       => CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, 'theme_parent_missing' ),
+	),
+	'upgrader_failed',
+	FailureReason::CORE_INVALID_REQUEST,
+	'theme_parent_missing'
+);
+$check(
+	'pre-mutation INVALID_REQUEST theme_parent_missing on fresh install with absent target stays upgrader_failed',
+	array(
+		'package_type' => 'theme',
+		'operation'    => 'install',
+		'result'       => CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, 'theme_parent_missing' ),
+	),
+	'upgrader_failed',
+	FailureReason::CORE_INVALID_REQUEST,
+	'theme_parent_missing'
+);
 $check(
 	'core failed with an upgrader code',
 	array(
@@ -399,8 +443,8 @@ $check(
 foreach ( array(
 	array( CorePackageExecutionFailure::WORDPRESS_FAILED, 'upgrader_failed' ),
 	array( CorePackageExecutionFailure::WORDPRESS_REFUSED, 'upgrader_failed' ),
+	array( CorePackageExecutionFailure::INVALID_REQUEST, 'upgrader_failed' ),
 	array( CorePackageExecutionFailure::WORDPRESS_UNCERTAIN, 'restoration_uncertain' ),
-	array( CorePackageExecutionFailure::INVALID_REQUEST, 'restoration_uncertain' ),
 	array( CorePackageExecutionFailure::OPERATION_MISMATCH, 'restoration_uncertain' ),
 	array( CorePackageExecutionFailure::WORDPRESS_RESTORED, 'restoration_uncertain' ),
 ) as [$install_failure, $expected_install_outcome] ) {
@@ -427,7 +471,7 @@ try {
 		'dangling symlink with trailing slash'   => $partial_install_root . '/dangling/',
 		'root slash path'                        => '/',
 	) as $partial_label => $partial_target ) {
-		foreach ( array( CorePackageExecutionFailure::WORDPRESS_FAILED, CorePackageExecutionFailure::WORDPRESS_REFUSED ) as $partial_failure ) {
+		foreach ( array( CorePackageExecutionFailure::WORDPRESS_FAILED, CorePackageExecutionFailure::WORDPRESS_REFUSED, CorePackageExecutionFailure::INVALID_REQUEST ) as $partial_failure ) {
 			$check(
 				'fresh install ' . $partial_failure->value . ' with ' . $partial_label,
 				array(
@@ -497,6 +541,73 @@ $check(
 	FailureReason::BASELINE_CHANGED
 );
 $check(
+	'unreadable baseline retains core detail',
+	array(
+		'baseline'     => RAN_WP_Branch_Updater_ReasonFixtures::BASELINE,
+		'baseline_now' => null,
+		'result'       => CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' ),
+	),
+	'restoration_uncertain',
+	FailureReason::BASELINE_UNREADABLE,
+	'copy_failed'
+);
+$check(
+	'changed baseline retains core detail',
+	array(
+		'baseline'     => RAN_WP_Branch_Updater_ReasonFixtures::BASELINE,
+		'baseline_now' => array_merge( RAN_WP_Branch_Updater_ReasonFixtures::BASELINE, array( 'version' => '9.9.9' ) ),
+		'result'       => CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'remove_old_failed' ),
+	),
+	'restoration_uncertain',
+	FailureReason::BASELINE_CHANGED,
+	'remove_old_failed'
+);
+$check(
+	'post-execute baseline_now throw does not overwrite recorded core reason',
+	array(
+		'baseline'             => RAN_WP_Branch_Updater_ReasonFixtures::BASELINE,
+		'result'               => CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' ),
+		'baseline_now_failure' => new RuntimeException( 'temporary facts read error' ),
+	),
+	'interrupted',
+	FailureReason::CORE_WORDPRESS_FAILED,
+	'copy_failed'
+);
+$check(
+	'pre-mutation maintenance active records PREFLIGHT_MAINTENANCE_ACTIVE',
+	array(
+		'maintenance_active' => true,
+	),
+	'deployment_maintenance_active',
+	FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE
+);
+$check(
+	'chained ReasonedFailure is resolved by reason_of',
+	array(
+		'preflight_failure' => new RuntimeException( 'outer wrapper', 0, new ReasonedFailure( 'inner', 'preflight_multisite' ) ),
+	),
+	'preflight_failed',
+	FailureReason::PREFLIGHT_MULTISITE
+);
+$check(
+	'custody throw inside initial preflight maps to archive_integrity_failed',
+	array(
+		'preflight_failure' => new ReasonedFailure( 'Prepared archive changed before use.', 'archive_custody_changed', 'identity' ),
+	),
+	'archive_integrity_failed',
+	FailureReason::ARCHIVE_CUSTODY_CHANGED,
+	'identity'
+);
+$check(
+	'wrapped custody throw inside locked preflight maps to archive_integrity_failed',
+	array(
+		'locked_preflight_failure' => new RuntimeException( 'wrapped custody', 0, new ReasonedFailure( 'Prepared archive changed before use.', 'archive_custody_changed', 'digest' ) ),
+	),
+	'archive_integrity_failed',
+	FailureReason::ARCHIVE_CUSTODY_CHANGED,
+	'digest'
+);
+$check(
 	'identifier mismatch',
 	array(
 		'operation'            => 'install',
@@ -532,8 +643,8 @@ $root = __DIR__ . '/build/failure-reasons-' . bin2hex( random_bytes( 4 ) );
 if ( ! mkdir( $root, 0700, true ) ) {
 	throw new RuntimeException( 'Cannot create failure reason fixture directory.' );
 }
-$sequence      = 0;
-$make_zip      = static function ( array $entries ) use ( $root, &$sequence ): string {
+$sequence            = 0;
+$make_zip            = static function ( array $entries ) use ( $root, &$sequence ): string {
 	$path = sprintf( '%s/fixture-%03d.zip', $root, ++$sequence );
 	$zip  = new ZipArchive();
 	if ( true !== $zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
@@ -547,9 +658,9 @@ $make_zip      = static function ( array $entries ) use ( $root, &$sequence ): s
 	$zip->close();
 	return $path;
 };
-$plugin_source = static fn( string $headers = "Plugin Name: Demo\nVersion: 1.2.3" ): string => "<?php\n/*\n{$headers}\n*/\n";
-$style         = static fn( string $headers = "Theme Name: Demo\nVersion: 1.2.3" ): string => "/*\n{$headers}\n*/\n";
-$via_zip       = static function ( string $archive, array $options = array(), int $limit = 10485760, ?GitHubFixtureProvider $provider = null ) use ( $root ): array {
+$plugin_source       = static fn( string $headers = "Plugin Name: Demo\nVersion: 1.2.3" ): string => "<?php\n/*\n{$headers}\n*/\n";
+$style               = static fn( string $headers = "Theme Name: Demo\nVersion: 1.2.3" ): string => "/*\n{$headers}\n*/\n";
+$via_zip             = static function ( string $archive, array $options = array(), int $limit = 10485760, ?GitHubFixtureProvider $provider = null ) use ( $root ): array {
 	$provider ??= new GitHubFixtureProvider( $archive, 'abc123' );
 	return RAN_WP_Branch_Updater_ReasonFixtures::run(
 		array_merge(
@@ -562,16 +673,16 @@ $via_zip       = static function ( string $archive, array $options = array(), in
 		)
 	);
 };
-$case          = static fn( array $entries, FailureReason $reason, ?string $detail = null, string $kind = 'zip', array $options = array() ): array => array(
+$case                = static fn( array $entries, FailureReason $reason, ?string $detail = null, string $kind = 'zip', array $options = array() ): array => array(
 	'entries' => $entries,
 	'reason'  => $reason,
 	'detail'  => $detail,
 	'kind'    => $kind,
 	'options' => $options,
 );
-$zip_cases     = array(
+$zip_cases           = array(
 	'not a zip'                  => $case( array(), FailureReason::ZIP_INVALID, null, 'raw' ),
-	'unsafe path'                => $case( array( 'repository/../demo/demo.php' => $plugin_source() ), FailureReason::PATH_UNSAFE ),
+	'unsafe path'                => $case( array( 'repository/../demo/demo.php' => $plugin_source() ), FailureReason::PATH_UNSAFE, 'path_dot_segment' ),
 	'case collision'             => $case(
 		array(
 			'repository/demo/Demo.php' => $plugin_source(),
@@ -629,16 +740,43 @@ $zip_cases     = array(
 			'declared_identifier' => 'other/other.php',
 		),
 	),
+	'renamed plugin main file'   => $case(
+		array( 'repository/demo/renamed.php' => $plugin_source() ),
+		FailureReason::IDENTITY_MISMATCH,
+		null,
+		'zip',
+		array(
+			'operation'           => 'update',
+			'declared_identifier' => 'demo/demo.php',
+		),
+	),
 );
-foreach ( $zip_cases as $label => $row ) {
-	$archive = 'raw' === $row['kind'] ? $root . '/not-a-zip.zip' : $make_zip( $row['entries'] );
-	if ( 'raw' === $row['kind'] ) {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write a deliberately invalid fixture archive in this isolated temporary directory.
-		file_put_contents( $archive, 'this is not a zip archive' );
+$previous_wp_version = $GLOBALS['wp_version'] ?? null;
+// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models the WordPress runtime version global.
+$GLOBALS['wp_version'] = '6.5';
+try {
+	foreach ( $zip_cases as $label => $row ) {
+		$archive = 'raw' === $row['kind'] ? $root . '/not-a-zip.zip' : $make_zip( $row['entries'] );
+		if ( 'raw' === $row['kind'] ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write a deliberately invalid fixture archive in this isolated temporary directory.
+			file_put_contents( $archive, 'this is not a zip archive' );
+		}
+		[$outcome, $record, $journal] = $via_zip( $archive, $row['options'] );
+		$assert( 'archive_integrity_failed' === $outcome && array( 'archive_integrity_failed' ) === $journal->finished, $label . ': the outcome code stays archive_integrity_failed' );
+		$assert( null !== $record && $row['reason'] === $record->reason && $row['detail'] === $record->detail, $label . ': reason ' . $row['reason']->value . ' and its closed detail are recorded' );
 	}
-	[$outcome, $record, $journal] = $via_zip( $archive, $row['options'] );
-	$assert( 'archive_integrity_failed' === $outcome && array( 'archive_integrity_failed' ) === $journal->finished, $label . ': the outcome code stays archive_integrity_failed' );
-	$assert( null !== $record && $row['reason'] === $record->reason && $row['detail'] === $record->detail, $label . ': reason ' . $row['reason']->value . ' and its closed detail are recorded' );
+	// Issue #162: Unparseable/missing runtime WordPress version maps to compat_invalid, not requires_newer_wp.
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture clears the runtime version global to verify compat_invalid.
+	$GLOBALS['wp_version'] = '';
+	[, $record]            = $via_zip( $make_zip( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.5" ) ) ) );
+	$assert( null !== $record && FailureReason::COMPAT_INVALID === $record->reason && 'Requires at least' === $record->detail, 'unparseable runtime WordPress version records compat_invalid rather than requires_newer_wp' );
+} finally {
+	if ( null === $previous_wp_version ) {
+		unset( $GLOBALS['wp_version'] );
+	} else {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore the standalone CLI fixture global cleanly.
+		$GLOBALS['wp_version'] = $previous_wp_version;
+	}
 }
 $zip = new ZipArchive();
 $zip->open( $root . '/many.zip', ZipArchive::CREATE | ZipArchive::OVERWRITE );
@@ -649,9 +787,41 @@ $zip->close();
 [, $record] = $via_zip( $root . '/many.zip' );
 $assert( null !== $record && FailureReason::ENTRY_LIMIT === $record->reason, 'entry limit: reason entry_limit is recorded' );
 [, $record] = $via_zip( $make_zip( array( 'repository/demo/demo.php' => $plugin_source() . str_repeat( ' ', 200000 ) ) ), array(), 3000 );
-$assert( null !== $record && FailureReason::EXPANDED_TOO_LARGE === $record->reason, 'expanded limit: reason expanded_too_large is recorded' );
+$assert( null !== $record && FailureReason::EXPANDED_TOO_LARGE === $record->reason && 'entry_compression_ratio' === $record->detail, 'expanded limit: reason expanded_too_large carries entry_compression_ratio detail' );
 [, $record] = $via_zip( $make_zip( array( 'repository/demo/demo.php' => $plugin_source() ) ), array(), 10 );
 $assert( null !== $record && FailureReason::ARCHIVE_PREPARE_FAILED === $record->reason && null === $record->detail, 'a non-validator archive failure is archive_prepare_failed without its message' );
+$oversized_source             = new class( $root . '/custody' ) implements AdmittedArchiveSource {
+	public function __construct( private string $directory ) {}
+	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
+		unset( $baseline );
+		$offer = new \RAN\WPBranchUpdater\V1\Archive\ArchiveOffer(
+			'fixture',
+			$deployment->repository_id,
+			'abc123',
+			static function ( string $destination, int $max ): void {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write one byte past the limit into the staged fixture file.
+				file_put_contents( $destination, str_repeat( 'X', $max + 1 ) );
+			},
+			static function (): void {}
+		);
+		try {
+			return PreparedArchive::download_and_validate( $offer, $deployment, $this->directory, 64 );
+		} catch ( RuntimeException $failure ) {
+			$cause = ReasonedFailure::find( $failure );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed archive reasons are recorded as data.
+			throw new AdmittedBranchStageFailure( 'archive_integrity_failed', $cause->reason ?? FailureReason::ARCHIVE_PREPARE_FAILED->value, $cause?->detail );
+		}
+	}
+	public function verify_current_head(): void {}
+};
+[$oversized_outcome, $record] = RAN_WP_Branch_Updater_ReasonFixtures::run(
+	array(
+		'operation'    => 'install',
+		'subdirectory' => 'demo',
+		'archives'     => $oversized_source,
+	)
+);
+$assert( 'archive_integrity_failed' === $oversized_outcome && null !== $record && FailureReason::COMPRESSED_TOO_LARGE === $record->reason && null === $record->detail, 'oversized download through PreparedArchive records compressed_too_large' );
 
 // Every numeric validator cause maps to its expected reason, and the table covers every CODE_* constant.
 $expected_reasons  = array(

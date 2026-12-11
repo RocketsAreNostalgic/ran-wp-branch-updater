@@ -54,20 +54,23 @@ $zip->addFromString( 'repo/b.txt', str_repeat( 'b', 700000 ) );
 $zip->setCompressionName( 'repo/b.txt', ZipArchive::CM_STORE );
 $zip->close();
 $deployment = new BranchDeploymentDeclaration( 'expanded-admission', 'plugin', 'demo', 'synthetic/demo', 'fixture', 'main', null, 'install' );
-/** @return array{code:int,bytes:int,facts:array{expanded:int,expected_version:string}|null} */
+/** @return array{code:int,detail:?string,bytes:int,facts:array{expanded:int,expected_version:string}|null} */
 $inspect = static function ( string $archive_path, int $limit ) use ( $deployment ): array {
 	$GLOBALS['ran_wp_branch_updater_bytes_read'] = 0;
 	$code                                        = 0;
+	$detail                                      = null;
 	$facts                                       = null;
 	try {
 		$facts = ( new ArchiveValidator() )->validate( $archive_path, $deployment, null, 10485760, $limit, '7.0' );
 	} catch ( RuntimeException $error ) {
-		$code = $error->getCode();
+		$code   = $error->getCode();
+		$detail = $error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure ? $error->detail : null;
 	}
 	return array(
-		'code'  => $code,
-		'bytes' => ran_wp_branch_updater_stream_bytes(),
-		'facts' => $facts,
+		'code'   => $code,
+		'detail' => $detail,
+		'bytes'  => ran_wp_branch_updater_stream_bytes(),
+		'facts'  => $facts,
 	);
 };
 $total   = strlen( $header ) + 1400000;
@@ -80,7 +83,7 @@ $assert(
 	'Exact aggregate boundary must preserve valid archive facts and all streamed bytes.'
 );
 $over = $inspect( $archive_path, 1048576 );
-$assert( ArchiveValidator::CODE_EXPANDED_TOO_LARGE === $over['code'] && strlen( $header ) + 700000 === $over['bytes'], 'Cumulative rejection must avoid reading the already-over-limit entry.' );
+$assert( ArchiveValidator::CODE_EXPANDED_TOO_LARGE === $over['code'] && 'archive_expanded_limit' === $over['detail'] && strlen( $header ) + 700000 === $over['bytes'], 'Cumulative rejection must avoid reading the already-over-limit entry and carry archive_expanded_limit.' );
 $one_over = $inspect( $archive_path, $total - 1 );
 $assert( ArchiveValidator::CODE_EXPANDED_TOO_LARGE === $one_over['code'] && $over['bytes'] === $one_over['bytes'], 'One byte over the aggregate cap must refuse the same final entry.' );
 $first_over = $inspect( $archive_path, strlen( $header ) - 1 );
@@ -161,8 +164,8 @@ $ratio_zip->addFromString( 'repo/dense.txt', str_repeat( 'A', 262144 ) );
 $ratio_zip->close();
 $ratio_result = $inspect( $ratio_bomb_path, 209715200 );
 $assert(
-	ArchiveValidator::CODE_EXPANDED_TOO_LARGE === $ratio_result['code'] && strlen( $header ) === $ratio_result['bytes'],
-	'High compression-ratio entry above the floor must fail before streaming its payload.'
+	ArchiveValidator::CODE_EXPANDED_TOO_LARGE === $ratio_result['code'] && 'entry_compression_ratio' === $ratio_result['detail'] && strlen( $header ) === $ratio_result['bytes'],
+	'High compression-ratio entry above the floor must fail before streaming its payload with entry_compression_ratio detail.'
 );
 
 // Small legitimate highly compressible asset below the decompressed floor must remain admissible.
@@ -251,7 +254,7 @@ $dir_zip->addFromString( 'repo/sub/', 'unexpected-directory-payload' );
 $dir_zip->setExternalAttributesName( 'repo/sub/', ZipArchive::OPSYS_UNIX, 0040755 << 16 );
 $dir_zip->close();
 $dir_result = $inspect( $dir_payload_path, 209715200 );
-$assert( ArchiveValidator::CODE_ARCHIVE_INTEGRITY === $dir_result['code'], 'Directory entry carrying payload bytes must fail integrity validation.' );
+$assert( ArchiveValidator::CODE_ARCHIVE_INTEGRITY === $dir_result['code'] && 'entry_directory_payload' === $dir_result['detail'], 'Directory entry carrying payload bytes must fail integrity validation with entry_directory_payload detail.' );
 
 foreach ( array( 'valid', 'crc', 'size', 'compressed', 'zero-claimed', 'ratio-bomb', 'small-asset', 'below-floor', 'at-floor', 'valid-dir', 'bad-dir-crc', 'dir-payload' ) as $case ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only this proof's known synthetic ZIP paths.

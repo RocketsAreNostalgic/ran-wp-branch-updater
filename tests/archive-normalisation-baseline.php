@@ -231,7 +231,7 @@ $wrong_identity = $zip( array( 'repository/demo/demo.php' => $plugin() ) );
 $reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $wrong_identity, $deployment( 'wrong-identity', 'update', 'demo', 'other/other.php' ), 'other/other.php' );
 
 $missing_main = $zip( array( 'repository/demo/demo.php' => $plugin() ) );
-$reject( ArchiveValidator::CODE_PLUGIN_MISSING, $missing_main, $deployment( 'missing-main', 'update', 'demo', 'demo/missing.php' ), 'demo/missing.php' );
+$reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $missing_main, $deployment( 'missing-main', 'update', 'demo', 'demo/missing.php' ), 'demo/missing.php' );
 
 // Cross-type detection (ran-booster#1534): report package_type_mismatch only for valid opposite-type headers.
 $theme_decl     = static fn( string $id, ?string $subdirectory = 'demo' ): BranchDeploymentDeclaration => new BranchDeploymentDeclaration(
@@ -396,7 +396,7 @@ foreach ( array(
 $assert( '1.2.3' === $validate( $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.4.0-beta1" ) ) ), $deployment( 'tilde-prerelease-php-ok' ), null, '6.8', '8.4.0~rc1-1+ubuntu22.04.1+deb.sury.org+1' )['expected_version'], 'tilde-separated PHP RC still satisfies lower prerelease requirement' );
 foreach ( array( '8.invalid', '8.2.x', '8.2.0abc', '8.2.15abc', '8.2.0beta1foo', '8.2.0.1.2' ) as $malformed_php ) {
 	$reject(
-		ArchiveValidator::CODE_REQUIRES_NEWER_PHP,
+		ArchiveValidator::CODE_COMPATIBILITY_INVALID,
 		$zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.0" ) ) ),
 		$deployment( 'malformed-runtime-php' ),
 		null,
@@ -413,7 +413,7 @@ foreach ( array( '6.8', '6.8.0' ) as $required_wp ) {
 }
 $reject( ArchiveValidator::CODE_REQUIRES_NEWER_WP, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.8.1" ) ) ), $deployment( 'wp-prerelease-older' ), null, '6.8-RC1' );
 foreach ( array( 'invalid-wp', '6.8+build1', '6.8.0-ubuntu1' ) as $invalid_runtime_wp ) {
-	$reject( ArchiveValidator::CODE_REQUIRES_NEWER_WP, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.5" ) ) ), $deployment( 'wp-invalid-runtime' ), null, $invalid_runtime_wp );
+	$reject( ArchiveValidator::CODE_COMPATIBILITY_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.5" ) ) ), $deployment( 'wp-invalid-runtime' ), null, $invalid_runtime_wp );
 }
 $reject( ArchiveValidator::CODE_VERSION_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3+build1" ) ) ), $deployment( 'version-build-meta' ) );
 $reject( ArchiveValidator::CODE_COMPATIBILITY_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.2+build1" ) ) ), $deployment( 'php-build-meta' ) );
@@ -478,8 +478,72 @@ $assert( '1.2.3' === $validate( $mixed_php_ext, $deployment( 'mixed-php-ext' ) )
 
 // Issue #135: Nested installed identifier rejection and separate subdirectory configuration validation.
 $nested_id_zip = $zip( array( 'repository/demo/demo.php' => $plugin() ) );
-$reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $nested_id_zip, $deployment( 'nested-id', 'update', 'demo', 'other/demo/demo.php' ), 'other/demo/demo.php' );
-$reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $nested_id_zip, $deployment( 'non-php-id', 'update', 'demo', 'demo/demo.txt' ), 'demo/demo.txt' );
+$reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $nested_id_zip, $deployment( 'nested-id', 'update', 'demo', 'demo/demo.php' ), 'other/demo/demo.php' );
+$reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $nested_id_zip, $deployment( 'non-php-id', 'update', 'demo', 'demo/demo.php' ), 'demo/demo.txt' );
+
+// Issue #162: Direct ArchiveValidator::validate() separates missing/unreadable/0-byte ZIPs from CODE_COMPRESSED_TOO_LARGE,
+// admits valid UTF-8 archive paths (allow_utf8: true), and propagates ArchiveSafety closed details.
+$empty_archive = $root . '/empty.zip';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create a zero-byte fixture to prove CODE_ZIP_INVALID vs CODE_COMPRESSED_TOO_LARGE.
+file_put_contents( $empty_archive, '' );
+$reject( ArchiveValidator::CODE_ZIP_INVALID, $root . '/does-not-exist.zip', $deployment( 'missing-file' ) );
+$reject( ArchiveValidator::CODE_ZIP_INVALID, $root, $deployment( 'dir-as-archive' ) );
+$reject( ArchiveValidator::CODE_ZIP_INVALID, $empty_archive, $deployment( 'empty-file' ) );
+try {
+	$validator->validate( $valid, $deployment( 'over-compressed-limit' ), null, 1, 20971520, '6.5' );
+	$assert( false, 'direct validate() over compressed limit must fail' );
+} catch ( \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure $expected ) {
+	$assert(
+		ArchiveValidator::CODE_COMPRESSED_TOO_LARGE === $expected->getCode()
+			&& 'compressed_too_large' === $expected->reason
+			&& null === $expected->detail,
+		'direct validate() over compressed limit emits CODE_COMPRESSED_TOO_LARGE'
+	);
+}
+$utf8_zip = $zip(
+	array(
+		'repository/demo/demo.php'        => $plugin(),
+		"repository/demo/caf\u{00E9}.txt" => 'utf8 content',
+		'repository/demo/日本語/readme.txt'  => 'utf8 dir content',
+	)
+);
+$assert( '1.2.3' === $validate( $utf8_zip, $deployment( 'utf8-paths' ) )['expected_version'], 'valid non-ASCII UTF-8 archive paths are admitted (allow_utf8: true)' );
+foreach ( array(
+	'dot segment'   => array( 'repository/../demo/demo.php', 'path_dot_segment' ),
+	'reserved name' => array( 'repository/demo/com¹.php', 'component_reserved_name' ),
+	'bidi control'  => array( "repository/demo/bid\u{202E}.php", 'path_control_character' ),
+	'unsafe char'   => array( 'repository/demo/bad:name.php', 'path_unsafe_character' ),
+) as $path_label => [$bad_entry_path, $expected_path_detail] ) {
+	$bad_path_zip = $zip(
+		array(
+			'repository/demo/demo.php' => $plugin(),
+			$bad_entry_path            => 'x',
+		)
+	);
+	try {
+		$validate( $bad_path_zip, $deployment( 'path-detail' ) );
+		$assert( false, 'unsafe path unexpectedly passed: ' . $path_label );
+	} catch ( \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure $expected ) {
+		$assert(
+			ArchiveValidator::CODE_PATH_UNSAFE === $expected->getCode()
+				&& 'path_unsafe' === $expected->reason
+				&& $expected_path_detail === $expected->detail,
+			'unsafe path propagates ArchiveSafety closed detail ' . $expected_path_detail . ' for ' . $path_label
+		);
+	}
+}
+$validate_entry_name = new ReflectionMethod( ArchiveValidator::class, 'validate_entry_name' );
+try {
+	$validate_entry_name->invoke( $validator, "repository/demo/bad\xFF.php" );
+	$assert( false, 'malformed UTF-8 entry name must fail validation' );
+} catch ( \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure $expected ) {
+	$assert(
+		ArchiveValidator::CODE_PATH_UNSAFE === $expected->getCode()
+			&& 'path_unsafe' === $expected->reason
+			&& 'path_unsafe_character' === $expected->detail,
+		'malformed UTF-8 entry name fails with CODE_PATH_UNSAFE and path_unsafe_character detail'
+	);
+}
 
 // Issue #140: Adopted beta.11 ArchiveSafety origin_os (OS X 19 / NTFS 10) and path/reserved-name rules.
 $origin_zip = static function ( int $origin_os, int $dir_attr, int $file_attr, ?int $extra_attr = null ) use ( $root, &$sequence, $plugin ): string {
@@ -534,34 +598,39 @@ foreach ( array( 'repository/demo/com¹.php', 'repository/demo/lpt³.txt', "repo
 
 foreach ( array( '../escape', '/demo', 'demo\\sub', 'packages//demo', "demo\n", 'packages/%2e%2e/demo' ) as $bad_subdir ) {
 	try {
-		$validate( $valid, $deployment( 'bad-subdir', 'install', $bad_subdir ) );
+		$deployment( 'bad-subdir', 'install', $bad_subdir );
 		$assert( false, 'invalid subdirectory configuration unexpectedly succeeded: ' . $bad_subdir );
-	} catch ( InvalidArgumentException $expected ) {
-		$assert( 'The package subdirectory must be a normalized relative path.' === $expected->getMessage(), 'invalid subdirectory throws configuration error rather than archive CODE_PATH_UNSAFE: ' . $bad_subdir );
+	} catch ( RuntimeException $expected ) {
+		$assert( 'Invalid branch deployment declaration.' === $expected->getMessage() && 0 === $expected->getCode(), 'invalid subdirectory fails in BranchDeploymentDeclaration rather than archive CODE_PATH_UNSAFE: ' . $bad_subdir );
 	}
 }
 $assert( '1.2.3' === $validate( $valid, $deployment( 'padded-subdir', 'install', '  demo/  ' ) )['expected_version'], 'subdirectory configuration normalizes whitespace and trailing slash' );
 $root_plugin = $zip( array( 'repository/demo.php' => $plugin() ) );
 $assert( '1.2.3' === $validate( $root_plugin, $deployment( 'blank-subdir', 'install', '   ' ) )['expected_version'], 'whitespace-only subdirectory normalizes to root package' );
 
-// Issue #119: Unknown non-null collision and entry-type codes from ArchiveSafety must fail closed.
+// Issue #119 / #162: ArchiveSafety entry_type_reason details propagate and unknown non-null codes fail closed.
 $reject_collision  = new ReflectionMethod( ArchiveValidator::class, 'reject_collision_failure' );
 $reject_entry_type = new ReflectionMethod( ArchiveValidator::class, 'reject_entry_type_failure' );
 $hostile_code      = 'future_code https://user:secret@example.test /var/www/html <script> ' . hash( 'sha256', 'x' );
 $reject_collision->invoke( $validator, null );
 $reject_entry_type->invoke( $validator, null );
 foreach ( array(
-	'duplicate collision'    => array( $reject_collision, 'path_duplicate', ArchiveValidator::CODE_PATH_COLLISION, 'path_collision' ),
-	'file-parent collision'  => array( $reject_collision, 'file_parent_collision', ArchiveValidator::CODE_FILE_PARENT_COLLISION, 'path_collision' ),
-	'unknown collision'      => array( $reject_collision, 'future_collision_rule', ArchiveValidator::CODE_PATH_COLLISION, 'path_collision' ),
-	'empty collision code'   => array( $reject_collision, '', ArchiveValidator::CODE_PATH_COLLISION, 'path_collision' ),
-	'hostile collision code' => array( $reject_collision, $hostile_code, ArchiveValidator::CODE_PATH_COLLISION, 'path_collision' ),
-	'unsupported entry type' => array( $reject_entry_type, 'entry_type_unsupported', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported' ),
-	'invalid entry metadata' => array( $reject_entry_type, 'entry_metadata_invalid', ArchiveValidator::CODE_ENTRY_INVALID, 'entry_invalid' ),
-	'unknown entry type'     => array( $reject_entry_type, 'entry_origin_future', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported' ),
-	'empty entry-type code'  => array( $reject_entry_type, '', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported' ),
-	'hostile entry code'     => array( $reject_entry_type, $hostile_code, ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported' ),
-) as $unknown_label => [$reject_method, $helper_code, $expected_code, $expected_reason] ) {
+	'duplicate collision'        => array( $reject_collision, 'path_duplicate', ArchiveValidator::CODE_PATH_COLLISION, 'path_collision', null ),
+	'file-parent collision'      => array( $reject_collision, 'file_parent_collision', ArchiveValidator::CODE_FILE_PARENT_COLLISION, 'path_collision', null ),
+	'unknown collision'          => array( $reject_collision, 'future_collision_rule', ArchiveValidator::CODE_PATH_COLLISION, 'path_collision', null ),
+	'empty collision code'       => array( $reject_collision, '', ArchiveValidator::CODE_PATH_COLLISION, 'path_collision', null ),
+	'hostile collision code'     => array( $reject_collision, $hostile_code, ArchiveValidator::CODE_PATH_COLLISION, 'path_collision', null ),
+	'entry metadata unavailable' => array( $reject_entry_type, 'entry_metadata_unavailable', ArchiveValidator::CODE_ENTRY_INVALID, 'entry_invalid', 'entry_metadata_unavailable' ),
+	'entry type mismatch'        => array( $reject_entry_type, 'entry_type_mismatch', ArchiveValidator::CODE_ENTRY_INVALID, 'entry_invalid', 'entry_type_mismatch' ),
+	'entry type special'         => array( $reject_entry_type, 'entry_type_special', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported', 'entry_type_special' ),
+	'entry origin unsupported'   => array( $reject_entry_type, 'entry_origin_unsupported', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported', 'entry_origin_unsupported' ),
+	'entry volume label'         => array( $reject_entry_type, 'entry_volume_label', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported', 'entry_volume_label' ),
+	'legacy unsupported type'    => array( $reject_entry_type, 'entry_type_unsupported', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported', null ),
+	'legacy invalid metadata'    => array( $reject_entry_type, 'entry_metadata_invalid', ArchiveValidator::CODE_ENTRY_INVALID, 'entry_invalid', null ),
+	'unknown entry type'         => array( $reject_entry_type, 'entry_origin_future', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported', null ),
+	'empty entry-type code'      => array( $reject_entry_type, '', ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported', null ),
+	'hostile entry code'         => array( $reject_entry_type, $hostile_code, ArchiveValidator::CODE_ENTRY_UNSUPPORTED, 'entry_unsupported', null ),
+) as $unknown_label => [$reject_method, $helper_code, $expected_code, $expected_reason, $expected_detail] ) {
 	try {
 		$reject_method->invoke( $validator, $helper_code );
 		$assert( false, 'non-null helper failure unexpectedly passed: ' . $unknown_label );
@@ -569,7 +638,7 @@ foreach ( array(
 		$assert(
 			$expected_code === $expected->getCode()
 				&& $expected_reason === $expected->reason
-				&& null === $expected->detail
+				&& $expected_detail === $expected->detail
 				&& ! str_contains( $expected->getMessage(), 'future_' )
 				&& ! str_contains( $expected->getMessage(), 'example.test' )
 				&& ! str_contains( $expected->getMessage(), '/var/www' )

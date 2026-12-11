@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace RAN\WPBranchUpdater\V1\Runtime;
 
+use InvalidArgumentException;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\PluginFileIdentifier;
+use RAN\WPBranchUpdater\V1\WordPress\InstalledPackageIdentifier;
 use RuntimeException;
 
 /** Declaration is deliberately source-specific: a branch revision is not a release. */
 final readonly class BranchDeploymentDeclaration {
+	public ?string $subdirectory;
+
 	public function __construct(
 		public string $attempt_id,
 		public string $package_type,
@@ -19,7 +23,7 @@ final readonly class BranchDeploymentDeclaration {
 		public string $branch,
 		public ?string $expected_head,
 		public string $operation = 'update',
-		public ?string $subdirectory = null,
+		?string $subdirectory = null,
 		public ?string $installed_identifier = null,
 		public ?string $selected_commit = null,
 		public ?string $expected_identifier = null,
@@ -39,6 +43,39 @@ final readonly class BranchDeploymentDeclaration {
 		if ( ! PackageDirectory::is_valid_name( $slug ) || ! in_array( $package_type, array( 'plugin', 'theme' ), true )
 			|| ! in_array( $operation, array( 'install', 'update' ), true ) || '' === trim( $attempt_id ) || '' === trim( $repository ) || '' === trim( $repository_id )
 			|| '' === trim( $branch ) || ( null !== $expected_head && '' === trim( $expected_head ) ) ) {
-			throw new RuntimeException( 'Invalid branch deployment declaration.' ); }
+			throw new RuntimeException( 'Invalid branch deployment declaration.' );
+		}
+		try {
+			$this->subdirectory = PackageDirectory::normalize( $subdirectory );
+		} catch ( InvalidArgumentException ) {
+			throw new RuntimeException( 'Invalid branch deployment declaration.' );
+		}
+		if ( null !== $installed_identifier ) {
+			$this->assert_valid_installed_identifier( $package_type, $installed_identifier );
+		}
+	}
+
+	private function assert_valid_installed_identifier( string $package_type, string $installed_identifier ): void {
+		if ( trim( $installed_identifier ) !== $installed_identifier ) {
+			throw new RuntimeException( 'Invalid installed package identifier.' );
+		}
+		try {
+			if ( InstalledPackageIdentifier::normalize( $installed_identifier ) !== $installed_identifier ) {
+				throw new RuntimeException( 'Invalid installed package identifier.' );
+			}
+		} catch ( InvalidArgumentException ) {
+			throw new RuntimeException( 'Invalid installed package identifier.' );
+		}
+		if ( 'theme' === $package_type ) {
+			if ( ! PackageDirectory::is_valid_name( $installed_identifier ) ) {
+				throw new RuntimeException( 'Invalid installed package identifier.' );
+			}
+			return;
+		}
+		if ( 1 !== substr_count( $installed_identifier, '/' )
+			|| ! PluginFileIdentifier::is_valid( $installed_identifier )
+			|| ! PackageDirectory::is_valid_name( dirname( $installed_identifier ) ) ) {
+			throw new RuntimeException( 'Invalid installed package identifier.' );
+		}
 	}
 }

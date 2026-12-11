@@ -11,6 +11,7 @@ use RAN\UpdaterSupport\V1\WordPressHeaders;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure;
 use Throwable;
 use WP_Error;
@@ -26,7 +27,57 @@ class WordPressCorePackageExecutor {
 	 * The only WP_Error codes whose text is passed on as failure detail: stable, public WordPress upgrader
 	 * and filesystem codes. Any other code, and every WP_Error message (which can hold local paths), is dropped.
 	 */
-	private const UPGRADER_ERROR_CODES = array( 'incompatible_archive', 'incompatible_archive_empty', 'incompatible_archive_no_plugins', 'incompatible_archive_theme_no_style', 'incompatible_archive_theme_no_name', 'incompatible_archive_theme_no_template', 'incompatible_archive_theme_no_theme', 'fs_unavailable', 'fs_error', 'fs_no_root_dir', 'fs_no_content_dir', 'fs_no_plugins_dir', 'fs_no_themes_dir', 'fs_no_folder', 'mkdir_failed', 'mkdir_failed_destination', 'copy_failed', 'copy_failed_to_dest', 'files_not_writable', 'remove_old_failed', 'folder_exists', 'bad_request', 'no_package', 'download_failed', 'up_to_date', 'plugin_not_found', 'theme_not_found', 'plugin_update_fatal_error_rollback_successful' );
+	private const UPGRADER_ERROR_CODES = array(
+		'incompatible_archive',
+		'incompatible_archive_empty',
+		'incompatible_archive_no_plugins',
+		'incompatible_archive_theme_no_style',
+		'incompatible_archive_theme_no_name',
+		'incompatible_archive_theme_no_template',
+		'incompatible_archive_theme_no_theme',
+		'fs_unavailable',
+		'fs_error',
+		'fs_no_root_dir',
+		'fs_no_content_dir',
+		'fs_no_plugins_dir',
+		'fs_no_themes_dir',
+		'fs_no_folder',
+		'mkdir_failed',
+		'mkdir_failed_destination',
+		'mkdir_failed_ziparchive',
+		'mkdir_failed_pclzip',
+		'mkdir_failed_copy_dir',
+		'copy_failed',
+		'copy_failed_to_dest',
+		'copy_failed_ziparchive',
+		'copy_failed_pclzip',
+		'copy_failed_space',
+		'disk_full_unzip_file',
+		'files_not_writable',
+		'remove_old_failed',
+		'folder_exists',
+		'bad_request',
+		'no_package',
+		'download_failed',
+		'up_to_date',
+		'plugin_not_found',
+		'theme_not_found',
+		'plugin_update_fatal_error',
+		'plugin_update_fatal_error_rollback_successful',
+		'plugin_update_fatal_error_rollback_failed',
+		'temp_backup_mkdir_failed',
+		'temp_backup_move_failed',
+		'temp_backup_restore_failed',
+		'locked',
+		'unable_to_connect_to_filesystem',
+		'unable_to_clear_destination',
+	);
+	/** Closed causes carried by PreparedArchive::assert_unchanged() custody failures. */
+	private const CUSTODY_DETAILS = array(
+		'cleaned'  => 'archive_changed_cleaned',
+		'identity' => 'archive_changed_identity',
+		'digest'   => 'archive_changed_digest',
+	);
 	/** Closed causes carried as the data of this package's own source-selection WP_Error. */
 	private const SOURCE_FAILURES = array( 'source_invalid', 'subdirectory_missing', 'destination_exists', 'move_failed' );
 	private const SOURCE_ERROR    = 'ran_branch_deployment_invalid_package_source';
@@ -58,21 +109,32 @@ class WordPressCorePackageExecutor {
 		if ( $inputs instanceof CorePackageExecutionResult ) {
 			return $inputs;
 		}
-		$parent_failure = 'theme' === $type ? $this->theme_parent_failure( $artifact, $inputs['slug'], $inputs['subdirectory'] ) : null;
+		try {
+			$parent_failure = 'theme' === $type ? $this->theme_parent_failure( $artifact, $inputs['slug'], $inputs['subdirectory'] ) : null;
+		} catch ( Throwable $failure ) {
+			return self::custody_result( $failure );
+		}
 		if ( null !== $parent_failure ) {
 			return CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, $parent_failure );
 		}
-		$pre_download  = $this->pre_download_filter( $type, 'install', $artifact, null );
-		$source_filter = $this->source_selection_filter( $inputs['slug'], $inputs['subdirectory'], $type, 'install', null );
-		$completions   = array();
-		$complete      = $this->completion_collector( $completions );
+		$custody_failure = null;
+		$pre_download    = $this->pre_download_filter( $type, 'install', $artifact, null, $custody_failure );
+		$source_filter   = $this->source_selection_filter( $inputs['slug'], $inputs['subdirectory'], $type, 'install', null );
+		$completions     = array();
+		$complete        = $this->completion_collector( $completions );
 		add_filter( 'upgrader_pre_download', $pre_download, 10, 4 );
 		add_filter( 'upgrader_source_selection', $source_filter, 10, 4 );
 		add_action( 'upgrader_process_complete', $complete, 100, 2 );
 		try {
 			$result = $this->run_core_operation( 'install', $type, $inputs['path'], null );
+			if ( null !== $custody_failure && array() === $completions ) {
+				return self::custody_result( $custody_failure );
+			}
 			return $this->map_result( $result, $type, 'install', null, $completions );
 		} catch ( Throwable $failure ) {
+			if ( array() === $completions && ( null !== $custody_failure || self::is_custody_reason( $failure ) ) ) {
+				return self::custody_result( $custody_failure ?? $failure );
+			}
 			return CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_UNCERTAIN, $failure instanceof \Error ? 'php_error' : 'exception' );
 		} finally {
 			remove_filter( 'upgrader_pre_download', $pre_download, 10 );
@@ -90,14 +152,23 @@ class WordPressCorePackageExecutor {
 		if ( ( 'plugin' === $type && dirname( $inputs['identifier'] ) !== $inputs['slug'] ) || ( 'theme' === $type && $inputs['identifier'] !== $inputs['slug'] ) ) {
 			return CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, 'identifier_mismatch' );
 		}
-		$parent_failure = 'theme' === $type ? $this->theme_parent_failure( $artifact, $inputs['slug'], $inputs['subdirectory'] ) : null;
+		try {
+			$parent_failure = 'theme' === $type ? $this->theme_parent_failure( $artifact, $inputs['slug'], $inputs['subdirectory'] ) : null;
+		} catch ( Throwable $failure ) {
+			return self::custody_result( $failure );
+		}
 		if ( null !== $parent_failure ) {
 			return CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, $parent_failure );
 		}
-		$offer            = $this->update_offer( $type, $artifact, $inputs['slug'], $inputs['identifier'], $inputs['subdirectory'] );
+		try {
+			$offer = $this->update_offer( $type, $artifact, $inputs['slug'], $inputs['identifier'], $inputs['subdirectory'] );
+		} catch ( Throwable $failure ) {
+			return self::custody_result( $failure );
+		}
 		$transient_hook   = 'pre_site_transient_update_' . ( 'plugin' === $type ? 'plugins' : 'themes' );
 		$transient_filter = $this->transient_filter( $type, $offer, $inputs['identifier'] );
-		$pre_download     = $this->pre_download_filter( $type, 'update', $artifact, $inputs['identifier'] );
+		$custody_failure  = null;
+		$pre_download     = $this->pre_download_filter( $type, 'update', $artifact, $inputs['identifier'], $custody_failure );
 		$source_filter    = $this->source_selection_filter( $inputs['slug'], $inputs['subdirectory'], $type, 'update', $inputs['identifier'] );
 		$vcs_filter       = $this->vcs_filter( $type, $inputs['identifier'] );
 		$core_auto_update = has_action( 'wp_maybe_auto_update', 'wp_maybe_auto_update' );
@@ -115,8 +186,14 @@ class WordPressCorePackageExecutor {
 		add_action( 'upgrader_process_complete', $complete, 100, 2 );
 		try {
 			$result = $this->run_core_operation( 'update', $type, $inputs['path'], $offer );
+			if ( null !== $custody_failure && array() === $completions ) {
+				return self::custody_result( $custody_failure );
+			}
 			return $this->map_result( $result, $type, 'update', $inputs['identifier'], $completions );
 		} catch ( Throwable $failure ) {
+			if ( array() === $completions && ( null !== $custody_failure || self::is_custody_reason( $failure ) ) ) {
+				return self::custody_result( $custody_failure ?? $failure );
+			}
 			return CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_UNCERTAIN, $failure instanceof \Error ? 'php_error' : 'exception' );
 		} finally {
 			remove_filter( $transient_hook, $transient_filter, 10 );
@@ -135,21 +212,42 @@ class WordPressCorePackageExecutor {
 	private function validate_inputs( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $installed_identifier = '' ): array|CorePackageExecutionResult {
 		try {
 			$artifact->assert_unchanged();
+			$path = $artifact->get_path();
+		} catch ( Throwable $failure ) {
+			return self::custody_result( $failure );
+		}
+		try {
 			$slug = PackageDirectory::normalize_slug( $package_slug );
 			if ( ! PackageDirectory::is_valid_name( $slug ) ) {
 				throw new InvalidArgumentException( 'The package slug is invalid.' );
 			}
 			$subdirectory = PackageDirectory::normalize( $subdirectory );
 			$identifier   = '' === $installed_identifier ? '' : InstalledPackageIdentifier::normalize( $installed_identifier );
-		} catch ( Throwable $failure ) {
-			return CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, $failure instanceof ReasonedFailure ? 'archive_changed' : 'input_invalid' );
+		} catch ( Throwable ) {
+			return CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, 'input_invalid' );
 		}
 		return array(
-			'path'         => $artifact->get_path(),
+			'path'         => $path,
 			'slug'         => $slug,
 			'subdirectory' => $subdirectory,
 			'identifier'   => $identifier,
 		);
+	}
+
+	private static function custody_result( Throwable $failure ): CorePackageExecutionResult {
+		return CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, self::custody_detail( $failure ) );
+	}
+
+	private static function custody_detail( Throwable $failure ): string {
+		$reasoned = ReasonedFailure::find( $failure );
+		if ( null !== $reasoned && FailureReason::ARCHIVE_CUSTODY_CHANGED->value === $reasoned->reason && null !== $reasoned->detail ) {
+			return self::CUSTODY_DETAILS[ $reasoned->detail ] ?? 'archive_changed';
+		}
+		return 'archive_changed';
+	}
+
+	private static function is_custody_reason( Throwable $failure ): bool {
+		return FailureReason::ARCHIVE_CUSTODY_CHANGED->value === ReasonedFailure::find( $failure )?->reason;
 	}
 
 	private function update_offer( string $type, PreparedPackageArtifact $artifact, string $slug, string $identifier, ?string $subdirectory ): object {
@@ -193,15 +291,26 @@ class WordPressCorePackageExecutor {
 		};
 	}
 
-	private function pre_download_filter( string $type, string $action, PreparedPackageArtifact $artifact, ?string $identifier ): Closure {
-		return static function ( mixed $reply, mixed $package, mixed $upgrader, array $extra ) use ( $type, $action, $artifact, $identifier ): mixed {
+	/** @param ?Throwable $custody_failure */
+	private function pre_download_filter( string $type, string $action, PreparedPackageArtifact $artifact, ?string $identifier, ?Throwable &$custody_failure ): Closure {
+		return static function ( mixed $reply, mixed $package, mixed $upgrader, array $extra ) use ( $type, $action, $artifact, $identifier, &$custody_failure ): mixed {
 			if ( false !== $reply ) {
 				return $reply;
 			}
-			$archive_path         = $artifact->get_path();
+			try {
+				$archive_path = $artifact->get_path();
+			} catch ( Throwable $failure ) {
+				$custody_failure = $failure;
+				throw $failure;
+			}
 			$operation_identifier = null === $identifier || ( $extra[ $type ] ?? null ) === $identifier;
 			if ( is_string( $package ) && hash_equals( $archive_path, $package ) && ( $extra['type'] ?? null ) === $type && ( $extra['action'] ?? null ) === $action && $operation_identifier ) {
-				$artifact->assert_unchanged();
+				try {
+					$artifact->assert_unchanged();
+				} catch ( Throwable $failure ) {
+					$custody_failure = $failure;
+					throw $failure;
+				}
 				return $archive_path;
 			}
 			return $reply;
@@ -508,10 +617,10 @@ class WordPressCorePackageExecutor {
 			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive owns the numFiles property name.
 			for ( $index = 0; $index < $zip->numFiles; ++$index ) {
 				$name = $zip->getNameIndex( $index, \ZipArchive::FL_UNCHANGED );
-				if ( ! is_string( $name ) || str_contains( $name, '\\' ) || str_starts_with( $name, '/' ) ) {
+				if ( ! is_string( $name ) || '' === $name || str_contains( $name, '\\' ) || str_starts_with( $name, '/' ) || str_ends_with( $name, '/' ) ) {
 					continue;
 				}
-				$segments = explode( '/', trim( $name, '/' ) );
+				$segments = explode( '/', $name );
 				if ( count( $segments ) !== count( $subdirectory_segments ) + 2 || end( $segments ) !== $filename || array_slice( $segments, 1, -1 ) !== $subdirectory_segments ) {
 					continue;
 				}

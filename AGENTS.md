@@ -86,6 +86,6 @@ new root, test and script files, rejects level/scope reductions and new blanket 
 case-variant ignores, and checks an unexcepted neighbouring PHPStan API call.
 The coverage guard inventories exact source-local analysis ignores. Three lines
 use locked PHPStan configuration/file-discovery internals to mirror CLI selection;
-these are tooling-version warnings, not semantic error suppressions. Preserve the
-existing PreparedArchive custody-boundary symlink recheck exception. Changes to
-this inventory require review; green checks alone do not authorize exemptions.
+these are tooling-version warnings, not semantic error suppressions. No production
+analysis ignores remain. Changes to this inventory require review; green checks
+alone do not authorize exemptions.
