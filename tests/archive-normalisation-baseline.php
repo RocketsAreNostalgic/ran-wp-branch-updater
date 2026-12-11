@@ -489,6 +489,29 @@ file_put_contents( $empty_archive, '' );
 $reject( ArchiveValidator::CODE_ZIP_INVALID, $root . '/does-not-exist.zip', $deployment( 'missing-file' ) );
 $reject( ArchiveValidator::CODE_ZIP_INVALID, $root, $deployment( 'dir-as-archive' ) );
 $reject( ArchiveValidator::CODE_ZIP_INVALID, $empty_archive, $deployment( 'empty-file' ) );
+$unreadable_oversized = $root . '/unreadable-oversized.zip';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create a nonempty fixture above the compressed cap to prove readability is checked first.
+file_put_contents( $unreadable_oversized, str_repeat( 'Z', 128 ) );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove read permissions to verify CODE_ZIP_INVALID precedes CODE_COMPRESSED_TOO_LARGE.
+chmod( $unreadable_oversized, 0000 );
+try {
+	clearstatcache( true, $unreadable_oversized );
+	if ( ! is_readable( $unreadable_oversized ) ) {
+		try {
+			$validator->validate( $unreadable_oversized, $deployment( 'unreadable-oversized' ), null, 1, 20971520, '6.5' );
+			$assert( false, 'unreadable oversized file must fail validation' );
+		} catch ( \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure $expected ) {
+			$assert(
+				ArchiveValidator::CODE_ZIP_INVALID === $expected->getCode()
+					&& 'zip_invalid' === $expected->reason,
+				'unreadable nonempty file above compressed cap returns CODE_ZIP_INVALID rather than CODE_COMPRESSED_TOO_LARGE'
+			);
+		}
+	}
+} finally {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before cleanup.
+	chmod( $unreadable_oversized, 0600 );
+}
 try {
 	$validator->validate( $valid, $deployment( 'over-compressed-limit' ), null, 1, 20971520, '6.5' );
 	$assert( false, 'direct validate() over compressed limit must fail' );
@@ -508,6 +531,76 @@ $utf8_zip = $zip(
 	)
 );
 $assert( '1.2.3' === $validate( $utf8_zip, $deployment( 'utf8-paths' ) )['expected_version'], 'valid non-ASCII UTF-8 archive paths are admitted (allow_utf8: true)' );
+
+// Unicode collision-key parity: NFC/NFD canonical equivalents and non-ASCII case variants collide (or fail closed without ext-intl/mbstring) for both duplicates and file-parent paths.
+$nfc_nfd_duplicate = $zip(
+	array(
+		'repository/demo/demo.php'         => $plugin(),
+		"repository/demo/caf\u{00E9}.txt"  => 'nfc',
+		"repository/demo/cafe\u{0301}.txt" => 'nfd',
+	)
+);
+if ( class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) ) {
+	$reject_reason( ArchiveValidator::CODE_PATH_COLLISION, 'path_collision', $nfc_nfd_duplicate, $deployment( 'nfc-nfd-duplicate' ) );
+} else {
+	try {
+		$validate( $nfc_nfd_duplicate, $deployment( 'nfc-nfd-duplicate' ) );
+		$assert( false, 'NFC/NFD duplicate must fail closed without Normalizer' );
+	} catch ( \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure $expected ) {
+		$assert(
+			ArchiveValidator::CODE_PATH_UNSAFE === $expected->getCode()
+				&& 'path_unsafe' === $expected->reason
+				&& 'path_unsafe_character' === $expected->detail,
+			'NFC/NFD path fails closed as CODE_PATH_UNSAFE (path_unsafe_character) when ext-intl is absent'
+		);
+	}
+}
+$unicode_case_duplicate   = $zip(
+	array(
+		'repository/demo/demo.php'        => $plugin(),
+		"repository/demo/\u{00DC}ber.txt" => 'upper',
+		"repository/demo/\u{00FC}ber.txt" => 'lower',
+	)
+);
+$sharp_s_duplicate        = $zip(
+	array(
+		'repository/demo/demo.php'          => $plugin(),
+		"repository/demo/Stra\u{00DF}e.txt" => 'sharp-s',
+		'repository/demo/STRASSE.txt'       => 'ascii-ss',
+	)
+);
+$unicode_case_file_parent = $zip(
+	array(
+		'repository/demo/demo.php'               => $plugin(),
+		"repository/demo/\u{00DC}ber"            => 'file',
+		"repository/demo/\u{00FC}ber/nested.txt" => 'child',
+	)
+);
+if ( function_exists( 'mb_convert_case' ) ) {
+	$reject_reason( ArchiveValidator::CODE_PATH_COLLISION, 'path_collision', $unicode_case_duplicate, $deployment( 'unicode-case-duplicate' ) );
+	$reject_reason( ArchiveValidator::CODE_PATH_COLLISION, 'path_collision', $sharp_s_duplicate, $deployment( 'sharp-s-duplicate' ) );
+	$reject_reason( ArchiveValidator::CODE_FILE_PARENT_COLLISION, 'path_collision', $unicode_case_file_parent, $deployment( 'unicode-case-file-parent' ) );
+} else {
+	foreach ( array(
+		'unicode-case-duplicate'   => $unicode_case_duplicate,
+		'sharp-s-duplicate'        => $sharp_s_duplicate,
+		'unicode-case-file-parent' => $unicode_case_file_parent,
+	) as $unicode_label => $unicode_fixture ) {
+		$reject( ArchiveValidator::CODE_PATH_UNSAFE, $unicode_fixture, $deployment( $unicode_label ) );
+	}
+}
+$nfc_nfd_file_parent = $zip(
+	array(
+		'repository/demo/demo.php'                => $plugin(),
+		"repository/demo/caf\u{00E9}"             => 'file',
+		"repository/demo/cafe\u{0301}/nested.txt" => 'child',
+	)
+);
+if ( class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) ) {
+	$reject_reason( ArchiveValidator::CODE_FILE_PARENT_COLLISION, 'path_collision', $nfc_nfd_file_parent, $deployment( 'nfc-nfd-file-parent' ) );
+} else {
+	$reject( ArchiveValidator::CODE_PATH_UNSAFE, $nfc_nfd_file_parent, $deployment( 'nfc-nfd-file-parent' ) );
+}
 foreach ( array(
 	'dot segment'   => array( 'repository/../demo/demo.php', 'path_dot_segment' ),
 	'reserved name' => array( 'repository/demo/com¹.php', 'component_reserved_name' ),

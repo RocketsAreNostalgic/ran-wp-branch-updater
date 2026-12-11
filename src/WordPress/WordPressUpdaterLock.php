@@ -27,6 +27,16 @@ class WordPressUpdaterLock implements MutationLock {
 
 	private ?FailureReason $contention_reason = null;
 
+	/**
+	 * Execute one callback while holding the exact auto_updater.lock token.
+	 *
+	 * Preserves storage failures (`LOCK_STORAGE`) rather than collapsing them to
+	 * release failures (`LOCK_RELEASE`), keeping any operation failure as cause.
+	 *
+	 * @throws ReasonedFailure                    When the lock is held or its stored token is invalid.
+	 * @throws BranchDeploymentLockStorageFailure When database access fails during acquire or release.
+	 * @throws BranchDeploymentLockReleaseFailure When exact-token ownership cannot be released.
+	 */
 	public function run( callable $operation ): mixed {
 		$token             = $this->acquire();
 		$operation_failure = null;
@@ -55,6 +65,14 @@ class WordPressUpdaterLock implements MutationLock {
 		}
 	}
 
+	/**
+	 * Return the active lock token when valid and unexpired, or null otherwise.
+	 *
+	 * Clears `$wpdb->last_error` before reading and rejects leading-zero or
+	 * overflowing timestamps without float coercion.
+	 *
+	 * @throws BranchDeploymentLockStorageFailure When reading lock storage fails.
+	 */
 	public function current_token(): ?string {
 		$row       = $this->read_row();
 		$stored    = $row->option_value ?? null;
@@ -72,6 +90,12 @@ class WordPressUpdaterLock implements MutationLock {
 		return $this->insert( $token ) ? $token : null;
 	}
 
+	/**
+	 * Acquire an exact lock token, reclaiming only valid expired tokens.
+	 *
+	 * @throws ReasonedFailure                    With `lock_held` or `lock_token_invalid` on contention.
+	 * @throws BranchDeploymentLockStorageFailure When database access fails or throws.
+	 */
 	public function acquire(): string {
 		$this->contention_reason = FailureReason::LOCK_HELD;
 		$token                   = self::new_token();
@@ -101,6 +125,11 @@ class WordPressUpdaterLock implements MutationLock {
 		throw $this->contention_failure();
 	}
 
+	/**
+	 * Release the lock row only when its exact stored token matches.
+	 *
+	 * @throws BranchDeploymentLockStorageFailure When database access fails or throws.
+	 */
 	public function release( string $token ): bool {
 		global $wpdb;
 		$result = $this->run_database_query(

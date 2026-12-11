@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace RAN\WPBranchUpdater\V1\Runtime;
 
+use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 use RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource;
 use RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptJournal;
@@ -185,19 +186,16 @@ final class AdmittedBranchRunner {
 				&& CorePackageExecutionFailure::WORDPRESS_FAILED !== $failure ) {
 				return 'restoration_uncertain';
 			}
-			$raw_target_directory = $this->target->target_directory( $deployment );
-			$target_directory     = rtrim( $raw_target_directory, '/\\' );
-			if ( '' === trim( $raw_target_directory ) || '' === $target_directory ) {
-				return 'restoration_uncertain';
-			}
-			clearstatcache( true, $target_directory );
-			if ( file_exists( $target_directory ) || is_link( $target_directory ) ) {
+			if ( ! self::is_target_positively_absent( $this->target->target_directory( $deployment ) ) ) {
 				return 'restoration_uncertain';
 			}
 			return 'upgrader_failed';
 		}
 		$current = $this->target->baseline_now( $deployment, $baseline );
-		if ( null === $current || $current['version'] !== $baseline['version'] || $current['active'] !== $baseline['active'] ) {
+		if ( null === $current
+			|| $current['identifier'] !== $baseline['identifier']
+			|| $current['version'] !== $baseline['version']
+			|| $current['active'] !== $baseline['active'] ) {
 			$this->reason = new AdmittedFailureReason( null === $current ? FailureReason::BASELINE_UNREADABLE : FailureReason::BASELINE_CHANGED, $this->reason?->detail );
 			return 'restoration_uncertain';
 		}
@@ -208,6 +206,47 @@ final class AdmittedBranchRunner {
 			CorePackageExecutionFailure::WORDPRESS_FAILED => 'upgrader_failed',
 			default => 'restoration_uncertain',
 		};
+	}
+
+	/**
+	 * Positively prove an install target does not exist on disk.
+	 *
+	 * Requires an existing, readable, searchable parent directory with no matching
+	 * or case-colliding entry; missing or unsearchable parents fail closed.
+	 */
+	private static function is_target_positively_absent( string $raw_target_directory ): bool {
+		$target_directory = rtrim( $raw_target_directory, '/\\' );
+		if ( '' === trim( $raw_target_directory ) || '' === $target_directory ) {
+			return false;
+		}
+		$parent_directory = dirname( $target_directory );
+		$target_name      = basename( $target_directory );
+		if ( '' === $parent_directory || $parent_directory === $target_directory || '' === $target_name || '.' === $target_name || '..' === $target_name ) {
+			return false;
+		}
+		clearstatcache( true, $parent_directory );
+		clearstatcache( true, $target_directory );
+		$resolved_parent = realpath( $parent_directory );
+		if ( false === $resolved_parent || ! is_dir( $resolved_parent ) ) {
+			return false;
+		}
+		if ( '/' === DIRECTORY_SEPARATOR && ! is_executable( $resolved_parent ) ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Unreadable or unsearchable install parents must fail closed to restoration_uncertain.
+		$entries = @scandir( $resolved_parent, SCANDIR_SORT_NONE );
+		if ( ! is_array( $entries ) ) {
+			return false;
+		}
+		foreach ( $entries as $entry ) {
+			if ( '.' !== $entry && '..' !== $entry && ( $entry === $target_name || PackageDirectory::names_collide( $entry, $target_name ) ) ) {
+				return false;
+			}
+		}
+		$canonical_target = $resolved_parent . DIRECTORY_SEPARATOR . $target_name;
+		clearstatcache( true, $canonical_target );
+		return ! file_exists( $target_directory ) && ! is_link( $target_directory )
+			&& ! file_exists( $canonical_target ) && ! is_link( $canonical_target );
 	}
 
 	private function cleanup_locked_artifact( AdmittedBranchArtifact $artifact ): void {
@@ -272,7 +311,12 @@ final class AdmittedBranchRunner {
 		return $cleanup_failed ? ( $reason ?? new AdmittedFailureReason( FailureReason::CLEANUP_ALSO_FAILED ) )->with_cleanup( null ) : $reason;
 	}
 
-	/** Maps only the failure's own closed type or reason; a message is never read. */
+	/**
+	 * Maps a failure to its closed reason without reading any exception message.
+	 *
+	 * Ambiguous durability failures always report their own closed reason;
+	 * other failures walk the exception chain via ReasonedFailure::find().
+	 */
 	private function reason_of( ?Throwable $failure ): ?AdmittedFailureReason {
 		if ( null === $failure ) {
 			return null;

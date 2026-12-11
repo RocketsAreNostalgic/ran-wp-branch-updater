@@ -81,6 +81,7 @@ class WordPressCorePackageExecutor {
 	/** Closed causes carried as the data of this package's own source-selection WP_Error. */
 	private const SOURCE_FAILURES = array( 'source_invalid', 'subdirectory_missing', 'destination_exists', 'move_failed' );
 	private const SOURCE_ERROR    = 'ran_branch_deployment_invalid_package_source';
+	private const CUSTODY_ERROR   = 'ran_branch_deployment_archive_custody_changed';
 	/** @var Closure(string, string, string, object|null): mixed|null */
 	private ?Closure $core_operation;
 	private string $offer_namespace;
@@ -291,25 +292,32 @@ class WordPressCorePackageExecutor {
 		};
 	}
 
-	/** @param ?Throwable $custody_failure */
+	/**
+	 * Verify custody on our scoped package without throwing across WordPress hook dispatch.
+	 *
+	 * @param ?Throwable $custody_failure
+	 */
 	private function pre_download_filter( string $type, string $action, PreparedPackageArtifact $artifact, ?string $identifier, ?Throwable &$custody_failure ): Closure {
 		return static function ( mixed $reply, mixed $package, mixed $upgrader, array $extra ) use ( $type, $action, $artifact, $identifier, &$custody_failure ): mixed {
 			if ( false !== $reply ) {
+				return $reply;
+			}
+			$operation_identifier = null === $identifier || ( $extra[ $type ] ?? null ) === $identifier;
+			if ( ( $extra['type'] ?? null ) !== $type || ( $extra['action'] ?? null ) !== $action || ! $operation_identifier ) {
 				return $reply;
 			}
 			try {
 				$archive_path = $artifact->get_path();
 			} catch ( Throwable $failure ) {
 				$custody_failure = $failure;
-				throw $failure;
+				return new WP_Error( self::CUSTODY_ERROR, '' );
 			}
-			$operation_identifier = null === $identifier || ( $extra[ $type ] ?? null ) === $identifier;
-			if ( is_string( $package ) && hash_equals( $archive_path, $package ) && ( $extra['type'] ?? null ) === $type && ( $extra['action'] ?? null ) === $action && $operation_identifier ) {
+			if ( is_string( $package ) && hash_equals( $archive_path, $package ) ) {
 				try {
 					$artifact->assert_unchanged();
 				} catch ( Throwable $failure ) {
 					$custody_failure = $failure;
-					throw $failure;
+					return new WP_Error( self::CUSTODY_ERROR, '' );
 				}
 				return $archive_path;
 			}

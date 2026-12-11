@@ -21,8 +21,18 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 final class RAN_WP_Branch_Updater_WordPressState {
 	public static int $hook_calls     = 0;
 	public static int|false $priority = false;
+	public static bool $maintenance   = false;
 	/** @var array<string,callable> */
 	public static array $filters = array();
+	/** @var list<string> */
+	public static array $current_filters = array();
+	public static function in_maintenance(): bool {
+		return self::$maintenance;
+	}
+	/** @return list<string> */
+	public static function active_filters(): array {
+		return self::$current_filters;
+	}
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This test-only database double shares one standalone proof.
@@ -314,12 +324,16 @@ $assert( CorePackageExecutionFailure::INVALID_REQUEST === $late_update_theme->ge
 $late_offer_custody = $core->update_plugin( $failing_on_nth_path( 2, new ReasonedFailure( 'changed', 'archive_custody_changed', 'cleaned' ) ), 'demo', 'demo', 'demo/demo.php' );
 $assert( CorePackageExecutionFailure::INVALID_REQUEST === $late_offer_custody->get_failure() && 'archive_changed_cleaned' === $late_offer_custody->get_detail(), 'custody throw inside update_offer is caught with closed custody detail' );
 
-// Custody throw inside pre_download_filter() maps to INVALID_REQUEST with custody detail, not WORDPRESS_UNCERTAIN(exception).
+// Custody failure inside pre_download_filter() returns a closed WP_Error without throwing across WP hook dispatch,
+// so doing_filter('upgrader_pre_download') unwinds cleanly, Core clears .maintenance, and custody detail survives.
 foreach ( array( 'install', 'update' ) as $pre_download_action ) {
-	[, $pre_download_artifact] = $prepared( 'plugin', $plugin_zip );
-	$pre_download_path         = $pre_download_artifact->get_path();
-	$pre_download_executor     = new WordPressCorePackageExecutor(
-		static function ( string $action, string $type, string $archive_path ) use ( $pre_download_path ): mixed {
+	[, $pre_download_artifact]                             = $prepared( 'plugin', $plugin_zip );
+	$pre_download_path                                     = $pre_download_artifact->get_path();
+	RAN_WP_Branch_Updater_WordPressState::$current_filters = array();
+	RAN_WP_Branch_Updater_WordPressState::$maintenance     = false;
+	$hook_reply            = null;
+	$pre_download_executor = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $pre_download_path, &$hook_reply ): mixed {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Rewrite bytes in place right before upgrader_pre_download runs.
 			file_put_contents( $pre_download_path, str_repeat( 'y', (int) filesize( $pre_download_path ) ) );
 			$filter = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
@@ -333,18 +347,156 @@ foreach ( array( 'install', 'update' ) as $pre_download_action ) {
 			if ( 'update' === $action ) {
 				$extra['plugin'] = 'demo/demo.php';
 			}
-			return $filter( false, $archive_path, null, $extra );
+			// Mirror WP_Upgrader::run() + WP_Hook::apply_filters(): throwing would skip array_pop() and maintenance_mode(false).
+			RAN_WP_Branch_Updater_WordPressState::$maintenance       = true;
+			RAN_WP_Branch_Updater_WordPressState::$current_filters[] = 'upgrader_pre_download';
+			$hook_reply = $filter( false, $archive_path, null, $extra );
+			array_pop( RAN_WP_Branch_Updater_WordPressState::$current_filters );
+			RAN_WP_Branch_Updater_WordPressState::$maintenance = false;
+			return $hook_reply;
 		}
 	);
-	$pre_download_result       = 'install' === $pre_download_action
+	$pre_download_result   = 'install' === $pre_download_action
 		? $pre_download_executor->install_plugin( $pre_download_artifact, 'demo', 'demo' )
 		: $pre_download_executor->update_plugin( $pre_download_artifact, 'demo', 'demo', 'demo/demo.php' );
-	$assert( CorePackageExecutionFailure::INVALID_REQUEST === $pre_download_result->get_failure() && 'archive_changed_digest' === $pre_download_result->get_detail(), 'pre_download_filter custody throw (' . $pre_download_action . ') preserves archive_changed_digest instead of WORDPRESS_UNCERTAIN' );
+	$assert(
+		$hook_reply instanceof WP_Error && 'ran_branch_deployment_archive_custody_changed' === $hook_reply->get_error_code(),
+		'pre_download_filter (' . $pre_download_action . ') returns a closed WP_Error instead of throwing across hook dispatch'
+	);
+	$assert(
+		array() === RAN_WP_Branch_Updater_WordPressState::active_filters() && ! RAN_WP_Branch_Updater_WordPressState::in_maintenance(),
+		'pre_download_filter (' . $pre_download_action . ') unwinds hook stack cleanly and lets Core clear .maintenance'
+	);
+	$assert(
+		CorePackageExecutionFailure::INVALID_REQUEST === $pre_download_result->get_failure() && 'archive_changed_digest' === $pre_download_result->get_detail(),
+		'pre_download_filter custody failure (' . $pre_download_action . ') preserves archive_changed_digest instead of WORDPRESS_UNCERTAIN'
+	);
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up tampered fixture archive.
 	unlink( $pre_download_path );
 }
 
-// Issue #163: archive_header() rejects directory entries with trailing '/' instead of matching them as files.
+// Verify through AdmittedBranchRunner that pre_download_filter custody failure preserves upgrader_failed + archive_changed_digest instead of maintenance_remaining.
+[, $runner_custody_artifact]                       = $prepared( 'plugin', $plugin_zip );
+$runner_custody_path                               = $runner_custody_artifact->get_path();
+RAN_WP_Branch_Updater_WordPressState::$maintenance = false;
+$runner_executor_core                              = new WordPressCorePackageExecutor(
+	static function ( string $action, string $type, string $archive_path ) use ( $runner_custody_path ): mixed {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Rewrite bytes in place right before upgrader_pre_download runs.
+		file_put_contents( $runner_custody_path, str_repeat( 'z', (int) filesize( $runner_custody_path ) ) );
+		$filter = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+		if ( ! is_callable( $filter ) ) {
+			throw new RuntimeException( 'Expected upgrader_pre_download filter to be registered.' );
+		}
+		RAN_WP_Branch_Updater_WordPressState::$maintenance = true;
+		$reply = $filter(
+			false,
+			$archive_path,
+			null,
+			array(
+				'type'   => $type,
+				'action' => $action,
+				'plugin' => 'demo/demo.php',
+			)
+		);
+		RAN_WP_Branch_Updater_WordPressState::$maintenance = false;
+		return $reply;
+	}
+);
+$runner_declaration                                = new BranchDeploymentDeclaration( 'pre-download-runner', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', 'update', 'demo', 'demo/demo.php' );
+$runner_journal                                    = new class() implements \RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptJournal {
+	public function record_resolved_ref( string $ref ): void {
+		unset( $ref );
+	}
+	public function mark_mutation_started(): void {}
+	public function finish( string $code ): void {
+		unset( $code );
+	}
+};
+$runner_archives                                   = new class( $runner_custody_artifact ) implements \RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource {
+	public function __construct( private PreparedArchive $artifact ) {}
+	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): \RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact {
+		unset( $deployment, $baseline );
+		return $this->artifact;
+	}
+	public function verify_current_head(): void {}
+};
+$runner_target                                     = new class( $root ) implements \RAN\WPBranchUpdater\V1\Contract\AdmittedTargetFacts {
+	public function __construct( private string $root ) {}
+	public function target_directory( BranchDeploymentDeclaration $deployment ): string {
+		return $this->root . '/' . $deployment->slug;
+	}
+	public function assert_mutation_allowed(): void {}
+	public function frozen_target( BranchDeploymentDeclaration $deployment, bool $defer_existing ): array {
+		unset( $deployment, $defer_existing );
+		return array(
+			'identifier' => 'demo/demo.php',
+			'version'    => '1.0.0',
+			'active'     => false,
+		);
+	}
+	public function maintenance_active(): bool {
+		return RAN_WP_Branch_Updater_WordPressState::$maintenance;
+	}
+	public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {
+		unset( $deployment );
+	}
+	public function installed( BranchDeploymentDeclaration $deployment ): array {
+		unset( $deployment );
+		return array(
+			'identifier' => 'demo/demo.php',
+			'version'    => '1.0.0',
+			'active'     => false,
+		);
+	}
+	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): array {
+		unset( $deployment );
+		return $baseline;
+	}
+	public function adopt( BranchDeploymentDeclaration $deployment ): bool {
+		unset( $deployment );
+		return true;
+	}
+};
+$runner_adapter                                    = new class( $runner_executor_core ) implements \RAN\WPBranchUpdater\V1\Contract\AdmittedPackageExecutor {
+	public function __construct( private WordPressCorePackageExecutor $executor ) {}
+	public function preflight( BranchDeploymentDeclaration $deployment, \RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact $artifact ): void {
+		unset( $deployment, $artifact );
+	}
+	public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, \RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
+		unset( $baseline );
+		if ( ! $artifact instanceof \RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact ) {
+			throw new RuntimeException( 'Expected prepared package artifact.' );
+		}
+		return $this->executor->update_plugin( $artifact, $deployment->slug, $deployment->subdirectory, (string) $deployment->installed_identifier );
+	}
+};
+$runner_lock                                       = new class() implements \RAN\WPBranchUpdater\V1\Contract\MutationLock {
+	public function run( callable $operation ): mixed {
+		return $operation();
+	}
+};
+$runner_deployment                                 = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt(
+	$runner_declaration,
+	$runner_journal,
+	$runner_archives,
+	$runner_target,
+	$runner_adapter,
+	$runner_lock
+)->plugin( 'acme/demo', 'fixture-1', 'main', 'demo/demo.php', 'demo', 'demo' );
+$runner_outcome                                    = $runner_deployment->deploy();
+$runner_reason                                     = $runner_deployment->last_reason();
+$assert(
+	'upgrader_failed' === $runner_outcome
+		&& ! RAN_WP_Branch_Updater_WordPressState::in_maintenance()
+		&& null !== $runner_reason
+		&& FailureReason::CORE_INVALID_REQUEST === $runner_reason->reason
+		&& 'archive_changed_digest' === $runner_reason->detail,
+	'AdmittedBranchRunner preserves upgrader_failed + archive_changed_digest when pre_download_filter catches custody drift'
+);
+// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up tampered runner fixture archive.
+unlink( $runner_custody_path );
+
+// Issue #163: Public theme install/update rejects ZIP directory entries with trailing '/' instead of reading them as style.css.
 $dir_style_zip = $root . '/dir-style-entry.zip';
 $zip           = new ZipArchive();
 $zip->open( $dir_style_zip, ZipArchive::CREATE | ZipArchive::OVERWRITE );
@@ -360,8 +512,18 @@ $dir_style_artifact = new class( $dir_style_zip ) implements \RAN\WPBranchUpdate
 	}
 	public function assert_unchanged(): void {}
 };
-$archive_header     = new ReflectionMethod( WordPressCorePackageExecutor::class, 'archive_header' );
-$assert( false === $archive_header->invoke( new WordPressCorePackageExecutor(), $dir_style_artifact, 'demo', 'style.css' ), 'archive_header() must reject ZIP directory entries with trailing slashes' );
+$before             = RAN_WP_Branch_Updater_WordPressState::$hook_calls;
+foreach ( array(
+	$core->install_theme( $dir_style_artifact, 'demo', 'demo' ),
+	$core->update_theme( $dir_style_artifact, 'demo', 'demo', 'demo' ),
+) as $dir_style_result ) {
+	$assert(
+		CorePackageExecutionFailure::INVALID_REQUEST === $dir_style_result->get_failure()
+			&& 'theme_archive_invalid' === $dir_style_result->get_detail(),
+		'public theme install/update must reject ZIP directory entries with trailing slashes as theme_archive_invalid'
+	);
+}
+$assert( RAN_WP_Branch_Updater_WordPressState::$hook_calls === $before, 'directory-entry style.css refusal happens before WordPress hook registration' );
 
 // wp_get_theme() is not stubbed: a parent theme cannot be looked up here, so theme_parent_missing is covered by the installed WordPress lane.
 foreach ( array(

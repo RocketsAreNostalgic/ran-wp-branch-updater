@@ -132,7 +132,7 @@ final class RAN_WP_Branch_Updater_ReasonArchives implements AdmittedArchiveSourc
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- These test-only fault-injection doubles share one standalone behavioral proof.
 final class RAN_WP_Branch_Updater_ReasonTarget implements AdmittedTargetFacts {
 	public function target_directory( BranchDeploymentDeclaration $deployment ): string {
-		return $this->o['target_directory'] ?? __DIR__ . '/build/reason-target-absent/demo';
+		return $this->o['target_directory'] ?? rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-branch-reason-absent-' . $deployment->slug;
 	}
 	/**
 	 * @param array{identifier:string,version:string,active:bool}|null $baseline
@@ -458,10 +458,12 @@ foreach ( array(
 		FailureReason::for_core( $install_failure )
 	);
 }
-// A fresh install that leaves a target directory or symlink on disk stays restoration_uncertain.
+// A fresh install that leaves a target directory or symlink on disk, or whose parent cannot prove absence, stays restoration_uncertain.
 $partial_install_root = __DIR__ . '/build/partial-install-' . bin2hex( random_bytes( 4 ) );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create only this standalone fixture's isolated partial-install target.
 mkdir( $partial_install_root . '/demo', 0700, true );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an isolated parent directory to test unsearchable parent refusal.
+mkdir( $partial_install_root . '/unsearchable/demo', 0700, true );
 try {
 	symlink( $partial_install_root . '/missing-target', $partial_install_root . '/dangling' );
 	foreach ( array(
@@ -469,6 +471,7 @@ try {
 		'existing directory with trailing slash' => $partial_install_root . '/demo/',
 		'dangling symlink'                       => $partial_install_root . '/dangling',
 		'dangling symlink with trailing slash'   => $partial_install_root . '/dangling/',
+		'missing parent directory'               => $partial_install_root . '/missing-parent/demo',
 		'root slash path'                        => '/',
 	) as $partial_label => $partial_target ) {
 		foreach ( array( CorePackageExecutionFailure::WORDPRESS_FAILED, CorePackageExecutionFailure::WORDPRESS_REFUSED, CorePackageExecutionFailure::INVALID_REQUEST ) as $partial_failure ) {
@@ -484,7 +487,40 @@ try {
 			);
 		}
 	}
+	// An unsearchable parent hides whether the target exists and must fail closed to restoration_uncertain.
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Remove parent permissions to verify unsearchable parents fail closed.
+	chmod( $partial_install_root . '/unsearchable', 0000 );
+	clearstatcache( true, $partial_install_root . '/unsearchable' );
+	// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Confirm non-root enforcement before running the unsearchable-parent assertion.
+	if ( false === @scandir( $partial_install_root . '/unsearchable' ) ) {
+		foreach ( array( 'demo', 'absent' ) as $hidden_name ) {
+			foreach ( array( CorePackageExecutionFailure::INVALID_REQUEST, CorePackageExecutionFailure::WORDPRESS_FAILED, CorePackageExecutionFailure::WORDPRESS_REFUSED ) as $partial_failure ) {
+				$check(
+					'fresh install ' . $partial_failure->value . ' with unsearchable parent (' . $hidden_name . ')',
+					array(
+						'operation'        => 'install',
+						'target_directory' => $partial_install_root . '/unsearchable/' . $hidden_name,
+						'result'           => CorePackageExecutionResult::failed( $partial_failure ),
+					),
+					'restoration_uncertain',
+					FailureReason::for_core( $partial_failure )
+				);
+			}
+		}
+	}
 } finally {
+	if ( is_dir( $partial_install_root . '/unsearchable' ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before removing fixture directories.
+		chmod( $partial_install_root . '/unsearchable', 0700 );
+	}
+	if ( is_dir( $partial_install_root . '/unsearchable/demo' ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this fixture's hidden target directory.
+		rmdir( $partial_install_root . '/unsearchable/demo' );
+	}
+	if ( is_dir( $partial_install_root . '/unsearchable' ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this fixture's unsearchable parent directory.
+		rmdir( $partial_install_root . '/unsearchable' );
+	}
 	if ( is_link( $partial_install_root . '/dangling' ) ) {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this fixture's dangling link.
 		unlink( $partial_install_root . '/dangling' );
@@ -561,6 +597,17 @@ $check(
 	'restoration_uncertain',
 	FailureReason::BASELINE_CHANGED,
 	'remove_old_failed'
+);
+$check(
+	'changed baseline identifier with equal version and activation stays restoration_uncertain',
+	array(
+		'baseline'     => RAN_WP_Branch_Updater_ReasonFixtures::BASELINE,
+		'baseline_now' => array_merge( RAN_WP_Branch_Updater_ReasonFixtures::BASELINE, array( 'identifier' => 'demo/other.php' ) ),
+		'result'       => CorePackageExecutionResult::failed( CorePackageExecutionFailure::INVALID_REQUEST, 'theme_parent_missing' ),
+	),
+	'restoration_uncertain',
+	FailureReason::BASELINE_CHANGED,
+	'theme_parent_missing'
 );
 $check(
 	'post-execute baseline_now throw does not overwrite recorded core reason',
