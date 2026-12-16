@@ -47,8 +47,8 @@ composer install
 composer check
 ```
 
-On a Mac, install GNU `sed` first (`brew install gnu-sed`), and put it ahead of the built-in
-one in your `PATH`. Some of the tests need it.
+On a Mac, run `brew install bash gnu-sed` first, and put both ahead of the built-in ones in
+your `PATH`. With the Mac's own Bash, `composer check` can pass without running every test.
 
 `composer check` runs everything that doesn't need WordPress. These run one part:
 
