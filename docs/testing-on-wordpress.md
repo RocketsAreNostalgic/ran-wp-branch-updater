@@ -44,9 +44,10 @@ With plugins and themes, it checks that:
 - installing, updating, and rolling back to a chosen commit put the right files in place
 - an older branch version isn't installed by accident
 - a package in a subfolder is found
-- the update stops if another plugin blocks the download
+- an install stops, and isn't reported as a success, if another plugin blocks the download
 - we don't report success if WordPress says a different update finished at the same time
-- WordPress's hooks and scheduled tasks are put back afterwards
+- the WordPress hooks we add are removed afterwards, along with the setting that tells
+  WordPress it's running a scheduled task
 - the update lock handles two processes, an abandoned lock, and a database error
 
 ## What doesn't it prove?
