@@ -1,8 +1,6 @@
 # Security
 
-Before the first beta release, security reports about the development source
-are welcome. Once beta releases are available, only the latest beta receives
-security fixes.
+Only the latest beta receives security fixes.
 
 Report suspected vulnerabilities through GitHub's private vulnerability
 reporting form:

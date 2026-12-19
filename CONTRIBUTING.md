@@ -78,15 +78,16 @@ site](docs/testing-on-wordpress.md) too. CI runs all of these.
 
 ## Rules for changes
 
-Read [Architecture](ARCHITECTURE.md) before you change how the code is organized. It
-explains the order of steps in a deployment, and the names we use.
+Before you change how the code is organized, read
+[How a deployment runs](docs/how-a-deployment-runs.md) for the order of the steps, and
+[Architecture](docs/architecture.md) for where code belongs.
 
 - **Don't change the order of steps by accident.** The updater checks the branch, the
   archive, and the installed package again just before WordPress replaces any files. That
   stops an old or altered archive being installed. Tidying up should never move those
   checks.
 - **Keep the result codes.** Booster saves them and acts on them. See
-  [Failure reasons](docs/error-detail-inventory.md).
+  [Failure reasons](docs/failure-reasons.md).
 - **WordPress does the installing.** This package checks and prepares. It doesn't copy
   files into place itself.
 - **Leave out Git hosts and site policy.** Code that talks to GitHub or Bitbucket, or
@@ -94,9 +95,8 @@ explains the order of steps in a deployment, and the names we use.
 - **Test the risky parts.** Add a test when you change archive handling, locking,
   recovery, saved results, or the final checks.
 - **Share code only when both updaters need it.** The test for that is in
-  [Architecture](ARCHITECTURE.md#boundary-rule-for-shared-support).
-- **Renaming.** Put a breaking rename in [Migrating](MIGRATING.md), and don't keep the old
-  name.
+  [Architecture](docs/architecture.md#when-code-should-move-into-updater-support).
+- **Renaming.** Change Booster to match, and don't keep the old name.
 
 These rules are the same in every RAN Booster package:
 

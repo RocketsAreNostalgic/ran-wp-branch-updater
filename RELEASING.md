@@ -8,7 +8,7 @@ Release Please owns semantic version selection, changelog generation, the manage
 
 The repository uses protected `main` with required terminal `quality`. Production releases are immutable. `CI` supports input-free `workflow_dispatch` so the shared Profile A contract can qualify the exact bot-created Release Please PR head when GitHub suppresses recursive `pull_request` events from `GITHUB_TOKEN`.
 
-Ordinary pull requests follow the repository's approved merge policy. Publication no longer depends on a local two-parent merge proof, lifecycle-label reconciler, repository-ID acknowledgement variable, or historical publisher recovery path.
+Ordinary pull requests follow the repository's approved merge policy.
 
 ## Prepare and publish
 
@@ -26,8 +26,8 @@ If publication fails, repair the cause through reviewed source/configuration and
 
 The repository retains its package-specific release-classification checks for production dependency/significance policy. That Quality concern is separate from generic publication authority and may be simplified independently if it later fails the programme deletion test.
 
-## Prerelease consumption
+## Using a new version in Booster
 
-A consuming root project can declare the GitHub VCS repository and require `rocketsarenostalgic/wp-branch-updater` using a reviewed prerelease or, for development only, `dev-main`. Commit the root project's lockfile and verify the selected source identity.
+Booster lists this repository in its `composer.json` and requires an exact, reviewed version of `rocketsarenostalgic/wp-branch-updater`. Use `dev-main` only while developing. Commit Booster's `composer.lock`, and check that it names the commit you reviewed.
 
-`rocketsarenostalgic/updater-support` is a versioned production dependency. Until it leaves its beta line, source-based consumers must admit beta packages and declare the updater-support VCS repository so Composer can discover the published tag.
+This package needs `rocketsarenostalgic/updater-support`, which is in beta. Booster has to list that repository and an exact version too, because Composer doesn't read repository entries from dependencies.

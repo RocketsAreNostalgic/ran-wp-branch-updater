@@ -308,13 +308,13 @@ $assert( $checked >= 28, 'the call-site guard found the detail call sites (' . $
 
 // The documentation names every reason, and is linked from the README and agent guidance.
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local documentation to keep the vocabulary and its documentation in step.
-$inventory = (string) file_get_contents( dirname( __DIR__ ) . '/docs/error-detail-inventory.md' );
+$inventory = (string) file_get_contents( dirname( __DIR__ ) . '/docs/failure-reasons.md' );
 foreach ( FailureReason::cases() as $vocabulary ) {
-	$assert( str_contains( $inventory, '`' . $vocabulary->value . '`' ), 'the inventory documents reason ' . $vocabulary->value );
+	$assert( str_contains( $inventory, '`' . $vocabulary->value . '`' ), 'the failure reasons page documents ' . $vocabulary->value );
 }
 foreach ( array( 'README.md', 'AGENTS.md' ) as $document ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local documentation to keep the links in step.
-	$assert( str_contains( (string) file_get_contents( dirname( __DIR__ ) . '/' . $document ), 'docs/error-detail-inventory.md' ), $document . ' links the inventory' );
+	$assert( str_contains( (string) file_get_contents( dirname( __DIR__ ) . '/' . $document ), 'docs/failure-reasons.md' ), $document . ' links the failure reasons page' );
 }
 
 echo "PASS failure detail screening and reason vocabulary\n";
