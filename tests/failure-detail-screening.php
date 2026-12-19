@@ -24,7 +24,7 @@ foreach ( FailureReason::cases() as $vocabulary ) {
 $assert( count( FailureReason::cases() ) === count( array_unique( array_map( static fn( FailureReason $vocabulary ): string => $vocabulary->value, FailureReason::cases() ) ) ), 'reason ids are unique' );
 
 // Safe detail is kept verbatim.
-foreach ( array( 'Requires at least', 'Requires PHP', 'Version', 'Plugin Name', 'incompatible_archive', 'plugin_update_fatal_error_rollback_successful', 'http_404', 'wordpress 6.4.1' ) as $safe ) {
+foreach ( array( 'Requires at least', 'Requires PHP', 'Version', 'Plugin Name', 'incompatible_archive', 'plugin_update_fatal_error_rollback_successful', 'http_404', 'wordpress 6.4.1', '8.4', '6.8.1', '8.4.0-RC1' ) as $safe ) {
 	$assert( AdmittedFailureReason::screen_detail( $safe ) === $safe, 'safe detail is kept: ' . $safe );
 }
 
@@ -171,10 +171,10 @@ $assert( 'ref_mismatch' === $leaky->reason && null === $leaky->detail, 'an unsaf
 $assert( 'ref_mismatch' === $leaky->as_reason()?->reason->value && null === $leaky->as_reason()->detail, 'the derived record carries no unsafe detail' );
 
 // The record screens every detail, whichever way it is built.
-$record = new AdmittedFailureReason( FailureReason::REF_MISMATCH, '/etc/passwd', 'Not Valid', true );
-$assert( null === $record->detail && null === $record->primary_outcome && $record->cleanup_failed, 'the record screens detail and validates the primary outcome' );
-$record = $record->with_cleanup( 'provider_failed' );
-$assert( 'provider_failed' === $record->primary_outcome && $record->cleanup_failed, 'with_cleanup records the superseded outcome' );
+$record = new AdmittedFailureReason( FailureReason::REF_MISMATCH, '/etc/passwd', false );
+$assert( null === $record->detail && ! $record->cleanup_failed, 'the record screens detail cleanly' );
+$record = $record->with_cleanup();
+$assert( null === $record->detail && $record->cleanup_failed, 'with_cleanup preserves the reason and detail while flagging cleanup_failed' );
 
 // Chain lookup.
 $inner = new ReasonedFailure( 'inner', 'zip_invalid' );
@@ -294,6 +294,11 @@ foreach ( $src_files as $source_path => $source ) {
 					$assert( in_array( $literal[1], ( new ReflectionClassConstant( WordPressCorePackageExecutor::class, 'SOURCE_FAILURES' ) )->getValue(), true ), 'invalid_package_source takes only a SOURCE_FAILURES cause: ' . $literal[1] );
 				}
 				$assert( AdmittedFailureReason::screen_detail( $literal[1] ) === $literal[1], $file->getFilename() . ': literal detail survives the screen: ' . $literal[1] );
+				continue;
+			}
+			if ( in_array( $origin, array( '$headers[\'Requires PHP\']', '$headers[\'Requires at least\']' ), true ) ) {
+				$expected_reason = '$headers[\'Requires PHP\']' === $origin ? 'self::CODE_REQUIRES_NEWER_PHP' : 'self::CODE_REQUIRES_NEWER_WP';
+				$assert( 'ArchiveValidator.php' === $file->getFilename() && $expected_reason === $arguments[0], $file->getFilename() . ': header version detail is only allowed on incompatibility rejections: ' . $origin );
 				continue;
 			}
 			$assert( in_array( $origin, $allowed_origins, true ), $file->getFilename() . ': detail origin is not allow-listed: ' . $origin );

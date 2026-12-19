@@ -16,24 +16,20 @@ final readonly class AdmittedFailureReason {
 	public const MAXIMUM_DETAIL_LENGTH = 64;
 
 	public ?string $detail;
-	public ?string $primary_outcome;
 
 	/**
-	 * @param ?string $primary_outcome The outcome a failing cleanup superseded, when it did.
-	 * @param bool    $cleanup_failed  Cleanup also failed, whatever the recorded outcome is.
+	 * @param bool $cleanup_failed Cleanup also failed, whatever the recorded outcome is.
 	 */
 	public function __construct(
 		public FailureReason $reason,
 		?string $detail = null,
-		?string $primary_outcome = null,
 		public bool $cleanup_failed = false
 	) {
-		$this->detail          = null === $detail ? null : self::screen_detail( $detail );
-		$this->primary_outcome = null !== $primary_outcome && 1 === preg_match( '/\A[a-z][a-z0-9_]{0,47}\z/D', $primary_outcome ) ? $primary_outcome : null;
+		$this->detail = null === $detail ? null : self::screen_detail( $detail );
 	}
 
-	public function with_cleanup( ?string $primary_outcome ): self {
-		return new self( $this->reason, $this->detail, $primary_outcome ?? $this->primary_outcome, true );
+	public function with_cleanup(): self {
+		return new self( $this->reason, $this->detail, true );
 	}
 
 	/**
@@ -46,8 +42,9 @@ final readonly class AdmittedFailureReason {
 	 * `FailureText::strict()` shape screen then runs on the whole input and bounds
 	 * the passing result to MAXIMUM_DETAIL_LENGTH. The shared screener is a
 	 * safety net by shape, not a proof. The real control is that every call site
-	 * passes only closed literals or allow-listed values, never message text; a test
-	 * guards the call sites.
+	 * passes only closed literals or allow-listed values (plus validated, screened
+	 * compatibility header versions on `requires_newer_php` / `requires_newer_wp`),
+	 * never message text; a test guards the call sites.
 	 */
 	public static function screen_detail( string $detail ): ?string {
 		if ( 1 !== preg_match( '/\A[A-Za-z0-9 ._-]+\z/D', $detail ) ) {

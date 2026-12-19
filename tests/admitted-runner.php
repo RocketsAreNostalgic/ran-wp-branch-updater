@@ -264,7 +264,7 @@ $cleanup_lock_runner = $runner( $journal, $artifact, new RAN_WP_Branch_Updater_R
 $outcome             = $cleanup_lock_runner->run( $deployment );
 $cleanup_lock_reason = $cleanup_lock_runner->last_reason();
 $assert( 'lock_unavailable' === $outcome, 'primary lock failure wins when archive cleanup also fails' );
-$assert( null !== $cleanup_lock_reason && FailureReason::CLEANUP_ALSO_FAILED === $cleanup_lock_reason->reason && $cleanup_lock_reason->cleanup_failed && null === $cleanup_lock_reason->primary_outcome, 'cleanup failure beside plain lock failure records cleanup_also_failed' );
+$assert( null !== $cleanup_lock_reason && FailureReason::CLEANUP_ALSO_FAILED === $cleanup_lock_reason->reason && $cleanup_lock_reason->cleanup_failed, 'cleanup failure beside plain lock failure records cleanup_also_failed' );
 $assert( 1 === $artifact->cleanup_calls, 'cleanup failure is attempted once' );
 $assert( 1 === $journal->finish_calls, 'cleanup failure records its terminal outcome' );
 
@@ -274,7 +274,7 @@ $deployed_cleanup_runner   = $runner( $deployed_cleanup_journal, $deployed_clean
 $deployed_cleanup_outcome  = $deployed_cleanup_runner->run( $deployment );
 $deployed_cleanup_reason   = $deployed_cleanup_runner->last_reason();
 $assert( 'deployed' === $deployed_cleanup_outcome && 1 === $deployed_cleanup_artifact->cleanup_calls && 1 === $deployed_cleanup_journal->finish_calls, 'verified deployment stays deployed when only archive cleanup fails' );
-$assert( null !== $deployed_cleanup_reason && FailureReason::CLEANUP_ALSO_FAILED === $deployed_cleanup_reason->reason && $deployed_cleanup_reason->cleanup_failed && null === $deployed_cleanup_reason->primary_outcome, 'post-deploy cleanup failure records cleanup_also_failed on last_reason' );
+$assert( null !== $deployed_cleanup_reason && FailureReason::CLEANUP_ALSO_FAILED === $deployed_cleanup_reason->reason && $deployed_cleanup_reason->cleanup_failed, 'post-deploy cleanup failure records cleanup_also_failed on last_reason' );
 
 $journal  = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
 $artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
@@ -334,8 +334,7 @@ foreach ( array(
 		$assert(
 			null !== $head_reason
 				&& $head_reason->cleanup_failed
-				&& FailureReason::CLEANUP_ALSO_FAILED === $head_reason->reason
-				&& null === $head_reason->primary_outcome,
+				&& FailureReason::CLEANUP_ALSO_FAILED === $head_reason->reason,
 			$head_label . ': pre-lock head failure with failing cleanup keeps primary outcome and flags cleanup_failed'
 		);
 	}

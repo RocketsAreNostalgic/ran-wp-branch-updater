@@ -5,7 +5,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 php "$root/tests/analysis-coverage.php"
 php "$root/tests/analysis-coverage.php" "$root" --maintained
 fixture="$(python3 -c 'import tempfile; print(tempfile.mkdtemp(prefix="ran-branch-analysis-"))')"
+completed=0
 cleanup_fixture() {
+    local rc=$?
     python3 - "$fixture" <<'PYTHON'
 import pathlib, shutil, sys, tempfile
 path = pathlib.Path(sys.argv[1]).resolve()
@@ -13,8 +15,16 @@ if path.parent != pathlib.Path(tempfile.gettempdir()).resolve() or not path.name
     raise RuntimeError("Unexpected fixture path")
 shutil.rmtree(path)
 PYTHON
+    # Bash 3.2 reports status 0 inside an EXIT trap after a set -u abort.
+    if [[ $rc -eq 0 && $completed -ne 1 ]]; then rc=1; fi
+    exit "$rc"
 }
 trap cleanup_fixture EXIT
+sed_in_place() {
+    local expr="$1"
+    local file="$2"
+    sed "$expr" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+}
 
 # Keep configuration paths relative to an isolated copy; never mutate runtime PHP.
 cp "$root/composer.json" "$root/composer.lock" "$root/phpstan.neon" "$root/phpstan-maintained.neon" "$fixture/"
@@ -90,7 +100,7 @@ for profile in phpstan.neon phpstan-maintained.neon; do
     args=(); [[ "$profile" == phpstan-maintained.neon ]] && args=(--maintained)
     for level in 5 6 7; do
         sed "s/level: 8/level: $level/" "$root/$profile" > "$fixture/$profile"
-        if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then
+        if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then
             echo "Lowered $profile to $level escaped." >&2; exit 1
         fi
         grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
@@ -98,7 +108,7 @@ for profile in phpstan.neon phpstan-maintained.neon; do
     cp "$root/$profile" "$fixture/$profile"
 done
 # Configuration reductions fail even when today's source would still be covered.
-sed -i 's/- \.$/- src/' "$fixture/phpstan.neon"
+sed_in_place 's/- \.$/- src/' "$fixture/phpstan.neon"
 if php "$root/tests/analysis-coverage.php" "$fixture" > "$fixture/guard.log" 2>&1; then
     echo 'Narrowed analysis scope escaped.' >&2; exit 1
 fi
@@ -151,7 +161,7 @@ rm "$fixture/example.md"
 # The actual Bash declaration makes embedded fixture text inert; the suffix alone cannot do so.
 printf '#!/usr/bin/env bash\nprintf "<div><?php echo 1;"\n' > "$fixture/example.sh"
 php "$root/tests/analysis-coverage.php" "$fixture"
-sed -i '1d' "$fixture/example.sh"
+sed_in_place '1d' "$fixture/example.sh"
 if php "$root/tests/analysis-coverage.php" "$fixture" > "$fixture/guard.log" 2>&1; then exit 1; fi
 grep -q 'PHP outside lowercase .php' "$fixture/guard.log"
 printf '#!/usr/bin/env bash\n<?php echo 1;\n' > "$fixture/example.sh"
@@ -165,10 +175,10 @@ for profile in phpstan.neon phpstan-maintained.neon; do
     [[ "$profile" == phpstan.neon ]] && analysis_command=analyze:production || analysis_command=analyze:maintained
     if analyze > "$fixture/floor.json" 2> "$fixture/floor.log"; then exit 1; fi
     grep -q 'function.notFound' "$fixture/floor.json"
-    sed -i 's/phpVersion: 80200/phpVersion: 80300/' "$fixture/$profile"
+    sed_in_place 's/phpVersion: 80200/phpVersion: 80300/' "$fixture/$profile"
     analyze > "$fixture/floor-raised.json" 2> "$fixture/floor-raised.log"
     args=(); [[ "$profile" == phpstan-maintained.neon ]] && args=(--maintained)
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
     cp "$root/$profile" "$fixture/$profile"
 done
@@ -248,7 +258,7 @@ printf '%s\n' "$coverage_original" > "$fixture/tests/analysis-coverage.php"
 for change in level exclusion ignore; do
     cp "$root/phpstan-maintained.neon" "$fixture/phpstan-maintained.neon"
     case "$change" in
-        level) sed -i 's/level: 8/level: 7/' "$fixture/phpstan-maintained.neon" ;;
+        level) sed_in_place 's/level: 8/level: 7/' "$fixture/phpstan-maintained.neon" ;;
         exclusion) printf '\t\t\t- tests/*\n' >> "$fixture/phpstan-maintained.neon" ;;
         ignore) printf '\tignoreErrors: []\n' >> "$fixture/phpstan-maintained.neon" ;;
     esac
@@ -256,3 +266,4 @@ for change in level exclusion ignore; do
     grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
 done
 echo 'Maintained root, test/script discovery, minimum level and exact internal-API exemption controls passed.'
+completed=1

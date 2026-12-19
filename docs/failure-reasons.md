@@ -93,8 +93,8 @@ Rule names come from updater support's `ArchiveSafety`:
 | `version_missing` | `Version` is missing or empty. | `Version` |
 | `version_invalid` | `Version` is repeated, malformed, or over 500 bytes. | `Version` |
 | `compat_invalid` | Compatibility header is invalid, or site version can't be read. | `Requires PHP` or `Requires at least` |
-| `requires_newer_php` | Package needs a newer PHP version. | `Requires PHP` |
-| `requires_newer_wp` | Package needs a newer WordPress version. | `Requires at least` |
+| `requires_newer_php` | Package needs a newer PHP version. | Validated `Requires PHP` header value, or `null` if dropped by the detail screener |
+| `requires_newer_wp` | Package needs a newer WordPress version. | Validated `Requires at least` header value, or `null` if dropped by the detail screener |
 | `plugin_missing` | No `.php` file in the package folder has `Plugin Name`. | None |
 | `theme_missing` | The package folder has no `style.css`. | None |
 | `multiple_plugins` | More than one `.php` file has `Plugin Name`. | None |
