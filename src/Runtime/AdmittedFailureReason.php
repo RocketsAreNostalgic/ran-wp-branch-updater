@@ -42,8 +42,9 @@ final readonly class AdmittedFailureReason {
 	 * `FailureText::strict()` shape screen then runs on the whole input and bounds
 	 * the passing result to MAXIMUM_DETAIL_LENGTH. The shared screener is a
 	 * safety net by shape, not a proof. The real control is that every call site
-	 * passes only closed literals or allow-listed values, never message text; a test
-	 * guards the call sites.
+	 * passes only closed literals or allow-listed values (plus validated, screened
+	 * compatibility header versions on `requires_newer_php` / `requires_newer_wp`),
+	 * never message text; a test guards the call sites.
 	 */
 	public static function screen_detail( string $detail ): ?string {
 		if ( 1 !== preg_match( '/\A[A-Za-z0-9 ._-]+\z/D', $detail ) ) {

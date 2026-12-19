@@ -191,8 +191,6 @@ $allowed_origins = array(
 	'$name',
 	'$changed',
 	'$parent_failure',
-	'$headers[\'Requires PHP\']',
-	'$headers[\'Requires at least\']',
 	'$result->get_detail()',
 	'$this->detail',
 	'$this->reason?->detail',
@@ -296,6 +294,11 @@ foreach ( $src_files as $source_path => $source ) {
 					$assert( in_array( $literal[1], ( new ReflectionClassConstant( WordPressCorePackageExecutor::class, 'SOURCE_FAILURES' ) )->getValue(), true ), 'invalid_package_source takes only a SOURCE_FAILURES cause: ' . $literal[1] );
 				}
 				$assert( AdmittedFailureReason::screen_detail( $literal[1] ) === $literal[1], $file->getFilename() . ': literal detail survives the screen: ' . $literal[1] );
+				continue;
+			}
+			if ( in_array( $origin, array( '$headers[\'Requires PHP\']', '$headers[\'Requires at least\']' ), true ) ) {
+				$expected_reason = '$headers[\'Requires PHP\']' === $origin ? 'self::CODE_REQUIRES_NEWER_PHP' : 'self::CODE_REQUIRES_NEWER_WP';
+				$assert( 'ArchiveValidator.php' === $file->getFilename() && $expected_reason === $arguments[0], $file->getFilename() . ': header version detail is only allowed on incompatibility rejections: ' . $origin );
 				continue;
 			}
 			$assert( in_array( $origin, $allowed_origins, true ), $file->getFilename() . ': detail origin is not allow-listed: ' . $origin );
