@@ -133,8 +133,8 @@ $corpus_path = dirname( __DIR__ ) . '/vendor/rocketsarenostalgic/updater-support
 $assert( is_file( $corpus_path ), 'the shared failure-text corpus is installed with the pinned package' );
 $corpus = require $corpus_path;
 $assert( count( $corpus['hostile'] ) >= 200 && count( $corpus['strict_only'] ) >= 40 && count( $corpus['benign'] ) >= 40, 'the shared corpus has its expected size' );
-$through_record = static fn( string $text ): ?string => ( new AdmittedFailureReason( FailureReason::PROVIDER_ERROR, $text ) )->detail;
-$through_stage  = static fn( string $text ): ?string => ( new ReasonedFailure( 'corpus', 'provider_error', $text ) )->detail;
+$through_record = static fn( string $text ): ?string => ( new AdmittedFailureReason( FailureReason::REF_MISMATCH, $text ) )->detail;
+$through_stage  = static fn( string $text ): ?string => ( new ReasonedFailure( 'corpus', 'ref_mismatch', $text ) )->detail;
 foreach ( array( 'hostile', 'strict_only' ) as $group ) {
 	foreach ( $corpus[ $group ] as $label => $text ) {
 		$assert( null === AdmittedFailureReason::screen_detail( $text ), $group . ' corpus entry is dropped: ' . $label );
@@ -166,12 +166,12 @@ foreach ( array( 'Zip_Invalid', 'unknown_reason', 'zip-invalid', '', str_repeat(
 		$assert( 'The failure reason is not in the closed list.' === $expected->getMessage(), 'unknown reason is rejected with a fixed message' );
 	}
 }
-$leaky = new AdmittedBranchStageFailure( 'provider_failed', 'provider_error', '/home/demo/.ssh/id_rsa' );
-$assert( 'provider_error' === $leaky->reason && null === $leaky->detail, 'an unsafe detail is dropped while the reason survives' );
-$assert( 'provider_error' === $leaky->as_reason()?->reason->value && null === $leaky->as_reason()->detail, 'the derived record carries no unsafe detail' );
+$leaky = new AdmittedBranchStageFailure( 'provider_failed', 'ref_mismatch', '/home/demo/.ssh/id_rsa' );
+$assert( 'ref_mismatch' === $leaky->reason && null === $leaky->detail, 'an unsafe detail is dropped while the reason survives' );
+$assert( 'ref_mismatch' === $leaky->as_reason()?->reason->value && null === $leaky->as_reason()->detail, 'the derived record carries no unsafe detail' );
 
 // The record screens every detail, whichever way it is built.
-$record = new AdmittedFailureReason( FailureReason::PROVIDER_ERROR, '/etc/passwd', 'Not Valid', true );
+$record = new AdmittedFailureReason( FailureReason::REF_MISMATCH, '/etc/passwd', 'Not Valid', true );
 $assert( null === $record->detail && null === $record->primary_outcome && $record->cleanup_failed, 'the record screens detail and validates the primary outcome' );
 $record = $record->with_cleanup( 'provider_failed' );
 $assert( 'provider_failed' === $record->primary_outcome && $record->cleanup_failed, 'with_cleanup records the superseded outcome' );

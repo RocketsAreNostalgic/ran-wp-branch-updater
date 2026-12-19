@@ -147,7 +147,7 @@ $prepared   = static function ( string $type, array $entries, string $operation 
 		$zip->addFromString( $name, $contents );
 	}
 	$zip->close();
-	$declaration = new BranchDeploymentDeclaration( 'wp-reason-' . $sequence, $type, 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', $operation, 'demo' );
+	$declaration = new BranchDeploymentDeclaration( 'wp-reason-' . $sequence, $type, 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', $operation, 'demo', 'update' === $operation ? ( 'plugin' === $type ? 'demo/demo.php' : 'demo' ) : null );
 	$artifact    = PreparedArchive::download_and_validate( ( new GitHubFixtureProvider( $archive_path, 'abc123' ) )->prepare( $declaration ), $declaration, $root . '/custody' );
 	return array( $declaration, $artifact );
 };
@@ -605,19 +605,26 @@ $database = new RAN_WP_Branch_Updater_WordPressDatabase();
 $wpdb  = $database;
 $stale = (string) ( time() - 7200 );
 foreach ( array(
-	'live token'              => array( array( (string) time() ), array( 0 ), array(), FailureReason::LOCK_HELD ),
-	'max int64 token'         => array( array( (string) PHP_INT_MAX ), array( 0 ), array(), FailureReason::LOCK_HELD ),
-	'malformed token'         => array( array( 'abc' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'empty stored token'      => array( array( '' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'zero token'              => array( array( '0' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'leading zero token'      => array( array( '0' . time() ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'int64 overflow token'    => array( array( '9223372036854775808' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'int64 overflow fraction' => array( array( '9223372036854775808.' . str_repeat( '0', 27 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'20-digit token'          => array( array( '1' . str_repeat( '0', 19 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'400-digit INF token'     => array( array( str_repeat( '9', 400 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
-	'competing takeover'      => array( array( $stale, (string) time() ), array( 0, 0 ), array( 0 ), FailureReason::LOCK_HELD ),
-	'lost reinsert'           => array( array( $stale, (string) time() ), array( 0, 0, 0 ), array( 1 ), FailureReason::LOCK_HELD ),
-	'bounded retry budget'    => array( array( null, null, null ), array( 0, 0, 0 ), array(), FailureReason::LOCK_HELD ),
+	'live token'                       => array( array( (string) time() ), array( 0 ), array(), FailureReason::LOCK_HELD ),
+	'max int64 token'                  => array( array( (string) PHP_INT_MAX ), array( 0 ), array(), FailureReason::LOCK_HELD ),
+	'malformed token'                  => array( array( 'abc' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'empty stored token'               => array( array( '' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'zero token'                       => array( array( '0' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'leading zero token'               => array( array( '0' . time() ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'int64 overflow token'             => array( array( '9223372036854775808' ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'int64 overflow fraction'          => array( array( '9223372036854775808.' . str_repeat( '0', 27 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'20-digit token'                   => array( array( '1' . str_repeat( '0', 19 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'400-digit INF token'              => array( array( str_repeat( '9', 400 ) ), array( 0 ), array(), FailureReason::LOCK_TOKEN_INVALID ),
+	'competing takeover'               => array( array( $stale, (string) time() ), array( 0, 0 ), array( 0 ), FailureReason::LOCK_HELD ),
+	'lost reinsert'                    => array( array( $stale, (string) time() ), array( 0, 0, 0 ), array( 1 ), FailureReason::LOCK_HELD ),
+	'stale release failed'             => array( array( $stale, $stale, $stale, $stale ), array( 0, 0, 0 ), array( 0, 0, 0 ), FailureReason::LOCK_STALE_RELEASE_FAIL ),
+	'stale release lost last attempt'  => array( array( $stale, $stale, $stale, (string) time() ), array( 0, 0, 0 ), array( 0, 0, 0 ), FailureReason::LOCK_HELD ),
+	'stale release invalid last check' => array( array( $stale, $stale, $stale, 'malformed' ), array( 0, 0, 0 ), array( 0, 0, 0 ), FailureReason::LOCK_TOKEN_INVALID ),
+	'stale release vanished on retry'  => array( array( $stale, null, null ), array( 0, 0, 0 ), array( 0 ), FailureReason::LOCK_HELD ),
+	'stale reinsert failed'            => array( array( $stale, $stale, $stale, $stale ), array( 0, 0, 0, 0, 0, 0 ), array( 1, 1, 1 ), FailureReason::LOCK_STALE_REINSERT_FAIL ),
+	'stale reinsert vanished final'    => array( array( $stale, $stale, $stale, null ), array( 0, 0, 0, 0, 0, 0 ), array( 1, 1, 1 ), FailureReason::LOCK_STALE_REINSERT_FAIL ),
+	'stale reinsert lost last attempt' => array( array( $stale, $stale, $stale, (string) time() ), array( 0, 0, 0, 0, 0, 0 ), array( 1, 1, 1 ), FailureReason::LOCK_HELD ),
+	'bounded retry budget'             => array( array( null, null, null ), array( 0, 0, 0 ), array(), FailureReason::LOCK_HELD ),
 ) as $label => [$stored, $inserts, $deletes, $expected_reason] ) {
 	$database->stored  = $stored;
 	$database->inserts = $inserts;
@@ -628,6 +635,9 @@ foreach ( array(
 	} catch ( ReasonedFailure $failure ) {
 		$assert( $expected_reason->value === $failure->reason && 'WordPress updater is already running.' === $failure->getMessage(), 'updater lock ' . $label . ': ' . $expected_reason->value );
 	}
+}
+foreach ( array( 'selected_commit_unsupported', 'repository_mismatch', 'provider_error', 'preflight_multisite', 'preflight_file_mods_disabled', 'preflight_filesystem_not_direct' ) as $pruned_reason ) {
+	$assert( null === FailureReason::tryFrom( $pruned_reason ), 'unused FailureReason case must remain pruned: ' . $pruned_reason );
 }
 // Issue #163: Overflowing / leading-zero tokens are not reported as current_token(), and stale $wpdb->last_error is cleared before lock queries.
 foreach ( array( str_repeat( '9', 400 ), '9223372036854775808', '0' . time(), '0' ) as $invalid_current ) {

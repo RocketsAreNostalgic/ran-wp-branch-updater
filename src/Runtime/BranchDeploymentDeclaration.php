@@ -50,12 +50,15 @@ final readonly class BranchDeploymentDeclaration {
 		} catch ( InvalidArgumentException ) {
 			throw new RuntimeException( 'Invalid branch deployment declaration.' );
 		}
+		if ( 'update' === $operation && null === $installed_identifier ) {
+			throw new RuntimeException( 'Invalid installed package identifier.' );
+		}
 		if ( null !== $installed_identifier ) {
-			$this->assert_valid_installed_identifier( $package_type, $installed_identifier );
+			$this->assert_valid_installed_identifier( $package_type, $slug, $installed_identifier );
 		}
 	}
 
-	private function assert_valid_installed_identifier( string $package_type, string $installed_identifier ): void {
+	private function assert_valid_installed_identifier( string $package_type, string $slug, string $installed_identifier ): void {
 		if ( trim( $installed_identifier ) !== $installed_identifier ) {
 			throw new RuntimeException( 'Invalid installed package identifier.' );
 		}
@@ -67,14 +70,15 @@ final readonly class BranchDeploymentDeclaration {
 			throw new RuntimeException( 'Invalid installed package identifier.' );
 		}
 		if ( 'theme' === $package_type ) {
-			if ( ! PackageDirectory::is_valid_name( $installed_identifier ) ) {
+			if ( ! PackageDirectory::is_valid_name( $installed_identifier ) || $installed_identifier !== $slug ) {
 				throw new RuntimeException( 'Invalid installed package identifier.' );
 			}
 			return;
 		}
 		if ( 1 !== substr_count( $installed_identifier, '/' )
 			|| ! PluginFileIdentifier::is_valid( $installed_identifier )
-			|| ! PackageDirectory::is_valid_name( dirname( $installed_identifier ) ) ) {
+			|| ! PackageDirectory::is_valid_name( dirname( $installed_identifier ) )
+			|| dirname( $installed_identifier ) !== $slug ) {
 			throw new RuntimeException( 'Invalid installed package identifier.' );
 		}
 	}

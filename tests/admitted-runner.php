@@ -183,10 +183,10 @@ foreach ( array( false, true ) as $unreadable ) {
 	$assert( ! $unreadable || FailureReason::BASELINE_UNREADABLE === $failed_runner->last_reason()?->reason, 'unreadable facts retain the bounded baseline reason' );
 }
 $accepted_slug = 'package.' . str_repeat( 'a', 183 );
-$accepted      = new BranchDeploymentDeclaration( 'accepted-dotted-slug', 'plugin', $accepted_slug, 'acme/demo', 'fixture-1', 'main', 'abc123' );
+$accepted      = new BranchDeploymentDeclaration( 'accepted-dotted-slug', 'plugin', $accepted_slug, 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: $accepted_slug . '/plugin.php' );
 $assert( $accepted_slug === $accepted->slug, 'admitted Core dotted package slugs remain accepted through 191 characters' );
 
-$numeric_attempt = new BranchDeploymentDeclaration( '123', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123' );
+$numeric_attempt = new BranchDeploymentDeclaration( '123', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: 'demo/demo.php' );
 $numeric_journal = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
 $numeric_bound   = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt( $numeric_attempt, $numeric_journal, new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ), new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureExecutor(), new RAN_WP_Branch_Updater_RunnerFixtureLock() )->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: 'demo' );
 $assert( 'deployed' === $numeric_bound->deploy() && 1 === $numeric_journal->finish_calls, 'custom admitted journals retain numeric attempt IDs' );
@@ -207,11 +207,51 @@ foreach ( array(
 	} catch ( InvalidArgumentException $failure ) {
 		$assert( 'The admitted deployment terminal declaration does not match.' === $failure->getMessage(), 'exact initial target remains immutable' );
 	}
+	try {
+		$exact_bound->deploy( operation: 'update' );
+		$assert( false, 'install handle cannot override operation to update' );
+	} catch ( InvalidArgumentException $failure ) {
+		$assert( 'The admitted deployment terminal declaration does not match.' === $failure->getMessage(), 'operation override throws InvalidArgumentException' );
+	}
+}
+
+// Issue #174: mismatched plugin/theme handle declarations still throw InvalidArgumentException.
+$update_plugin_updater = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt(
+	new BranchDeploymentDeclaration( 'mismatch-plugin', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: 'demo/demo.php' ),
+	new RAN_WP_Branch_Updater_RunnerFixtureJournal(),
+	new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ),
+	new RAN_WP_Branch_Updater_RunnerFixtureTarget(),
+	new RAN_WP_Branch_Updater_RunnerFixtureExecutor(),
+	new RAN_WP_Branch_Updater_RunnerFixtureLock()
+);
+foreach ( array( 'other', 'Demo' ) as $wrong_slug ) {
+	try {
+		$update_plugin_updater->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: $wrong_slug );
+		$assert( false, 'mismatched plugin package_slug must be rejected: ' . $wrong_slug );
+	} catch ( InvalidArgumentException $failure ) {
+		$assert( 'The admitted deployment declaration does not match.' === $failure->getMessage(), 'mismatched plugin package_slug throws InvalidArgumentException' );
+	}
+}
+$update_theme_updater = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt(
+	new BranchDeploymentDeclaration( 'mismatch-theme', 'theme', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: 'demo' ),
+	new RAN_WP_Branch_Updater_RunnerFixtureJournal(),
+	new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ),
+	new RAN_WP_Branch_Updater_RunnerFixtureTarget(),
+	new RAN_WP_Branch_Updater_RunnerFixtureExecutor(),
+	new RAN_WP_Branch_Updater_RunnerFixtureLock()
+);
+foreach ( array( 'other', 'Demo' ) as $wrong_stylesheet ) {
+	try {
+		$update_theme_updater->theme( 'acme/demo', 'fixture-1', 'main', $wrong_stylesheet );
+		$assert( false, 'mismatched theme stylesheet must be rejected: ' . $wrong_stylesheet );
+	} catch ( InvalidArgumentException $failure ) {
+		$assert( 'The admitted deployment declaration does not match.' === $failure->getMessage(), 'mismatched theme stylesheet throws InvalidArgumentException' );
+	}
 }
 
 // Per-call overrides cannot broaden or narrow an immutable admitted declaration.
 foreach ( array( false, true ) as $admitted_override ) {
-	$guarded = new BranchDeploymentDeclaration( 'immutable-override', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', allow_working_copy: $admitted_override );
+	$guarded = new BranchDeploymentDeclaration( 'immutable-override', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: 'demo/demo.php', allow_working_copy: $admitted_override );
 	$journal = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
 	$bound   = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt( $guarded, $journal, new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ), new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureExecutor(), new RAN_WP_Branch_Updater_RunnerFixtureLock() )->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: 'demo' );
 	try {
@@ -223,7 +263,7 @@ foreach ( array( false, true ) as $admitted_override ) {
 	$assert( 'deployed' === $bound->deploy(), 'refused override does not consume the admitted runner' );
 }
 
-$historical = new BranchDeploymentDeclaration( 'historical', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', null, selected_commit: str_repeat( 'a', 40 ) );
+$historical = new BranchDeploymentDeclaration( 'historical', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', null, installed_identifier: 'demo/demo.php', selected_commit: str_repeat( 'a', 40 ) );
 $journal    = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
 $artifact   = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
 $outcome    = $runner( $journal, $artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureLock() )->run( $historical );

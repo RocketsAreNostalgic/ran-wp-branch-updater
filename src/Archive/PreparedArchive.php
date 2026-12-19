@@ -40,7 +40,7 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 		$maximum_artifact_bytes = self::maximum_artifact_bytes( $maximum_artifact_bytes );
 		$maximum_expanded_bytes = self::maximum_expanded_bytes( $maximum_artifact_bytes );
 		if ( ( file_exists( $directory ) || is_link( $directory ) ) && ( is_link( $directory ) || ! is_dir( $directory ) ) ) {
-			throw new RuntimeException( 'Archive directory is unsafe.' );
+			throw self::prepare_failure( 'Archive directory is unsafe.' );
 		}
 		if ( ! is_dir( $directory ) ) {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the private native archive directory before acquiring provider bytes; concurrent creation is rechecked below.
@@ -48,30 +48,30 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 			if ( ! $created_dir ) {
 				clearstatcache( true, $directory );
 				if ( ! is_dir( $directory ) ) {
-					throw new RuntimeException( 'Cannot create private archive directory.' );
+					throw self::prepare_failure( 'Cannot create private archive directory.' );
 				}
 			}
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify native archive directory type and ownership before changing permissions.
 		$pre_dir_stat = @lstat( $directory );
 		if ( ! is_array( $pre_dir_stat ) || ( $pre_dir_stat['mode'] & 0170000 ) !== 0040000 ) {
-			throw new RuntimeException( 'Archive directory is unsafe.' );
+			throw self::prepare_failure( 'Archive directory is unsafe.' );
 		}
 		if ( function_exists( 'posix_geteuid' ) && posix_geteuid() !== (int) $pre_dir_stat['uid'] ) {
-			throw new RuntimeException( 'Archive directory ownership is invalid.' );
+			throw self::prepare_failure( 'Archive directory ownership is invalid.' );
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set native private-directory permissions before the custody recheck; failures reject the directory.
 		if ( ! @chmod( $directory, 0700 ) ) {
-			throw new RuntimeException( 'Archive directory is not private.' );
+			throw self::prepare_failure( 'Archive directory is not private.' );
 		}
 		clearstatcache( true, $directory );
 		if ( is_link( $directory ) || ( fileperms( $directory ) & 0777 ) !== 0700 ) {
-			throw new RuntimeException( 'Archive directory is not private.' );
+			throw self::prepare_failure( 'Archive directory is not private.' );
 		}
 		$resolved_directory = realpath( $directory );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_is_writable -- Verify native staging directory writability before exclusive archive creation.
 		if ( false === $resolved_directory || ! is_dir( $resolved_directory ) || ! is_writable( $resolved_directory ) ) {
-			throw new RuntimeException( 'Archive directory is not writable.' );
+			throw self::prepare_failure( 'Archive directory is not writable.' );
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Re-verify native archive directory identity, mode and ownership after chmod.
 		$directory_stat = @lstat( $resolved_directory );
@@ -86,19 +86,19 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 					|| (int) $directory_stat['mtime'] !== (int) $pre_dir_stat['mtime'] ) )
 			|| ( function_exists( 'posix_geteuid' ) && posix_geteuid() !== (int) $directory_stat['uid'] )
 		) {
-			throw new RuntimeException( 'Archive directory ownership is invalid.' );
+			throw self::prepare_failure( 'Archive directory ownership is invalid.' );
 		}
 		try {
 			$suffix = bin2hex( random_bytes( 16 ) );
 		} catch ( \Throwable $e ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the previous Throwable for internal custody diagnostics; this is not rendered output.
-			throw new RuntimeException( 'Cannot create private archive file.', 0, $e );
+			throw self::prepare_failure( 'Cannot create private archive file.', $e );
 		}
 		$path = $resolved_directory . DIRECTORY_SEPARATOR . 'ran-branch-' . $suffix;
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusively create the private archive file inside the verified directory without tempnam fallback.
 		$handle = @fopen( $path, 'x+b' );
 		if ( false === $handle ) {
-			throw new RuntimeException( 'Cannot create private archive file.' );
+			throw self::prepare_failure( 'Cannot create private archive file.' );
 		}
 		$created     = null;
 		$owned       = null;
@@ -110,7 +110,7 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 				|| 1 !== (int) $fstat['nlink']
 				|| 0 !== (int) $fstat['size']
 			) {
-				throw new RuntimeException( 'Private archive identity is invalid.' );
+				throw self::prepare_failure( 'Private archive identity is invalid.' );
 			}
 			$owned     = self::stat_snapshot( $fstat );
 			$pre_chmod = RegularFileStat::read( $path );
@@ -118,18 +118,18 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 				|| 1 !== $pre_chmod['nlink']
 				|| ! self::same_regular_stat( $owned, $pre_chmod )
 			) {
-				throw new RuntimeException( 'Private archive identity is invalid.' );
+				throw self::prepare_failure( 'Private archive identity is invalid.' );
 			}
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make the verified exclusively created native archive file private before acquisition.
 			if ( ! @chmod( $path, 0600 ) ) {
-				throw new RuntimeException( 'Cannot create private archive file.' );
+				throw self::prepare_failure( 'Cannot create private archive file.' );
 			}
 			$after_chmod = fstat( $handle );
 			$post_chmod  = RegularFileStat::read( $path );
 			$created     = null === $post_chmod ? null : self::identity_from_stat( $post_chmod );
 			if ( ! is_array( $after_chmod ) ) {
 				$created = null;
-				throw new RuntimeException( 'Private archive identity is invalid.' );
+				throw self::prepare_failure( 'Private archive identity is invalid.' );
 			}
 			$handle_after = self::stat_snapshot( $after_chmod );
 			if ( ( $handle_after['mode'] & 0170000 ) === 0100000
@@ -155,18 +155,18 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 				|| 0 !== $created['size']
 			) {
 				$created = null;
-				throw new RuntimeException( 'Private archive identity is invalid.' );
+				throw self::prepare_failure( 'Private archive identity is invalid.' );
 			}
 			if ( 0 === $created['ino'] ) {
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open a least-privilege read-only descriptor before closing the creation handle so zero-inode ownership survives acquisition writes.
 				$opened_read = @fopen( $path, 'rb' );
 				if ( false === $opened_read ) {
-					throw new RuntimeException( 'Cannot create private archive file.' );
+					throw self::prepare_failure( 'Cannot create private archive file.' );
 				}
 				$read_handle = $opened_read;
 				$read_fstat  = fstat( $read_handle );
 				if ( ! is_array( $read_fstat ) || self::stat_snapshot( $read_fstat ) !== $owned ) {
-					throw new RuntimeException( 'Private archive identity is invalid.' );
+					throw self::prepare_failure( 'Private archive identity is invalid.' );
 				}
 			}
 		} catch ( \Throwable $e ) {
@@ -188,7 +188,7 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the zero-inode read handle before identity-checked cleanup.
 				fclose( $read_handle );
 			}
-			$close_error = new RuntimeException( 'Cannot create private archive file.' );
+			$close_error = self::prepare_failure( 'Cannot create private archive file.' );
 			self::cleanup_matching_file( $path, $owned, null, $close_error );
 			throw $close_error;
 		}
@@ -273,7 +273,7 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 					clearstatcache( true, $path );
 					if ( file_exists( $path ) || is_link( $path ) ) {
 						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the previous Throwable for internal custody diagnostics; this is not rendered output.
-						throw new RuntimeException( 'Rejected archive replacement could not be cleaned safely.', 0, $e );
+						throw self::cleanup_failure( 'Rejected archive replacement could not be cleaned safely.', $e );
 					}
 					self::cleanup_matching_file( $path, $owned, $owned_digest, $e );
 					throw $e;
@@ -340,7 +340,7 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 		$this->assert_unchanged();
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the archive after the exact custody identity and digest recheck.
 		if ( ! unlink( $this->path ) ) {
-			throw new RuntimeException( 'Cannot safely remove archive.' );
+			throw self::cleanup_failure( 'Cannot safely remove archive.' );
 		}
 		$this->cleaned = true;
 	}
@@ -437,7 +437,7 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only the rejected archive whose verified file identity still matches the owned file.
 			if ( ! unlink( $path ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the previous Throwable for internal custody diagnostics; this is not rendered output.
-				throw new RuntimeException( 'Rejected archive could not be cleaned safely.', 0, $cause );
+				throw self::cleanup_failure( 'Rejected archive could not be cleaned safely.', $cause );
 			}
 			return;
 		}
@@ -445,7 +445,17 @@ final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchAr
 			return;
 		}
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Preserve the previous Throwable for internal custody diagnostics; this is not rendered output.
-		throw new RuntimeException( 'Rejected archive replacement could not be cleaned safely.', 0, $cause );
+		throw self::cleanup_failure( 'Rejected archive replacement could not be cleaned safely.', $cause );
+	}
+
+	private static function prepare_failure( string $message, ?\Throwable $previous = null ): ReasonedFailure {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal closed failure reason and fixed diagnostic message; never rendered directly.
+		return new ReasonedFailure( $message, FailureReason::ARCHIVE_PREPARE_FAILED->value, null, 0, $previous );
+	}
+
+	private static function cleanup_failure( string $message, ?\Throwable $previous = null ): ReasonedFailure {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal closed failure reason and fixed diagnostic message; never rendered directly.
+		return new ReasonedFailure( $message, FailureReason::CLEANUP_ALSO_FAILED->value, null, 0, $previous );
 	}
 
 	/**

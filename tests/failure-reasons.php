@@ -631,10 +631,10 @@ $check(
 $check(
 	'chained ReasonedFailure is resolved by reason_of',
 	array(
-		'preflight_failure' => new RuntimeException( 'outer wrapper', 0, new ReasonedFailure( 'inner', 'preflight_multisite' ) ),
+		'preflight_failure' => new RuntimeException( 'outer wrapper', 0, new ReasonedFailure( 'inner', 'preflight_maintenance_active' ) ),
 	),
 	'preflight_failed',
-	FailureReason::PREFLIGHT_MULTISITE
+	FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE
 );
 $check(
 	'custody throw inside initial preflight maps to archive_integrity_failed',
@@ -677,8 +677,8 @@ $check( 'selected commit differs from the resolved ref', array( 'selected_commit
 
 // Lock and preflight reasons reach the record through the runner; a plain failure stays reason-less.
 $check( 'held lock', array( 'lock_failure' => new ReasonedFailure( 'Mutation lock is held.', 'lock_held' ) ), 'lock_unavailable', FailureReason::LOCK_HELD );
-$check( 'multisite preflight', array( 'preflight_failure' => new ReasonedFailure( 'private text', 'preflight_multisite' ) ), 'preflight_failed', FailureReason::PREFLIGHT_MULTISITE );
-$check( 'unsafe detail on a reasoned failure', array( 'preflight_failure' => new ReasonedFailure( 'private text', 'preflight_multisite', '/var/www/private' ) ), 'preflight_failed', FailureReason::PREFLIGHT_MULTISITE );
+$check( 'maintenance preflight', array( 'preflight_failure' => new ReasonedFailure( 'private text', 'preflight_maintenance_active' ) ), 'preflight_failed', FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE );
+$check( 'unsafe detail on a reasoned failure', array( 'preflight_failure' => new ReasonedFailure( 'private text', 'preflight_maintenance_active', '/var/www/private' ) ), 'preflight_failed', FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE );
 [$outcome, $record] = RAN_WP_Branch_Updater_ReasonFixtures::run( array( 'preflight_failure' => new RuntimeException( 'plain failure with /var/www/private' ) ) );
 $assert( 'preflight_failed' === $outcome && null === $record, 'a plain RuntimeException keeps its outcome and records no reason or message' );
 [$outcome, $record] = RAN_WP_Branch_Updater_ReasonFixtures::run( array( 'lock_failure' => new RuntimeException( 'plain lock failure' ) ) );
@@ -784,7 +784,7 @@ $zip_cases           = array(
 		'zip',
 		array(
 			'operation'           => 'update',
-			'declared_identifier' => 'other/other.php',
+			'declared_identifier' => 'demo/expected.php',
 		),
 	),
 	'renamed plugin main file'   => $case(
@@ -933,12 +933,50 @@ $both    = static function ( string $label, array $options, string $outcome, Fai
 	);
 	$assert( 1 === count( $aware->reasoned ) && $outcome === $aware->reasoned[0][0] && $reason === $aware->reasoned[0][1]->reason && $aware->reasoned[0][1]->cleanup_failed && null === $aware->reasoned[0][1]->primary_outcome, $label . ': a reason-aware journal receives the preserved outcome and cleanup_failed record' );
 };
-$both( 'cleanup after a reasoned stage failure', array( 'preflight_failure' => new ReasonedFailure( 'private text', 'preflight_multisite' ) ), 'preflight_failed', FailureReason::PREFLIGHT_MULTISITE, null );
+$both( 'cleanup after a reasoned stage failure', array( 'preflight_failure' => new ReasonedFailure( 'private text', 'preflight_maintenance_active' ) ), 'preflight_failed', FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE, null );
 $both( 'cleanup after a plain stage failure', array( 'preflight_failure' => new RuntimeException( 'plain' ) ), 'preflight_failed', FailureReason::CLEANUP_ALSO_FAILED, null );
 $both( 'cleanup after a held lock', array( 'lock_failure' => new ReasonedFailure( 'held', 'lock_held' ) ), 'lock_unavailable', FailureReason::LOCK_HELD, null );
 $both( 'cleanup after a core failure', array( 'result' => CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' ) ), 'upgrader_failed', FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed' );
 $both( 'cleanup after a successful deployment', array(), 'deployed', FailureReason::CLEANUP_ALSO_FAILED, null );
 $both( 'cleanup after a pre-fence policy failure', array( 'selected_commit' => str_repeat( 'b', 40 ) ), 'provider_failed', FailureReason::REF_MISMATCH, null );
+// Issue #169: preparation-time cleanup_also_failed wrapper preserves the chained primary cause and sets cleanup_failed.
+foreach ( array(
+	'custody change + failed cleanup' => array(
+		new ReasonedFailure( 'Rejected archive replacement could not be cleaned safely.', 'cleanup_also_failed', null, 0, new ReasonedFailure( 'Prepared archive changed before use.', 'archive_custody_changed', 'identity' ) ),
+		'archive_integrity_failed',
+		FailureReason::ARCHIVE_CUSTODY_CHANGED,
+		'identity',
+	),
+	'zip invalid + failed cleanup'    => array(
+		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new ReasonedFailure( 'Invalid archive.', 'zip_invalid' ) ),
+		'preflight_failed',
+		FailureReason::ZIP_INVALID,
+		null,
+	),
+	'prepare failed + failed cleanup' => array(
+		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new ReasonedFailure( 'Cannot create private archive file.', 'archive_prepare_failed' ) ),
+		'preflight_failed',
+		FailureReason::ARCHIVE_PREPARE_FAILED,
+		null,
+	),
+	'plain failure + failed cleanup'  => array(
+		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new RuntimeException( 'Archive file identity or size is invalid.' ) ),
+		'preflight_failed',
+		FailureReason::CLEANUP_ALSO_FAILED,
+		null,
+	),
+) as $label => [$prepare_failure, $expected_outcome, $expected_reason, $expected_detail] ) {
+	[$actual_outcome, $actual_record] = RAN_WP_Branch_Updater_ReasonFixtures::run( array( 'prepare_failure' => $prepare_failure ) );
+	$assert(
+		$expected_outcome === $actual_outcome
+			&& null !== $actual_record
+			&& $expected_reason === $actual_record->reason
+			&& $expected_detail === $actual_record->detail
+			&& null === $actual_record->primary_outcome
+			&& $actual_record->cleanup_failed,
+		$label . ': preparation cleanup wrapper must preserve primary outcome/reason/detail and flag cleanup_failed'
+	);
+}
 [$actual, $record, $journal, , $thrown] = RAN_WP_Branch_Updater_ReasonFixtures::run(
 	array(
 		'cleanup_failure' => $cleanup,

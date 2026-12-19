@@ -26,14 +26,24 @@ class ReasonedFailure extends RuntimeException {
 		parent::__construct( $message, $code, $previous );
 	}
 
-	/** The nearest reason-carrying failure in the exception chain, if any. */
+	/**
+	 * The nearest primary reason-carrying failure in the exception chain, if any.
+	 *
+	 * Prefers a chained non-cleanup cause over a secondary `cleanup_also_failed`
+	 * wrapper so callers preserve the primary failure reason while still seeing
+	 * `cleanup_also_failed` when no primary reasoned cause exists.
+	 */
 	public static function find( Throwable $failure ): ?self {
+		$cleanup = null;
 		for ( $depth = 0; null !== $failure && $depth < 8; ++$depth, $failure = $failure->getPrevious() ) {
 			if ( $failure instanceof self && null !== $failure->reason ) {
-				return $failure;
+				if ( FailureReason::CLEANUP_ALSO_FAILED->value !== $failure->reason ) {
+					return $failure;
+				}
+				$cleanup ??= $failure;
 			}
 		}
-		return null;
+		return $cleanup;
 	}
 
 	public function as_reason(): ?AdmittedFailureReason {

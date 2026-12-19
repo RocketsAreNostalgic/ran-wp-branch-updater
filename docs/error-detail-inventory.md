@@ -51,15 +51,13 @@ contract now requires admitted API `4`; see [MIGRATING.md](../MIGRATING.md).
   non-ASCII text.
 * No exception message, WP_Error message, provider message, response body, path, URL, token or
   digest is ever read into a reason or detail. Only closed ids, allow-listed WordPress
-  upgrader error codes, header names, an HTTP status in 100-599 and this package's own
-  closed causes are passed on.
+  upgrader error codes, header names and this package's own closed causes are passed on.
 * Trade-off: screening is by shape, so harmless text that looks like a credential or an
   application password is dropped too (for example six or more four-character words in
   a row). Words that merely contain a credential word, such as `tokenizer_failed`, are
   kept by the shared screener. Every closed source in this package passes unchanged:
-  the five header names, `http_100` to `http_599`, the allow-listed upgrader codes, the
-  source failures, the closed theme and archive causes, `php_error`, `exception` and the
-  custody causes.
+  the five header names, the allow-listed upgrader codes, the source failures,
+  the closed theme and archive causes, `php_error`, `exception` and the custody causes.
 * A failing cleanup beside another cause or after a verified `deployed` outcome never
   replaces that outcome: the primary outcome (including `deployed`) is returned and
   journaled, and the cleanup failure is recorded on `last_reason()`. `reason` is the
@@ -74,10 +72,10 @@ contract now requires admitted API `4`; see [MIGRATING.md](../MIGRATING.md).
 
 | Group | Reasons | Detail |
 | --- | --- | --- |
-| Provider | `selected_commit_unsupported`, `repository_mismatch`, `ref_mismatch`, `provider_error` | `provider_error`: `http_<status>` when the provider's exception code is 100-599, else none |
-| Archive | `archive_prepare_failed` (a failure that is not an archive validation), `archive_custody_changed` | custody: `cleaned`, `identity` or `digest` |
+| Provider | `ref_mismatch` | none |
+| Archive | `archive_prepare_failed` (staging-directory or temporary-file failure), `archive_custody_changed` | custody: `cleaned`, `identity` or `digest` |
 | Validator | `zip_unavailable`, `zip_invalid`, `entry_limit`, `entry_invalid`, `path_unsafe`, `path_collision`, `layout_invalid`, `entry_unsupported`, `entry_encrypted`, `compressed_too_large`, `expanded_too_large`, `archive_corrupt`, `subdirectory_missing`, `package_dir_missing`, `identity_mismatch`, `header_missing`, `header_unreadable`, `version_missing`, `version_invalid`, `compat_invalid`, `requires_newer_php`, `requires_newer_wp`, `plugin_missing`, `theme_missing`, `multiple_plugins`, `package_type_mismatch` | header failures: `Plugin Name`, `Theme Name`, `Version`, `Requires PHP` or `Requires at least`; safety failures: `ArchiveSafety::PATH_FAILURES`, `ArchiveSafety::ENTRY_TYPE_REASONS`, `ArchiveSafety::ENTRY_SIZE_FAILURES`, or `archive_expanded_limit` |
-| Preflight | `preflight_multisite`, `preflight_file_mods_disabled`, `preflight_filesystem_not_direct`, `preflight_maintenance_active` | none |
+| Preflight | `preflight_maintenance_active` | none |
 | Target policy | `target_is_working_copy` | none |
 | Lock | `lock_held`, `lock_token_invalid` (missing or malformed token), `lock_stale_release_failed`, `lock_stale_reinsert_failed`, `lock_storage`, `lock_release` | none |
 | WordPress Core | `core_invalid_request`, `core_wordpress_refused`, `core_wordpress_failed`, `core_wordpress_restored`, `core_wordpress_uncertain`, `core_operation_mismatch` | an allow-listed upgrader WP_Error code, or a closed cause (see below) |
@@ -113,9 +111,9 @@ reason is recorded and tested; **documented** = deliberately unchanged, rational
 | E07 | `Runtime/AdmittedBranchRunner.php` | cleanup | primary cause and cleanup failure | primary outcome preserved; cleanup recorded on `last_reason()` | C | primary reason, cleanup `ReasonedFailure`, or `cleanup_also_failed`, plus `cleanup_failed` | custody cause only; generic cleanup message never read | `tests/failure-reasons.php` class C cases, `tests/admitted-runner.php` | fixed |
 | E08 | `AdmittedBranchRunner.php` | postcondition | Core failure; fresh-install target absence or baseline restored | `upgrader_failed` for definite failure/restoration, `restoration_uncertain` when uncertain | B | `core_*`, `baseline_unreadable`, `baseline_changed` | closed ids | `tests/failure-reasons.php`, `tests/architecture-normalisation-baseline.php` | fixed |
 | E09 | Host `AdmittedPackageExecutor::preflight()` | preflight | host policy refusal | `preflight_failed` or stage | B | host-supplied typed reason | generic exceptions supply no reason | `tests/failure-reasons.php` | consumer |
-| E10 | `WordPress/WordPressUpdaterLock.php` | lock | held or malformed | `lock_unavailable` | B | `lock_held`, `lock_token_invalid` | closed ids | `tests/failure-reasons-wordpress.php`, `tests/installed-wordpress.php` | acquisition retries races, then reports current contention. Historical `lock_stale_release_failed` and `lock_stale_reinsert_failed` ids remain valid |
+| E10 | `WordPress/WordPressUpdaterLock.php` | lock | held, malformed, or expired-lock takeover failed | `lock_unavailable` | B | `lock_held`, `lock_token_invalid`, `lock_stale_release_failed`, `lock_stale_reinsert_failed` | closed ids | `tests/failure-reasons-wordpress.php`, `tests/installed-wordpress.php` | fixed |
 | E12 | `AdmittedBranchRunner.php:98,111` | postcondition | identifier mismatch vs refused adoption | `persistence_uncertain` | B | `identifier_mismatch`, `adopt_failed` | closed ids | `tests/failure-reasons.php` | fixed |
-| E14 | `Archive/PreparedArchive.php:88-98` | validate | validation failure plus cleanup result | rethrown with the primary chained | none | the chained validator reason | host can read the chain as in E02 | `ReasonedFailure::find()` | fixed |
+| E14 | `Archive/PreparedArchive.php` | validate / cleanup | staging-directory, temp-file, or unsafe cleanup failure | typed `ReasonedFailure` (`archive_prepare_failed` / `cleanup_also_failed`), with primary cause chained on rejected-archive cleanup | B | `archive_prepare_failed`, `cleanup_also_failed`, and chained primary reason (`ReasonedFailure::find()` prefers the primary cause; runner sets `cleanup_failed`) | closed ids | `tests/prepared-archive-facts.php`, `tests/failure-reasons.php` | fixed |
 | E15 | `Archive/PreparedArchive.php:132` | custody | cleaned, identity or digest changed | one message | B | `archive_custody_changed` | closed details only; digest never shown | `tests/failure-reasons-wordpress.php`, `tests/failure-reasons.php` | fixed |
 | E17 | `WordPressCorePackageExecutor.php:265` | replace | theme archive, parent invalid or missing | `INVALID_REQUEST` | B | `core_invalid_request` | closed causes only; the parent name is not passed | `tests/failure-reasons-wordpress.php`; `theme_parent_missing` needs real WordPress and is covered only by the installed lane | fixed |
 | E18 | `Runtime/BranchUpdater.php:92-93`, `RAN\UpdaterSupport\V1\PackageDirectory::normalize()` | input | exact invalid field | fixed text | A | none | caller-input validation text is already specific enough | none | documented |

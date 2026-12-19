@@ -231,10 +231,11 @@ try {
 	$non_dir_error = $expected;
 }
 $assert(
-	$non_dir_error instanceof RuntimeException
+	$non_dir_error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		&& \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_PREPARE_FAILED->value === $non_dir_error->reason
 		&& 'Archive directory is unsafe.' === $non_dir_error->getMessage()
 		&& ! $non_dir_acquired,
-	'non-directory staging path must fail before file creation or acquisition'
+	'non-directory staging path must fail before file creation or acquisition with archive_prepare_failed'
 );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove non-directory fixture file.
 unlink( $non_dir );
@@ -262,10 +263,11 @@ try {
 	unlink( $blocked_parent );
 }
 $assert(
-	$blocked_error instanceof RuntimeException
+	$blocked_error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		&& \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_PREPARE_FAILED->value === $blocked_error->reason
 		&& 'Cannot create private archive directory.' === $blocked_error->getMessage()
 		&& ! $blocked_acquired,
-	'uncreatable staging directory must fail closed without invoking acquisition'
+	'uncreatable staging directory must fail closed with archive_prepare_failed without invoking acquisition'
 );
 
 // Deterministic exclusive file-creation failure (EEXIST) and RandomException classification must fail closed without invoking acquisition.
@@ -328,7 +330,10 @@ namespace {
 	} catch ( \RuntimeException $e ) {
 		$error = $e;
 	}
-	if ( ! $error instanceof \RuntimeException || 'Cannot create private archive file.' !== $error->getMessage() || $acquired ) {
+	if ( ! $error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_PREPARE_FAILED->value !== $error->reason
+		|| 'Cannot create private archive file.' !== $error->getMessage()
+		|| $acquired ) {
 		fwrite( STDERR, 'Unexpected exclusive-create result' );
 		exit( 1 );
 	}
@@ -372,7 +377,8 @@ namespace {
 	} catch ( \RuntimeException $e ) {
 		$stage = $e;
 	}
-	if ( ! $stage instanceof \RuntimeException
+	if ( ! $stage instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_PREPARE_FAILED->value !== $stage->reason
 		|| $acquired
 	) {
 		fwrite( STDERR, 'Unexpected entropy failure classification' );
@@ -420,7 +426,11 @@ namespace {
 		$error = $e;
 	}
 	$leftovers = glob( $argv[2] . '/ran-branch-*' );
-	if ( ! $error instanceof \RuntimeException || 'Cannot create private archive file.' !== $error->getMessage() || $acquired || array() !== ( is_array( $leftovers ) ? $leftovers : array() ) ) {
+	if ( ! $error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_PREPARE_FAILED->value !== $error->reason
+		|| 'Cannot create private archive file.' !== $error->getMessage()
+		|| $acquired
+		|| array() !== ( is_array( $leftovers ) ? $leftovers : array() ) ) {
 		fwrite( STDERR, 'Unexpected chmod-failure cleanup result' );
 		exit( 1 );
 	}
@@ -466,7 +476,11 @@ namespace {
 		$error = $e;
 	}
 	$leftovers = glob( $argv[2] . '/ran-branch-*' );
-	if ( ! $error instanceof \RuntimeException || 'Private archive identity is invalid.' !== $error->getMessage() || $acquired || array() !== ( is_array( $leftovers ) ? $leftovers : array() ) ) {
+	if ( ! $error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_PREPARE_FAILED->value !== $error->reason
+		|| 'Private archive identity is invalid.' !== $error->getMessage()
+		|| $acquired
+		|| array() !== ( is_array( $leftovers ) ? $leftovers : array() ) ) {
 		fwrite( STDERR, 'Unexpected identity-null cleanup result' );
 		exit( 1 );
 	}
@@ -646,7 +660,8 @@ $present = '' !== $staged_path && ( 'symlink' === $swap_kind ? is_link( $staged_
 if ( $present ) {
 	unlink( $staged_path );
 }
-if ( ! $error instanceof \RuntimeException
+if ( ! $error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+	|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::CLEANUP_ALSO_FAILED->value !== $error->reason
 	|| 'Rejected archive replacement could not be cleaned safely.' !== $error->getMessage()
 	|| ! $cause instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
 	|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_CUSTODY_CHANGED->value !== $cause->reason
@@ -856,7 +871,8 @@ namespace {
 	if ( $preserved ) {
 		unlink( $staged_path );
 	}
-	if ( ! $swap_error instanceof \RuntimeException
+	if ( ! $swap_error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::CLEANUP_ALSO_FAILED->value !== $swap_error->reason
 		|| 'Rejected archive replacement could not be cleaned safely.' !== $swap_error->getMessage()
 		|| ! $swap_cause instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
 		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_CUSTODY_CHANGED->value !== $swap_cause->reason
@@ -940,7 +956,8 @@ namespace {
 	if ( $zero_swap_preserved ) {
 		unlink( $zero_swap_path );
 	}
-	if ( ! $zero_swap_error instanceof \RuntimeException
+	if ( ! $zero_swap_error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::CLEANUP_ALSO_FAILED->value !== $zero_swap_error->reason
 		|| 'Rejected archive replacement could not be cleaned safely.' !== $zero_swap_error->getMessage()
 		|| $zero_swap_cause !== $zero_swap_error->getPrevious()
 		|| ! $zero_swap_preserved ) {
@@ -971,7 +988,8 @@ namespace {
 		unlink( $return_swap_path );
 	}
 	$return_swap_prev = null === $return_swap_error ? null : $return_swap_error->getPrevious();
-	if ( ! $return_swap_error instanceof \RuntimeException
+	if ( ! $return_swap_error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::CLEANUP_ALSO_FAILED->value !== $return_swap_error->reason
 		|| 'Rejected archive replacement could not be cleaned safely.' !== $return_swap_error->getMessage()
 		|| ! $return_swap_prev instanceof \RuntimeException
 		|| 'Archive file identity or size is invalid.' !== $return_swap_prev->getMessage()
@@ -1119,7 +1137,10 @@ namespace {
 	} catch ( \RuntimeException $e ) {
 		$error = $e;
 	}
-	if ( ! $error instanceof \RuntimeException || 'Archive directory is unsafe.' !== $error->getMessage() || $acquired ) {
+	if ( ! $error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_PREPARE_FAILED->value !== $error->reason
+		|| 'Archive directory is unsafe.' !== $error->getMessage()
+		|| $acquired ) {
 		fwrite( STDERR, 'Concurrent symlink race did not fail closed' );
 		exit( 1 );
 	}
@@ -1136,6 +1157,60 @@ unlink( $race_parent . '/symlink-by-peer' );
 rmdir( $race_symlink_target );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove mkdir-race parent fixture directory.
 rmdir( $race_parent );
+
+// Issue #169: cleanup() unlink failure emits typed ReasonedFailure with cleanup_also_failed.
+$cleanup_fail_dir = $root . '/cleanup-unlink-fail';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create private staging directory for cleanup() unlink-failure proof.
+mkdir( $cleanup_fail_dir, 0700, true );
+$cleanup_fail_output = $run_child(
+	<<<'PHP'
+namespace RAN\WPBranchUpdater\V1\Archive {
+	function unlink( string $filename, $context = null ): bool {
+		unset( $filename, $context );
+		return false;
+	}
+}
+namespace {
+	require $argv[1];
+	$source = $argv[3];
+	$offer  = new \RAN\WPBranchUpdater\V1\Archive\ArchiveOffer(
+		'fixture', 'repository-id', 'abc123',
+		static function ( string $destination, int $max ) use ( $source ): void {
+			unset( $max );
+			copy( $source, $destination );
+		},
+		static function (): void {}
+	);
+	$deployment = new \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration(
+		'cleanup-unlink-fail', 'plugin', 'demo', 'acme/demo', 'repository-id', 'main', 'abc123', 'install', 'demo', null
+	);
+	$prepared = \RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate( $offer, $deployment, $argv[2] );
+	$staged   = $prepared->path();
+	$error    = null;
+	try {
+		$prepared->cleanup();
+	} catch ( \RuntimeException $e ) {
+		$error = $e;
+	}
+	if ( is_file( $staged ) ) {
+		\unlink( $staged );
+	}
+	if ( ! $error instanceof \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::CLEANUP_ALSO_FAILED->value !== $error->reason
+		|| 'Cannot safely remove archive.' !== $error->getMessage() ) {
+		fwrite( STDERR, 'PreparedArchive::cleanup() unlink failure did not emit typed cleanup_also_failed' );
+		exit( 1 );
+	}
+	echo 'OK';
+}
+PHP,
+	$autoload_path,
+	$cleanup_fail_dir,
+	$source
+);
+$assert( 'OK' === $cleanup_fail_output && array() === glob( $cleanup_fail_dir . '/*' ), 'PreparedArchive::cleanup() unlink failure must emit ReasonedFailure(cleanup_also_failed)' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove cleanup-unlink-fail fixture directory.
+rmdir( $cleanup_fail_dir );
 
 $after_tmp = glob( rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-branch-*' );
 $after_tmp = is_array( $after_tmp ) ? $after_tmp : array();
