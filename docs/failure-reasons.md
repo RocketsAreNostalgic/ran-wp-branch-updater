@@ -33,7 +33,7 @@ Never retry these outcomes automatically; inspect the site first.
 | Code | What happened |
 | --- | --- |
 | `interrupted` | An unexpected error happened after file writes began. |
-| `restoration_uncertain` | WordPress failed or returned an uncertain result, and prior state couldn't be confirmed. |
+| `restoration_uncertain` | WordPress returned an uncertain result, or it failed and prior state couldn't be confirmed. |
 | `maintenance_remaining` | WordPress left its `.maintenance` file in place after the run. |
 | `installed_version_mismatch` | WordPress succeeded, but the installed `Version` header disagrees with the ZIP. |
 | `activation_state_changed` | An update changed active state, or a fresh install ended up active. |
@@ -64,7 +64,7 @@ A failure reason refines an outcome code; it never replaces it.
 | `zip_unavailable` | PHP's `ZipArchive` extension isn't loaded. | None |
 | `zip_invalid` | The file is missing, unreadable, empty, or not a valid ZIP. | None |
 | `entry_limit` | The ZIP has over 10,000 entries. | None |
-| `entry_invalid` | An entry has invalid metadata, size, or type info. | Entry-type or size rule name |
+| `entry_invalid` | An entry has invalid metadata, size, or type info. | Entry-type or size rule name, or none |
 | `path_unsafe` | A path breaks the path rules or can't be normalized. | Path rule name |
 | `path_collision` | Two entries share a path, or a file shares a parent folder's path. | None |
 | `layout_invalid` | The ZIP is empty or has more than one top-level folder. | None |
@@ -125,7 +125,7 @@ Rule names come from updater support's `ArchiveSafety`:
 | --- | --- | --- |
 | `core_invalid_request` | Bad inputs, changed ZIP, or invalid/missing parent theme. | Request or theme cause |
 | `core_wordpress_refused` | WordPress's upgrader returned `false`. | None |
-| `core_wordpress_failed` | WordPress's upgrader returned a `WP_Error`. | Upgrader or source cause |
+| `core_wordpress_failed` | WordPress's upgrader returned a `WP_Error`. | Upgrader or source cause, or none |
 | `core_wordpress_restored` | WordPress rolled back a plugin update after a fatal error. | None |
 | `core_wordpress_uncertain` | Unexpected return, thrown error, or hook-removal failure. | `exception`, `php_error`, `hook_removal_failed`, or none |
 | `core_operation_mismatch` | Completion hook didn't match this single run. | None |

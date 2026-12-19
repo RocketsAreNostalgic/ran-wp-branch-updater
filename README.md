@@ -45,7 +45,7 @@ For each deployment, Booster calls `BranchUpdater::for_admitted_attempt()`. Boos
 | Look up a result code or a failure reason | [Failure reasons](docs/failure-reasons.md) |
 | Decide where code belongs | [Architecture](docs/architecture.md) |
 | Run the tests on a WordPress site | [Testing on a WordPress site](docs/testing-on-wordpress.md) |
-| Deploy branches with Booster | [How Booster works](https://github.com/RocketsAreNostalgic/ran-booster/blob/main/docs/guide/02-how-booster-works.md) |
+| Deploy branches with Booster | [RAN Booster](https://github.com/RocketsAreNostalgic/ran-booster) |
 | Ask a question or report a bug | [Support](SUPPORT.md) |
 | Suggest a change or work on the code | [Contributing](CONTRIBUTING.md) and [Releases](RELEASING.md) |
 | Report a security problem | [Security](SECURITY.md), in private |

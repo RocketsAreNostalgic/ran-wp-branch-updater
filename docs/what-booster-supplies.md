@@ -110,7 +110,7 @@ Reuse the exact `PreparedArchive` from `prepare()` in steps 6, 14, and 17. Don't
 | `repository` | Required | Non-empty repository locator, such as `owner/repo`. |
 | `repository_id` | Required | Non-empty stable provider repository ID. |
 | `branch` | Required | Non-empty tracking branch name. |
-| `expected_head` | Required | Expected webhook commit, or unset; must be unset with `selected_commit`. |
+| `expected_head` | Required | Expected webhook commit, or `null`; must be `null` with `selected_commit`. |
 | `operation` | `'update'` | `'update'` or `'install'`. New installs stay inactive. |
 | `subdirectory` | `null` | Optional safe relative subfolder inside the repository. |
 | `installed_identifier` | `null` | Existing plugin `folder/file.php` or theme folder; required on updates. The folder must match `slug`. |
@@ -120,7 +120,7 @@ Reuse the exact `PreparedArchive` from `prepare()` in steps 6, 14, and 17. Don't
 
 ## Going back to one exact commit
 
-Ordinary runs refuse older versions with `downgrade_blocked`, even with `expected_head` set. For an intentional rollback, set `selected_commit` to a 40- or 64-character lowercase hex commit and leave `expected_head` unset.
+Ordinary runs refuse older versions with `downgrade_blocked`, even with `expected_head` set. For an intentional rollback, set `selected_commit` to a 40- or 64-character lowercase hex commit and pass `expected_head: null`.
 
 The runner skips the downgrade check and requires the ZIP to match that commit. Booster handles administrator confirmation, leaves it unset on automatic runs, and keeps tracking `branch` afterward. Database rollbacks are separate.
 

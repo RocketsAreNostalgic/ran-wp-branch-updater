@@ -19,8 +19,8 @@ Several checks run before the lock and again after taking it, because the site o
 | Step | What happens | If it fails |
 | --- | --- | --- |
 | 1 | Confirm this site can modify files. | `policy_blocked` or a Booster code |
-| 2 | Read what's installed now. If a new install finds the package there already, step 10 refuses it. | `policy_blocked` or a Booster code |
-| 3 | Download the ZIP and check that it's safe and valid. | `archive_download_failed` or a Booster code |
+| 2 | Read what's installed now. If Booster already manages the package a new install asks for, step 10 refuses it. | `policy_blocked` or a Booster code |
+| 3 | Download the ZIP and check that it's safe and valid. | `archive_download_failed`, `archive_integrity_failed`, or a Booster code |
 | 4 | If a specific commit was requested, confirm the ZIP came from it. | `provider_failed` |
 | 5 | Block older versions, unless a specific commit was requested. | `downgrade_blocked` |
 | 6 | Check that the local ZIP is ready for WordPress, and that a child theme's parent is installed. | `preflight_failed` or `archive_integrity_failed` |
@@ -43,11 +43,13 @@ Several checks run before the lock and again after taking it, because the site o
 
 ### After WordPress runs
 
+An unexpected error in steps 18 to 20 ends as `interrupted`.
+
 | Step | What happens | If it fails |
 | --- | --- | --- |
 | 18 | Check that WordPress didn't leave maintenance mode turned on. | `maintenance_remaining` |
 | 19 | On success, verify the package, version, and active state, and adopt installs. | `installed_version_mismatch`, `activation_state_changed`, or `persistence_uncertain` |
-| 20 | On failure, confirm the previous package is intact or the install folder is still missing. | `upgrader_failed` if intact; `restoration_uncertain` if not |
+| 20 | On failure, confirm the previous package is intact or the install folder is still missing. | `upgrader_failed` if WordPress clearly failed and that's confirmed; otherwise `restoration_uncertain` |
 | 21 | Delete the temporary ZIP, release the lock, and save the outcome. | Throws a lock or journal error |
 
 If deleting the temporary ZIP fails in step 21, the runner records that on `last_reason()` instead of replacing `deployed` or a primary failure.
