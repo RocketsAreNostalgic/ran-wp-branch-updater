@@ -414,8 +414,8 @@ $runner_journal                                    = new class() implements \RAN
 };
 $runner_archives                                   = new class( $runner_custody_artifact ) implements \RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource {
 	public function __construct( private PreparedArchive $artifact ) {}
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): \RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact {
-		unset( $deployment, $baseline );
+	public function prepare( BranchDeploymentDeclaration $deployment ): \RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact {
+		unset( $deployment );
 		return $this->artifact;
 	}
 	public function verify_current_head(): void {}
@@ -482,7 +482,7 @@ $runner_deployment                                 = \RAN\WPBranchUpdater\V1\Run
 	$runner_target,
 	$runner_adapter,
 	$runner_lock
-)->plugin( 'acme/demo', 'fixture-1', 'main', 'demo/demo.php', 'demo', 'demo' );
+);
 $runner_outcome                                    = $runner_deployment->deploy();
 $runner_reason                                     = $runner_deployment->last_reason();
 $assert(
@@ -542,6 +542,98 @@ foreach ( array(
 		$assert( CorePackageExecutionFailure::INVALID_REQUEST === $result->get_failure() && $expected_detail === $result->get_detail(), 'theme ' . $label . ': ' . $expected_detail );
 	}
 	$assert( RAN_WP_Branch_Updater_WordPressState::$hook_calls === $before, 'ineligible themes must be refused before WordPress hook registration' );
+
+	// Issue #171: WordPressCorePackageExecutor::preflight() catches ineligible child themes before lock acquisition and mark_mutation_started().
+	$preflight_journal  = new class() implements \RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptJournal {
+		public int $fences     = 0;
+		public string $outcome = '';
+		public function record_resolved_ref( string $ref ): void {}
+		public function mark_mutation_started(): void {
+			++$this->fences;
+		}
+		public function finish( string $code ): void {
+			$this->outcome = $code;
+		}
+	};
+	$preflight_lock     = new class() implements \RAN\WPBranchUpdater\V1\Contract\MutationLock {
+		public int $calls = 0;
+		public function run( callable $operation ): mixed {
+			++$this->calls;
+			return $operation();
+		}
+	};
+	$preflight_executor = new class( $core ) implements \RAN\WPBranchUpdater\V1\Contract\AdmittedPackageExecutor {
+		public int $executes = 0;
+		public function __construct( private WordPressCorePackageExecutor $core ) {}
+		public function preflight( BranchDeploymentDeclaration $deployment, \RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact $artifact ): void {
+			if ( ! $artifact instanceof PreparedArchive ) {
+				throw new RuntimeException( 'Expected prepared archive.' );
+			}
+			$this->core->preflight( $deployment, $artifact );
+		}
+		public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, \RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
+			unset( $deployment, $baseline, $artifact );
+			++$this->executes;
+			return CorePackageExecutionResult::succeeded();
+		}
+	};
+	$preflight_decl     = new BranchDeploymentDeclaration( 'theme-preflight-' . md5( $label ), 'theme', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', 'install', 'demo' );
+	$preflight_archives = new class( $artifact ) implements \RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource {
+		public function __construct( private PreparedArchive $artifact ) {}
+		public function prepare( BranchDeploymentDeclaration $deployment ): \RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact {
+			unset( $deployment );
+			return $this->artifact;
+		}
+		public function verify_current_head(): void {}
+	};
+	$preflight_target   = new class( $root ) implements \RAN\WPBranchUpdater\V1\Contract\AdmittedTargetFacts {
+		public function __construct( private string $root ) {}
+		public function target_directory( BranchDeploymentDeclaration $deployment ): string {
+			unset( $deployment );
+			return $this->root . '/missing-theme';
+		}
+		public function assert_mutation_allowed(): void {}
+		public function frozen_target( BranchDeploymentDeclaration $deployment, bool $defer_existing ): ?array {
+			unset( $deployment, $defer_existing );
+			return null;
+		}
+		public function maintenance_active(): bool {
+			return false;
+		}
+		public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {
+			unset( $deployment );
+		}
+		public function installed( BranchDeploymentDeclaration $deployment ): array {
+			unset( $deployment );
+			return array(
+				'identifier' => 'demo',
+				'version'    => '1.2.3',
+				'active'     => false,
+			);
+		}
+		public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
+			unset( $deployment, $baseline );
+			return null;
+		}
+		public function adopt( BranchDeploymentDeclaration $deployment ): bool {
+			unset( $deployment );
+			return true;
+		}
+	};
+	$preflight_attempt  = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt( $preflight_decl, $preflight_journal, $preflight_archives, $preflight_target, $preflight_executor, $preflight_lock );
+	$preflight_outcome  = $preflight_attempt->deploy();
+	$preflight_reason   = $preflight_attempt->last_reason();
+	$assert(
+		'preflight_failed' === $preflight_outcome
+			&& 'preflight_failed' === $preflight_journal->outcome
+			&& 0 === $preflight_lock->calls
+			&& 0 === $preflight_journal->fences
+			&& 0 === $preflight_executor->executes
+			&& null !== $preflight_reason
+			&& FailureReason::CORE_INVALID_REQUEST === $preflight_reason->reason
+			&& $expected_detail === $preflight_reason->detail,
+		'pre-lock theme preflight rejects ' . $label . ' before lock acquisition or mutation fence'
+	);
 }
 
 $core         = new WordPressCorePackageExecutor();

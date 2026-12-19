@@ -72,7 +72,7 @@ final class RAN_WP_Branch_Updater_ArchitectureBaselineArchives implements Admitt
 		private RAN_WP_Branch_Updater_ArchitectureBaselineArtifact $artifact,
 		private ?\Throwable $head_failure = null
 	) {}
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
+	public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
 		$this->trace->add( 'archives.prepare' );
 		return $this->artifact;
 	}
@@ -318,7 +318,7 @@ $scenario = static function ( array $options, ?bool $fenced = null ) use ( $asse
 		'demo/demo.php',
 		selected_commit: $selected
 	);
-	$updater  = BranchUpdater::for_admitted_attempt(
+	$attempt  = BranchUpdater::for_admitted_attempt(
 		$declared,
 		new RAN_WP_Branch_Updater_ArchitectureBaselineJournal( $trace ),
 		new RAN_WP_Branch_Updater_ArchitectureBaselineArchives( $trace, $artifact, $options['headFailure'] ?? null ),
@@ -326,7 +326,7 @@ $scenario = static function ( array $options, ?bool $fenced = null ) use ( $asse
 		$executor,
 		new RAN_WP_Branch_Updater_ArchitectureBaselineLock( $trace )
 	);
-	$outcome  = $updater->plugin( 'acme/demo', 'repository-id', 'main', package_slug: 'demo', subdirectory: 'demo' )->deploy();
+	$outcome  = $attempt->deploy();
 	$assert( end( $trace->events ) === 'journal.finish:' . $outcome, 'terminal outcome is journaled last for ' . $outcome );
 	if ( isset( $options['headFailure'] ) ) {
 		$assert( ! in_array( 'lock.enter', $trace->events, true ), 'remote head verification failure must not acquire the mutation lock' );

@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\WPBranchUpdater\V1\Runtime;
 
-use RAN\UpdaterSupport\V1\PackageDirectory;
-use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource;
 use RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptJournal;
 use RAN\WPBranchUpdater\V1\Contract\AdmittedPackageExecutor;
@@ -14,13 +12,11 @@ use RAN\WPBranchUpdater\V1\Contract\MutationLock;
 
 /** Public declaration-to-terminal-operation entry point. */
 final class BranchUpdater {
-	public const ADMITTED_API_VERSION = 4;
-	private function __construct(
-		private readonly AdmittedBranchRunner $runner,
-		private readonly BranchDeploymentDeclaration $admitted
-	) {}
+	public const ADMITTED_API_VERSION = 5;
 
-	/** Create the single runner allowed to complete one already-admitted attempt. */
+	private function __construct() {}
+
+	/** Create the single deployable attempt allowed to complete one already-admitted declaration. */
 	public static function for_admitted_attempt(
 		BranchDeploymentDeclaration $deployment,
 		AdmittedAttemptJournal $journal,
@@ -28,52 +24,7 @@ final class BranchUpdater {
 		AdmittedTargetFacts $target,
 		AdmittedPackageExecutor $executor,
 		MutationLock $lock
-	): self {
-		return new self( new AdmittedBranchRunner( $journal, $archives, $target, $executor, $lock ), $deployment );
-	}
-
-	public function plugin(
-		string $repository,
-		string $repository_id,
-		string $branch,
-		?string $plugin_file = null,
-		?string $package_slug = null,
-		?string $subdirectory = null
 	): BranchDeployment {
-		if ( null === $plugin_file && null === $package_slug ) {
-			throw new \InvalidArgumentException( 'A plugin file or package slug is required.' );
-		}
-		if ( null !== $plugin_file && null !== $package_slug && $this->plugin_slug( $plugin_file ) !== $package_slug ) {
-			throw new \InvalidArgumentException( 'The plugin file and package slug disagree.' );
-		}
-		$slug = $package_slug ?? $this->plugin_slug( (string) $plugin_file );
-		return $this->pending( 'plugin', $repository, $repository_id, $branch, $slug, $subdirectory, $plugin_file ?? $this->admitted->installed_identifier );
-	}
-
-	public function theme( string $repository, string $repository_id, string $branch, string $stylesheet, ?string $subdirectory = null ): BranchDeployment {
-		return $this->pending( 'theme', $repository, $repository_id, $branch, $stylesheet, $subdirectory, $this->admitted->installed_identifier );
-	}
-
-	private function pending( string $type, string $repository, string $repository_id, string $branch, string $slug, ?string $subdirectory, ?string $installed_identifier ): BranchDeployment {
-		$normalized_subdirectory = PackageDirectory::normalize( $subdirectory );
-		if (
-			$type !== $this->admitted->package_type
-			|| $slug !== $this->admitted->slug
-			|| $repository !== $this->admitted->repository
-			|| $repository_id !== $this->admitted->repository_id
-			|| $branch !== $this->admitted->branch
-			|| $normalized_subdirectory !== $this->admitted->subdirectory
-			|| $installed_identifier !== $this->admitted->installed_identifier
-		) {
-			throw new \InvalidArgumentException( 'The admitted deployment declaration does not match.' );
-		}
-		return new BranchDeployment( $this->runner, $this->admitted );
-	}
-
-	private function plugin_slug( string $plugin_file ): string {
-		if ( 1 !== substr_count( $plugin_file, '/' ) || ! PluginFileIdentifier::is_valid( $plugin_file ) ) {
-			throw new \InvalidArgumentException( 'The plugin file is invalid.' );
-		}
-		return PackageDirectory::installed_slug( 'plugin', $plugin_file );
+		return new BranchDeployment( new AdmittedBranchRunner( $journal, $archives, $target, $executor, $lock ), $deployment );
 	}
 }
