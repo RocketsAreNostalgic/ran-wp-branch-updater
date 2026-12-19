@@ -499,7 +499,7 @@ final class ArchiveValidator {
 				$this->fail( self::CODE_COMPATIBILITY_INVALID, 'The runtime PHP version cannot be verified.', 'Requires PHP' );
 			}
 			if ( version_compare( self::normalize_comparable_version( $runtime_php ), $required_php, '<' ) ) {
-				$this->fail( self::CODE_REQUIRES_NEWER_PHP, 'The package requires a newer PHP version.', 'Requires PHP' );
+				$this->fail( self::CODE_REQUIRES_NEWER_PHP, 'The package requires a newer PHP version.', $headers['Requires PHP'] );
 			}
 		}
 		if ( '' !== $headers['Requires at least'] ) {
@@ -509,7 +509,7 @@ final class ArchiveValidator {
 				$this->fail( self::CODE_COMPATIBILITY_INVALID, 'The runtime WordPress version cannot be verified.', 'Requires at least' );
 			}
 			if ( version_compare( self::normalize_comparable_version( explode( '-', $runtime_wp, 2 )[0] ), $required_wp, '<' ) ) {
-				$this->fail( self::CODE_REQUIRES_NEWER_WP, 'The package requires a newer WordPress version.', 'Requires at least' );
+				$this->fail( self::CODE_REQUIRES_NEWER_WP, 'The package requires a newer WordPress version.', $headers['Requires at least'] );
 			}
 		}
 	}

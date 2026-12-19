@@ -761,8 +761,8 @@ $zip_cases           = array(
 	'oversized version'          => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: " . str_repeat( '1', 501 ) ) ), FailureReason::VERSION_INVALID, 'Version' ),
 	'invalid requires php'       => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: abc" ) ), FailureReason::COMPAT_INVALID, 'Requires PHP' ),
 	'invalid requires wordpress' => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: abc" ) ), FailureReason::COMPAT_INVALID, 'Requires at least' ),
-	'requires newer php'         => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 99.0" ) ), FailureReason::REQUIRES_NEWER_PHP, 'Requires PHP' ),
-	'requires newer wordpress'   => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 99.0" ) ), FailureReason::REQUIRES_NEWER_WP, 'Requires at least' ),
+	'requires newer php'         => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 99.0" ) ), FailureReason::REQUIRES_NEWER_PHP, '99.0' ),
+	'requires newer wordpress'   => $case( array( 'repository/demo/demo.php' => $plugin_source( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 99.1" ) ), FailureReason::REQUIRES_NEWER_WP, '99.1' ),
 	'theme without style'        => $case( array( 'repository/demo/index.php' => '<?php' ), FailureReason::THEME_MISSING, null, 'zip', array( 'package_type' => 'theme' ) ),
 	'theme got plugin'           => $case( array( 'repository/demo/demo.php' => $plugin_source() ), FailureReason::PACKAGE_TYPE_MISMATCH, null, 'zip', array( 'package_type' => 'theme' ) ),
 	'theme got plugin plain css' => $case(
@@ -919,7 +919,7 @@ $both    = static function ( string $label, array $options, string $outcome, Fai
 	$aware                      = new RAN_WP_Branch_Updater_ReasonAwareJournal();
 	[$actual, $record, $legacy] = RAN_WP_Branch_Updater_ReasonFixtures::run( array_merge( array( 'cleanup_failure' => $cleanup ), $options ) );
 	$assert( $outcome === $actual && array( $outcome ) === $legacy->finished, $label . ': the primary outcome (' . $outcome . ') is preserved, got ' . $actual );
-	$assert( null !== $record && $reason === $record->reason && $detail === $record->detail && null === $record->primary_outcome && $record->cleanup_failed, $label . ': the primary reason ' . $reason->value . ' and cleanup_failed are recorded without overwriting the outcome' );
+	$assert( null !== $record && $reason === $record->reason && $detail === $record->detail && $record->cleanup_failed, $label . ': the primary reason ' . $reason->value . ' and cleanup_failed are recorded without overwriting the outcome' );
 	RAN_WP_Branch_Updater_ReasonFixtures::run(
 		array_merge(
 			array(
@@ -929,7 +929,7 @@ $both    = static function ( string $label, array $options, string $outcome, Fai
 			$options
 		)
 	);
-	$assert( 1 === count( $aware->reasoned ) && $outcome === $aware->reasoned[0][0] && $reason === $aware->reasoned[0][1]->reason && $aware->reasoned[0][1]->cleanup_failed && null === $aware->reasoned[0][1]->primary_outcome, $label . ': a reason-aware journal receives the preserved outcome and cleanup_failed record' );
+	$assert( 1 === count( $aware->reasoned ) && $outcome === $aware->reasoned[0][0] && $reason === $aware->reasoned[0][1]->reason && $aware->reasoned[0][1]->cleanup_failed, $label . ': a reason-aware journal receives the preserved outcome and cleanup_failed record' );
 };
 $both( 'cleanup after a reasoned stage failure', array( 'preflight_failure' => new ReasonedFailure( 'private text', 'preflight_maintenance_active' ) ), 'preflight_failed', FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE, null );
 $both( 'cleanup after a plain stage failure', array( 'preflight_failure' => new RuntimeException( 'plain' ) ), 'preflight_failed', FailureReason::CLEANUP_ALSO_FAILED, null );
@@ -970,7 +970,6 @@ foreach ( array(
 			&& null !== $actual_record
 			&& $expected_reason === $actual_record->reason
 			&& $expected_detail === $actual_record->detail
-			&& null === $actual_record->primary_outcome
 			&& $actual_record->cleanup_failed,
 		$label . ': preparation cleanup wrapper must preserve primary outcome/reason/detail and flag cleanup_failed'
 	);
@@ -986,7 +985,7 @@ $assert( 'archive_download_failed' === $download_outcome && null === $download_r
 );
 $assert( 'thrown' === $actual && array() === $journal->finished && $thrown instanceof BranchDeploymentLockReleaseFailure, 'an ambiguous failure still escapes when cleanup also fails' );
 $assert( null !== $record && FailureReason::LOCK_RELEASE === $record->reason && $record->cleanup_failed, 'the ambiguous cause and the cleanup failure are both recorded' );
-$dump = null === $record ? '' : $record->reason->value . '|' . $record->detail . '|' . $record->primary_outcome;
+$dump = null === $record ? '' : $record->reason->value . '|' . $record->detail;
 $assert( ! str_contains( $dump, 'private' ) && ! str_contains( $dump, 'var/www' ) && ! str_contains( $dump, 'secret' ) && ! str_contains( $dump, '<script>' ), 'the cleanup failure message never enters the record' );
 
 // A fenced failure with a failing cleanup keeps interrupted and records cleanup_failed.
@@ -996,7 +995,7 @@ $assert( ! str_contains( $dump, 'private' ) && ! str_contains( $dump, 'var/www' 
 		'execute_failure' => new RuntimeException( 'private execution text' ),
 	)
 );
-$assert( 'interrupted' === $actual && null !== $record && null === $record->primary_outcome && FailureReason::CLEANUP_ALSO_FAILED === $record->reason && $record->cleanup_failed, 'a fenced failure with a failing cleanup keeps interrupted and flags cleanup_failed' );
+$assert( 'interrupted' === $actual && null !== $record && FailureReason::CLEANUP_ALSO_FAILED === $record->reason && $record->cleanup_failed, 'a fenced failure with a failing cleanup keeps interrupted and flags cleanup_failed' );
 
 // A prepared archive whose custody breaks fails both the check and its cleanup: the custody outcome and cause are kept.
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This test-only fault-injection double shares one standalone behavioral proof.
@@ -1021,7 +1020,7 @@ $tampered                    = $make_zip( array( 'repository/demo/demo.php' => $
 	)
 );
 $assert( 'archive_integrity_failed' === $actual && array( 'archive_integrity_failed' ) === $journal->finished, 'broken custody keeps the primary archive_integrity_failed outcome when cleanup also fails' );
-$assert( null !== $record && FailureReason::ARCHIVE_CUSTODY_CHANGED === $record->reason && 'identity' === $record->detail && null === $record->primary_outcome && $record->cleanup_failed, 'broken custody records the custody cause, its closed detail and cleanup_failed' );
+$assert( null !== $record && FailureReason::ARCHIVE_CUSTODY_CHANGED === $record->reason && 'identity' === $record->detail && $record->cleanup_failed, 'broken custody records the custody cause, its closed detail and cleanup_failed' );
 
 // A post-deploy PreparedArchive::cleanup() custody failure keeps deployed and preserves the specific custody ReasonedFailure.
 $post_deploy_tamper = new class() implements AdmittedPackageExecutor {
@@ -1049,7 +1048,7 @@ $post_deploy_aware  = new RAN_WP_Branch_Updater_ReasonAwareJournal();
 	)
 );
 $assert( 'deployed' === $actual && 1 === count( $post_deploy_aware->reasoned ) && 'deployed' === $post_deploy_aware->reasoned[0][0], 'post-deploy custody cleanup failure keeps deployed' );
-$assert( null !== $record && FailureReason::ARCHIVE_CUSTODY_CHANGED === $record->reason && 'digest' === $record->detail && null === $record->primary_outcome && $record->cleanup_failed, 'post-deploy custody cleanup failure preserves the specific custody ReasonedFailure and flags cleanup_failed' );
+$assert( null !== $record && FailureReason::ARCHIVE_CUSTODY_CHANGED === $record->reason && 'digest' === $record->detail && $record->cleanup_failed, 'post-deploy custody cleanup failure preserves the specific custody ReasonedFailure and flags cleanup_failed' );
 $assert( $record === $post_deploy_aware->reasoned[0][1], 'reason-aware journal receives the preserved custody cleanup reason on deployed' );
 
 // Ambiguous durability failures still escape, expose closed reason()/as_reason() without leaking text, and populate last_reason().
@@ -1065,10 +1064,10 @@ foreach ( $ambiguous as $label => [$thrown_failure, $expected_reason] ) {
 	$direct_reason = $thrown_failure->reason();
 	$direct_record = $thrown_failure->as_reason();
 	$assert( $expected_reason === $direct_reason, $label . ': escaping failure exposes its closed reason()' );
-	$assert( $expected_reason === $direct_record->reason && null === $direct_record->detail && null === $direct_record->primary_outcome && ! $direct_record->cleanup_failed, $label . ': as_reason() exposes only the closed reason without message or previous text' );
+	$assert( $expected_reason === $direct_record->reason && null === $direct_record->detail && ! $direct_record->cleanup_failed, $label . ': as_reason() exposes only the closed reason without message or previous text' );
 	[$outcome, $record, $journal, , $thrown] = RAN_WP_Branch_Updater_ReasonFixtures::run( array( 'lock_failure' => $thrown_failure ) );
 	$assert( 'thrown' === $outcome && $thrown === $thrown_failure && array() === $journal->finished, $label . ': the ambiguous failure still escapes and nothing is finished' );
-	$assert( null !== $record && $expected_reason === $record->reason && null === $record->detail && null === $record->primary_outcome && ! $record->cleanup_failed, $label . ': last_reason names the ambiguous cause without its message or previous cause' );
+	$assert( null !== $record && $expected_reason === $record->reason && null === $record->detail && ! $record->cleanup_failed, $label . ': last_reason names the ambiguous cause without its message or previous cause' );
 	$serialized = $direct_reason->value . '|' . $direct_record->detail . '|' . ( null === $record ? '' : $record->reason->value . '|' . $record->detail );
 	$assert( ! str_contains( $serialized, 'ghp_' ) && ! str_contains( $serialized, 'example.test' ) && ! str_contains( $serialized, '/etc/passwd' ) && ! str_contains( $serialized, '/var/www' ) && ! str_contains( $serialized, '<script>' ), $label . ': neither message nor previous text leaks into reason or detail' );
 }

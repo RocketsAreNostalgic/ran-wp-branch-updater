@@ -312,7 +312,7 @@ final class AdmittedBranchRunner {
 
 	/** A cleanup that failed beside another cause is recorded with it; it never replaces that cause. */
 	private function with_cleanup( ?AdmittedFailureReason $reason, bool $cleanup_failed ): ?AdmittedFailureReason {
-		return $cleanup_failed ? ( $reason ?? new AdmittedFailureReason( FailureReason::CLEANUP_ALSO_FAILED ) )->with_cleanup( null ) : $reason;
+		return $cleanup_failed ? ( $reason ?? new AdmittedFailureReason( FailureReason::CLEANUP_ALSO_FAILED ) )->with_cleanup() : $reason;
 	}
 
 	/**
