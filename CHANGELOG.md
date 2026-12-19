@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.0.0-beta.23](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/compare/v1.0.0-beta.22...v1.0.0-beta.23) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **api:** drop primary_outcome and expose version details ([#181](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/181))
+* **runtime:** preflight themes, direct deploy, download stage ([#179](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/179))
+* **runtime:** type archive failures, stale locks, update ids ([#178](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/178))
+* **composer:** use rocketsarenostalgic/wp-branch-updater ([#176](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/176))
+
+### Features
+
+* **composer:** use rocketsarenostalgic/wp-branch-updater ([#176](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/176)) ([195984e](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/195984e88199b059a140ddcbb7605a9b7d57b0e9))
+* **runtime:** preflight themes, direct deploy, download stage ([#179](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/179)) ([7f7ab2b](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/7f7ab2b2052571cd2b4fa9f03de12936defa4218))
+
+
+### Bug Fixes
+
+* **runtime:** type archive failures, stale locks, update ids ([#178](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/178)) ([d98d4cb](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/d98d4cb6b92a6c71a6242156025a28955209828c))
+
+
+### Code Refactoring
+
+* **api:** drop primary_outcome and expose version details ([#181](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/181)) ([d390fa9](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/d390fa93c2799e2d4c53f969d809728e84db2238))
+
 ## [1.0.0-beta.22](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/compare/v1.0.0-beta.21...v1.0.0-beta.22) (2026-12-11)
 
 
