@@ -655,8 +655,7 @@ try {
 } catch ( \RuntimeException $e ) {
 	$error = $e;
 }
-$prev    = null === $error ? null : $error->getPrevious();
-$cause   = null === $prev ? null : \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure::find( $prev );
+$cause   = null === $error ? null : \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure::find( $error );
 $present = '' !== $staged_path && ( 'symlink' === $swap_kind ? is_link( $staged_path ) : ( is_file( $staged_path ) && ! is_link( $staged_path ) ) );
 if ( $present ) {
 	unlink( $staged_path );
@@ -867,8 +866,7 @@ namespace {
 	} catch ( \RuntimeException $e ) {
 		$swap_error = $e;
 	}
-	$swap_prev  = null === $swap_error ? null : $swap_error->getPrevious();
-	$swap_cause = null === $swap_prev ? null : \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure::find( $swap_prev );
+	$swap_cause = null === $swap_error ? null : \RAN\WPBranchUpdater\V1\Runtime\ReasonedFailure::find( $swap_error );
 	$preserved  = '' !== $staged_path && is_file( $staged_path ) && ! is_link( $staged_path );
 	if ( $preserved ) {
 		unlink( $staged_path );

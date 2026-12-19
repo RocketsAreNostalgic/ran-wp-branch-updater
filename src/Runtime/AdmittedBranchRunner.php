@@ -262,6 +262,9 @@ final class AdmittedBranchRunner {
 
 	private function handle_failure( Throwable $failure ): string {
 		$this->reason ??= $this->reason_of( $failure );
+		if ( $this->has_cleanup_failure( $failure ) ) {
+			$this->cleanup_failed = true;
+		}
 		if ( null !== $this->artifact && ! $this->cleanup_attempted ) {
 			try {
 				$this->cleanup_attempted = true;
@@ -325,6 +328,15 @@ final class AdmittedBranchRunner {
 			return $failure->as_reason();
 		}
 		return ReasonedFailure::find( $failure )?->as_reason();
+	}
+
+	private function has_cleanup_failure( Throwable $failure ): bool {
+		for ( $depth = 0; null !== $failure && $depth < 8; ++$depth, $failure = $failure->getPrevious() ) {
+			if ( $failure instanceof ReasonedFailure && FailureReason::CLEANUP_ALSO_FAILED->value === $failure->reason ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** @phpstan-assert-if-true AdmittedBranchDurabilityFailure|BranchDeploymentJournalFailure|BranchDeploymentLockReleaseFailure|BranchDeploymentLockStorageFailure $failure */

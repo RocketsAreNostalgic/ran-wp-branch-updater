@@ -33,7 +33,7 @@ class WordPressUpdaterLock implements MutationLock {
 	 * Preserves storage failures (`LOCK_STORAGE`) rather than collapsing them to
 	 * release failures (`LOCK_RELEASE`), keeping any operation failure as cause.
 	 *
-	 * @throws ReasonedFailure                    When the lock is held or its stored token is invalid.
+	 * @throws ReasonedFailure                    When the lock is held, its stored token is invalid, or expired-lock takeover fails.
 	 * @throws BranchDeploymentLockStorageFailure When database access fails during acquire or release.
 	 * @throws BranchDeploymentLockReleaseFailure When exact-token ownership cannot be released.
 	 */
@@ -99,6 +99,7 @@ class WordPressUpdaterLock implements MutationLock {
 	public function acquire(): string {
 		$this->contention_reason = FailureReason::LOCK_HELD;
 		$token                   = self::new_token();
+		$stale_failure           = null;
 		for ( $attempt = 0; $attempt < self::ACQUIRE_ATTEMPTS; ++$attempt ) {
 			if ( $this->insert( $token ) ) {
 				return $token;
@@ -106,27 +107,46 @@ class WordPressUpdaterLock implements MutationLock {
 			$row = $this->read_row();
 			if ( null === $row ) {
 				// The owner can release between our failed INSERT and the read.
+				$stale_failure = null;
 				continue;
 			}
 			$stored    = $row->option_value ?? null;
 			$timestamp = self::token_timestamp( $stored );
 			if ( ! is_string( $stored ) || null === $timestamp ) {
 				$this->contention_reason = FailureReason::LOCK_TOKEN_INVALID;
-				break;
+				throw $this->contention_failure();
 			}
 			if ( $timestamp > time() - self::TIMEOUT ) {
 				$this->contention_reason = FailureReason::LOCK_HELD;
-				break;
+				throw $this->contention_failure();
 			}
 			if ( ! $this->release( $stored ) ) {
-				$this->contention_reason = FailureReason::LOCK_STALE_RELEASE_FAIL;
+				$stale_failure = FailureReason::LOCK_STALE_RELEASE_FAIL;
 				continue;
 			}
 			if ( $this->insert( $token ) ) {
 				return $token;
 			}
-			$this->contention_reason = FailureReason::LOCK_STALE_REINSERT_FAIL;
+			$stale_failure = FailureReason::LOCK_STALE_REINSERT_FAIL;
 			// The expired row changed or another caller won the insert. Recheck current ownership.
+		}
+		if ( null !== $stale_failure ) {
+			$row = $this->read_row();
+			if ( null !== $row ) {
+				$stored    = $row->option_value ?? null;
+				$timestamp = self::token_timestamp( $stored );
+				if ( ! is_string( $stored ) || null === $timestamp ) {
+					$this->contention_reason = FailureReason::LOCK_TOKEN_INVALID;
+					throw $this->contention_failure();
+				}
+				if ( $timestamp > time() - self::TIMEOUT ) {
+					$this->contention_reason = FailureReason::LOCK_HELD;
+					throw $this->contention_failure();
+				}
+				$this->contention_reason = $stale_failure;
+			} elseif ( FailureReason::LOCK_STALE_REINSERT_FAIL === $stale_failure ) {
+				$this->contention_reason = $stale_failure;
+			}
 		}
 		throw $this->contention_failure();
 	}

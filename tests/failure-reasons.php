@@ -939,6 +939,44 @@ $both( 'cleanup after a held lock', array( 'lock_failure' => new ReasonedFailure
 $both( 'cleanup after a core failure', array( 'result' => CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_FAILED, 'copy_failed' ) ), 'upgrader_failed', FailureReason::CORE_WORDPRESS_FAILED, 'copy_failed' );
 $both( 'cleanup after a successful deployment', array(), 'deployed', FailureReason::CLEANUP_ALSO_FAILED, null );
 $both( 'cleanup after a pre-fence policy failure', array( 'selected_commit' => str_repeat( 'b', 40 ) ), 'provider_failed', FailureReason::REF_MISMATCH, null );
+// Issue #169: preparation-time cleanup_also_failed wrapper preserves the chained primary cause and sets cleanup_failed.
+foreach ( array(
+	'custody change + failed cleanup' => array(
+		new ReasonedFailure( 'Rejected archive replacement could not be cleaned safely.', 'cleanup_also_failed', null, 0, new ReasonedFailure( 'Prepared archive changed before use.', 'archive_custody_changed', 'identity' ) ),
+		'archive_integrity_failed',
+		FailureReason::ARCHIVE_CUSTODY_CHANGED,
+		'identity',
+	),
+	'zip invalid + failed cleanup'    => array(
+		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new ReasonedFailure( 'Invalid archive.', 'zip_invalid' ) ),
+		'preflight_failed',
+		FailureReason::ZIP_INVALID,
+		null,
+	),
+	'prepare failed + failed cleanup' => array(
+		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new ReasonedFailure( 'Cannot create private archive file.', 'archive_prepare_failed' ) ),
+		'preflight_failed',
+		FailureReason::ARCHIVE_PREPARE_FAILED,
+		null,
+	),
+	'plain failure + failed cleanup'  => array(
+		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new RuntimeException( 'Archive file identity or size is invalid.' ) ),
+		'preflight_failed',
+		FailureReason::CLEANUP_ALSO_FAILED,
+		null,
+	),
+) as $label => [$prepare_failure, $expected_outcome, $expected_reason, $expected_detail] ) {
+	[$actual_outcome, $actual_record] = RAN_WP_Branch_Updater_ReasonFixtures::run( array( 'prepare_failure' => $prepare_failure ) );
+	$assert(
+		$expected_outcome === $actual_outcome
+			&& null !== $actual_record
+			&& $expected_reason === $actual_record->reason
+			&& $expected_detail === $actual_record->detail
+			&& null === $actual_record->primary_outcome
+			&& $actual_record->cleanup_failed,
+		$label . ': preparation cleanup wrapper must preserve primary outcome/reason/detail and flag cleanup_failed'
+	);
+}
 [$actual, $record, $journal, , $thrown] = RAN_WP_Branch_Updater_ReasonFixtures::run(
 	array(
 		'cleanup_failure' => $cleanup,

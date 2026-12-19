@@ -207,6 +207,46 @@ foreach ( array(
 	} catch ( InvalidArgumentException $failure ) {
 		$assert( 'The admitted deployment terminal declaration does not match.' === $failure->getMessage(), 'exact initial target remains immutable' );
 	}
+	try {
+		$exact_bound->deploy( operation: 'update' );
+		$assert( false, 'install handle cannot override operation to update' );
+	} catch ( InvalidArgumentException $failure ) {
+		$assert( 'The admitted deployment terminal declaration does not match.' === $failure->getMessage(), 'operation override throws InvalidArgumentException' );
+	}
+}
+
+// Issue #174: mismatched plugin/theme handle declarations still throw InvalidArgumentException.
+$update_plugin_updater = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt(
+	new BranchDeploymentDeclaration( 'mismatch-plugin', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: 'demo/demo.php' ),
+	new RAN_WP_Branch_Updater_RunnerFixtureJournal(),
+	new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ),
+	new RAN_WP_Branch_Updater_RunnerFixtureTarget(),
+	new RAN_WP_Branch_Updater_RunnerFixtureExecutor(),
+	new RAN_WP_Branch_Updater_RunnerFixtureLock()
+);
+foreach ( array( 'other', 'Demo' ) as $wrong_slug ) {
+	try {
+		$update_plugin_updater->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: $wrong_slug );
+		$assert( false, 'mismatched plugin package_slug must be rejected: ' . $wrong_slug );
+	} catch ( InvalidArgumentException $failure ) {
+		$assert( 'The admitted deployment declaration does not match.' === $failure->getMessage(), 'mismatched plugin package_slug throws InvalidArgumentException' );
+	}
+}
+$update_theme_updater = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt(
+	new BranchDeploymentDeclaration( 'mismatch-theme', 'theme', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: 'demo' ),
+	new RAN_WP_Branch_Updater_RunnerFixtureJournal(),
+	new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ),
+	new RAN_WP_Branch_Updater_RunnerFixtureTarget(),
+	new RAN_WP_Branch_Updater_RunnerFixtureExecutor(),
+	new RAN_WP_Branch_Updater_RunnerFixtureLock()
+);
+foreach ( array( 'other', 'Demo' ) as $wrong_stylesheet ) {
+	try {
+		$update_theme_updater->theme( 'acme/demo', 'fixture-1', 'main', $wrong_stylesheet );
+		$assert( false, 'mismatched theme stylesheet must be rejected: ' . $wrong_stylesheet );
+	} catch ( InvalidArgumentException $failure ) {
+		$assert( 'The admitted deployment declaration does not match.' === $failure->getMessage(), 'mismatched theme stylesheet throws InvalidArgumentException' );
+	}
 }
 
 // Per-call overrides cannot broaden or narrow an immutable admitted declaration.

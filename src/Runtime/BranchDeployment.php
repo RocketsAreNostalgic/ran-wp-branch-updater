@@ -35,28 +35,19 @@ final class BranchDeployment {
 	 */
 	public function deploy( ?string $expected_commit = null, ?string $operation = null, ?string $selected_commit = null, ?string $expected_identifier = null, ?bool $allow_working_copy = null ): string {
 		$this->last_reason = null;
-		$deployment        = new BranchDeploymentDeclaration(
-			$this->declaration->attempt_id,
-			$this->declaration->package_type,
-			$this->declaration->slug,
-			$this->declaration->repository,
-			$this->declaration->repository_id,
-			$this->declaration->branch,
-			null === $expected_commit ? $this->declaration->expected_head : $expected_commit,
-			null === $operation ? $this->declaration->operation : $operation,
-			$this->declaration->subdirectory,
-			$this->declaration->installed_identifier,
-			$selected_commit ?? $this->declaration->selected_commit,
-			$expected_identifier ?? $this->declaration->expected_identifier,
-			$allow_working_copy ?? $this->declaration->allow_working_copy
-		);
-		if ( (array) $deployment !== (array) $this->declaration ) {
+		if (
+			( null !== $expected_commit && $expected_commit !== $this->declaration->expected_head )
+			|| ( null !== $operation && $operation !== $this->declaration->operation )
+			|| ( null !== $selected_commit && $selected_commit !== $this->declaration->selected_commit )
+			|| ( null !== $expected_identifier && $expected_identifier !== $this->declaration->expected_identifier )
+			|| ( null !== $allow_working_copy && $allow_working_copy !== $this->declaration->allow_working_copy )
+		) {
 			throw new \InvalidArgumentException( 'The admitted deployment terminal declaration does not match.' );
 		}
 		// A refused call (an already consumed admitted runner) never ran, so it has no reason of its own.
 		$started = ! $this->runner->is_consumed();
 		try {
-			return $this->runner->run( $deployment );
+			return $this->runner->run( $this->declaration );
 		} finally {
 			$this->last_reason = $started ? $this->runner->last_reason() : null;
 		}

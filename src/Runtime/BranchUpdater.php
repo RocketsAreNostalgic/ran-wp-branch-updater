@@ -55,25 +55,19 @@ final class BranchUpdater {
 	}
 
 	private function pending( string $type, string $repository, string $repository_id, string $branch, string $slug, ?string $subdirectory, ?string $installed_identifier ): BranchDeployment {
-		$deployment = new BranchDeploymentDeclaration(
-			$this->admitted->attempt_id,
-			$type,
-			$slug,
-			$repository,
-			$repository_id,
-			$branch,
-			$this->admitted->expected_head,
-			$this->admitted->operation,
-			PackageDirectory::normalize( $subdirectory ),
-			$installed_identifier,
-			$this->admitted->selected_commit,
-			$this->admitted->expected_identifier,
-			$this->admitted->allow_working_copy
-		);
-		if ( (array) $deployment !== (array) $this->admitted ) {
+		$normalized_subdirectory = PackageDirectory::normalize( $subdirectory );
+		if (
+			$type !== $this->admitted->package_type
+			|| $slug !== $this->admitted->slug
+			|| $repository !== $this->admitted->repository
+			|| $repository_id !== $this->admitted->repository_id
+			|| $branch !== $this->admitted->branch
+			|| $normalized_subdirectory !== $this->admitted->subdirectory
+			|| $installed_identifier !== $this->admitted->installed_identifier
+		) {
 			throw new \InvalidArgumentException( 'The admitted deployment declaration does not match.' );
 		}
-		return new BranchDeployment( $this->runner, $deployment );
+		return new BranchDeployment( $this->runner, $this->admitted );
 	}
 
 	private function plugin_slug( string $plugin_file ): string {
