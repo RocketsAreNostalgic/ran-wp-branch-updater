@@ -93,7 +93,7 @@ class WordPressUpdaterLock implements MutationLock {
 	/**
 	 * Acquire an exact lock token, reclaiming only valid expired tokens.
 	 *
-	 * @throws ReasonedFailure                    With `lock_held` or `lock_token_invalid` on contention.
+	 * @throws ReasonedFailure                    With `lock_held`, `lock_token_invalid`, `lock_stale_release_failed`, or `lock_stale_reinsert_failed` on contention.
 	 * @throws BranchDeploymentLockStorageFailure When database access fails or throws.
 	 */
 	public function acquire(): string {
@@ -115,11 +115,17 @@ class WordPressUpdaterLock implements MutationLock {
 				break;
 			}
 			if ( $timestamp > time() - self::TIMEOUT ) {
+				$this->contention_reason = FailureReason::LOCK_HELD;
 				break;
 			}
-			if ( $this->release( $stored ) && $this->insert( $token ) ) {
+			if ( ! $this->release( $stored ) ) {
+				$this->contention_reason = FailureReason::LOCK_STALE_RELEASE_FAIL;
+				continue;
+			}
+			if ( $this->insert( $token ) ) {
 				return $token;
 			}
+			$this->contention_reason = FailureReason::LOCK_STALE_REINSERT_FAIL;
 			// The expired row changed or another caller won the insert. Recheck current ownership.
 		}
 		throw $this->contention_failure();

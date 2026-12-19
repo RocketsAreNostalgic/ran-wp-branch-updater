@@ -228,7 +228,7 @@ $newer_word_press = $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin 
 $reject( ArchiveValidator::CODE_REQUIRES_NEWER_WP, $newer_word_press, $deployment( 'newer-wordpress' ), null, '6.5' );
 
 $wrong_identity = $zip( array( 'repository/demo/demo.php' => $plugin() ) );
-$reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $wrong_identity, $deployment( 'wrong-identity', 'update', 'demo', 'other/other.php' ), 'other/other.php' );
+$reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $wrong_identity, $deployment( 'wrong-identity', 'update', 'demo', 'demo/demo.php' ), 'other/other.php' );
 
 $missing_main = $zip( array( 'repository/demo/demo.php' => $plugin() ) );
 $reject( ArchiveValidator::CODE_PACKAGE_IDENTITY, $missing_main, $deployment( 'missing-main', 'update', 'demo', 'demo/missing.php' ), 'demo/missing.php' );

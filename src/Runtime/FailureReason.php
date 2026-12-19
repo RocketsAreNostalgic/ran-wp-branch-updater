@@ -11,10 +11,7 @@ namespace RAN\WPBranchUpdater\V1\Runtime;
  */
 enum FailureReason: string {
 	// Provider and source checks.
-	case SELECTED_COMMIT_UNSUPPORTED = 'selected_commit_unsupported';
-	case REPOSITORY_MISMATCH         = 'repository_mismatch';
-	case REF_MISMATCH                = 'ref_mismatch';
-	case PROVIDER_ERROR              = 'provider_error';
+	case REF_MISMATCH = 'ref_mismatch';
 	// Archive custody and validation.
 	case ARCHIVE_PREPARE_FAILED  = 'archive_prepare_failed';
 	case ARCHIVE_CUSTODY_CHANGED = 'archive_custody_changed';
@@ -45,10 +42,7 @@ enum FailureReason: string {
 	case MULTIPLE_PLUGINS        = 'multiple_plugins';
 	case PACKAGE_TYPE_MISMATCH   = 'package_type_mismatch';
 	// Preflight.
-	case PREFLIGHT_MULTISITE             = 'preflight_multisite';
-	case PREFLIGHT_FILE_MODS_DISABLED    = 'preflight_file_mods_disabled';
-	case PREFLIGHT_FILESYSTEM_NOT_DIRECT = 'preflight_filesystem_not_direct';
-	case PREFLIGHT_MAINTENANCE_ACTIVE    = 'preflight_maintenance_active';
+	case PREFLIGHT_MAINTENANCE_ACTIVE = 'preflight_maintenance_active';
 	// Target policy.
 	case TARGET_IS_WORKING_COPY = 'target_is_working_copy';
 	// Mutation lock.
