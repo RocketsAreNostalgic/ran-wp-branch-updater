@@ -91,7 +91,7 @@ The host adapts the deployment contract and calls `WordPress\WordPressCorePackag
 
 ## Artifact and validation ownership
 
-The branch package's `Archive` namespace owns branch ZIP acquisition/custody and package validation. Security-sensitive archive path/type/collision primitives that have genuinely identical semantics across packages may live in `ran/updater-support`.
+The branch package's `Archive` namespace owns branch ZIP acquisition/custody and package validation. Security-sensitive archive path/type/collision primitives that have genuinely identical semantics across packages may live in `rocketsarenostalgic/updater-support`.
 
 The release updater may wrap those same low-level rules inside its own archive scanner, sealed-runtime and release-identity policies. Similar implementations are not automatically shared when their surrounding contracts or trust models differ.
 
@@ -99,14 +99,14 @@ The release updater may wrap those same low-level rules inside its own archive s
 
 The dependency models intentionally differ:
 
-- `ran/wp-branch-updater` may consume `ran/updater-support` as a normal production Composer dependency.
+- `rocketsarenostalgic/wp-branch-updater` may consume `rocketsarenostalgic/updater-support` as a normal production Composer dependency.
 - `ran/wp-release-updater` may consume the helper during development/build and package a generated/sealed runtime copy when required by physical-runtime selection and trust-boundary rules.
 
 This is an architectural distinction, not dependency drift to normalize away.
 
 ## Boundary rule for shared support
 
-Move a rule into `ran/updater-support` only when all of these are true:
+Move a rule into `rocketsarenostalgic/updater-support` only when all of these are true:
 
 1. both updater packages implement the same semantic rule;
 2. the implementation is non-trivial;

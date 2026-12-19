@@ -28,6 +28,6 @@ The repository retains its package-specific release-classification checks for pr
 
 ## Prerelease consumption
 
-A consuming root project can declare the GitHub VCS repository and require `ran/wp-branch-updater` using a reviewed prerelease or, for development only, `dev-main`. Commit the root project's lockfile and verify the selected source identity.
+A consuming root project can declare the GitHub VCS repository and require `rocketsarenostalgic/wp-branch-updater` using a reviewed prerelease or, for development only, `dev-main`. Commit the root project's lockfile and verify the selected source identity.
 
-`ran/updater-support` is a versioned production dependency. Until it leaves its beta line, source-based consumers must admit beta packages and declare the updater-support VCS repository so Composer can discover the published tag.
+`rocketsarenostalgic/updater-support` is a versioned production dependency. Until it leaves its beta line, source-based consumers must admit beta packages and declare the updater-support VCS repository so Composer can discover the published tag.

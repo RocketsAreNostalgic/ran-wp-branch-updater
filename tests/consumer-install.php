@@ -46,7 +46,7 @@ foreach ( array( 'Contract\\BranchProvider', 'Contract\\PackageExecutor', 'Persi
 		throw new RuntimeException( 'Installed package contains a retired or development-only declaration.' );
 	}
 }
-if ( in_array( 'for_standalone', array_map( static fn( ReflectionMethod $method ): string => $method->getName(), ( new ReflectionClass( BranchUpdater::class ) )->getMethods() ), true ) || is_file( $consumer . '/vendor/ran/wp-branch-updater/bootstrap.php' ) || class_exists( 'PHPUnit\\Framework\\TestCase' ) ) {
+if ( in_array( 'for_standalone', array_map( static fn( ReflectionMethod $method ): string => $method->getName(), ( new ReflectionClass( BranchUpdater::class ) )->getMethods() ), true ) || is_file( $consumer . '/vendor/rocketsarenostalgic/wp-branch-updater/bootstrap.php' ) || class_exists( 'PHPUnit\\Framework\\TestCase' ) ) {
 	throw new RuntimeException( 'Installed package contains retired or development-only code.' );
 }
 foreach ( array( 'phpcompatibility/php-compatibility', 'phpcompatibility/phpcompatibility-paragonie', 'phpcompatibility/phpcompatibility-wp', 'phpstan/phpstan', 'ran/coding-standards', 'szepeviktor/phpstan-wordpress' ) as $dev_package ) {
