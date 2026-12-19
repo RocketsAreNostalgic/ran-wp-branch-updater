@@ -105,7 +105,7 @@ final class RAN_WP_Branch_Updater_ReasonArtifact implements AdmittedBranchArtifa
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test host supplies the admitted archive contract.
 final class RAN_WP_Branch_Updater_ReasonZipSource implements AdmittedArchiveSource {
 	public function __construct( private GitHubFixtureProvider $provider, private string $directory, private int $limit = 10485760 ) {}
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
+	public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
 		try {
 			return PreparedArchive::download_and_validate( $this->provider->prepare( $deployment ), $deployment, $this->directory, $this->limit );
 		} catch ( RuntimeException $failure ) {
@@ -120,7 +120,7 @@ final class RAN_WP_Branch_Updater_ReasonZipSource implements AdmittedArchiveSour
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- These test-only fault-injection doubles share one standalone behavioral proof.
 final class RAN_WP_Branch_Updater_ReasonArchives implements AdmittedArchiveSource {
 	public function __construct( private RAN_WP_Branch_Updater_ReasonArtifact $artifact, private ?Throwable $failure ) {}
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
+	public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
 		if ( null !== $this->failure ) {
 			throw $this->failure;
 		}
@@ -237,7 +237,6 @@ final class RAN_WP_Branch_Updater_ReasonFixtures {
 			),
 			$o['lock'] ?? new RAN_WP_Branch_Updater_ReasonLock( $o['lock_failure'] ?? null )
 		);
-		$bound    = $theme ? $bound->theme( 'acme/demo', 'fixture-1', 'main', 'demo', $o['subdirectory'] ?? null ) : $bound->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: 'demo', subdirectory: $o['subdirectory'] ?? null );
 		$thrown   = null;
 		try {
 			$outcome = $bound->deploy();
@@ -839,8 +838,7 @@ $assert( null !== $record && FailureReason::EXPANDED_TOO_LARGE === $record->reas
 $assert( null !== $record && FailureReason::ARCHIVE_PREPARE_FAILED === $record->reason && null === $record->detail, 'a non-validator archive failure is archive_prepare_failed without its message' );
 $oversized_source             = new class( $root . '/custody' ) implements AdmittedArchiveSource {
 	public function __construct( private string $directory ) {}
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
-		unset( $baseline );
+	public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
 		$offer = new \RAN\WPBranchUpdater\V1\Archive\ArchiveOffer(
 			'fixture',
 			$deployment->repository_id,
@@ -949,19 +947,19 @@ foreach ( array(
 	),
 	'zip invalid + failed cleanup'    => array(
 		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new ReasonedFailure( 'Invalid archive.', 'zip_invalid' ) ),
-		'preflight_failed',
+		'archive_download_failed',
 		FailureReason::ZIP_INVALID,
 		null,
 	),
 	'prepare failed + failed cleanup' => array(
 		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new ReasonedFailure( 'Cannot create private archive file.', 'archive_prepare_failed' ) ),
-		'preflight_failed',
+		'archive_download_failed',
 		FailureReason::ARCHIVE_PREPARE_FAILED,
 		null,
 	),
 	'plain failure + failed cleanup'  => array(
 		new ReasonedFailure( 'Rejected archive could not be cleaned safely.', 'cleanup_also_failed', null, 0, new RuntimeException( 'Archive file identity or size is invalid.' ) ),
-		'preflight_failed',
+		'archive_download_failed',
 		FailureReason::CLEANUP_ALSO_FAILED,
 		null,
 	),
@@ -977,6 +975,9 @@ foreach ( array(
 		$label . ': preparation cleanup wrapper must preserve primary outcome/reason/detail and flag cleanup_failed'
 	);
 }
+// Issue #173: an unexpected prepare() error reports archive_download_failed, distinct from preflight_failed.
+[$download_outcome, $download_record] = RAN_WP_Branch_Updater_ReasonFixtures::run( array( 'prepare_failure' => new RuntimeException( 'unexpected download transport failure' ) ) );
+$assert( 'archive_download_failed' === $download_outcome && null === $download_record, 'unexpected archive prepare failure reports archive_download_failed instead of preflight_failed' );
 [$actual, $record, $journal, , $thrown] = RAN_WP_Branch_Updater_ReasonFixtures::run(
 	array(
 		'cleanup_failure' => $cleanup,
@@ -1001,8 +1002,8 @@ $assert( 'interrupted' === $actual && null !== $record && null === $record->prim
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- This test-only fault-injection double shares one standalone behavioral proof.
 final class RAN_WP_Branch_Updater_ReasonTamperingArchives implements AdmittedArchiveSource {
 	public function __construct( private RAN_WP_Branch_Updater_ReasonZipSource $source ) {}
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
-		$artifact = $this->source->prepare( $deployment, $baseline );
+	public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
+		$artifact = $this->source->prepare( $deployment );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Break the prepared archive's custody identity for the proof.
 		chmod( ( new ReflectionProperty( $artifact, 'path' ) )->getValue( $artifact ), 0644 );
 		return $artifact;
@@ -1102,8 +1103,8 @@ $assert( 'thrown' === $outcome && $thrown instanceof RuntimeException && null !=
 );
 $assert( 'thrown' === $outcome && $thrown instanceof AdmittedBranchDurabilityFailure && null !== $record && FailureReason::DURABILITY_UNCERTAIN === $record->reason && $record->cleanup_failed, 'a durability failure with a failing cleanup records the cause and the cleanup failure' );
 
-// Handles of one admitted updater: only the handle whose call actually ran has a reason.
-$admitted_updater = static function ( ?string $expected_head = 'abc123' ) use ( $wordpress_failed ): BranchUpdater {
+// One-shot direct deployable handle: reusing a consumed attempt refuses and drops stale reason.
+$admitted_attempt = static function ( ?string $expected_head = 'abc123' ) use ( $wordpress_failed ): \RAN\WPBranchUpdater\V1\Runtime\BranchDeployment {
 	$o = array();
 	return BranchUpdater::for_admitted_attempt(
 		new BranchDeploymentDeclaration( 'reason-handles', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', $expected_head, 'update', null, 'demo/demo.php' ),
@@ -1114,41 +1115,16 @@ $admitted_updater = static function ( ?string $expected_head = 'abc123' ) use ( 
 		new RAN_WP_Branch_Updater_ReasonLock( null )
 	);
 };
-$admitted_shared  = $admitted_updater();
-$admitted_a       = $admitted_shared->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: 'demo' );
-$admitted_b       = $admitted_shared->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: 'demo' );
+$admitted_a       = $admitted_attempt();
+$admitted_b       = $admitted_attempt();
 $admitted_a->deploy();
 $a_reason = $admitted_a->last_reason();
 $assert( null !== $a_reason && FailureReason::CORE_WORDPRESS_FAILED === $a_reason->reason && null === $admitted_b->last_reason(), 'an admitted handle that never ran has no reason' );
-try {
-	$admitted_b->deploy();
-	$assert( false, 'a consumed admitted runner must refuse another handle' );
-} catch ( RuntimeException ) {
-	$assert( null === $admitted_b->last_reason(), 'a refused admitted deploy() does not inherit another handle\'s reason' );
-}
-$assert( $admitted_a->last_reason() === $a_reason, 'the refused call did not change the first handle' );
 try {
 	$admitted_a->deploy();
 	$assert( false, 'a consumed admitted runner must refuse a reused handle' );
 } catch ( RuntimeException ) {
 	$assert( null === $admitted_a->last_reason(), 'a reused handle drops the reason of the call that no longer applies' );
-}
-$admitted_c = $admitted_updater()->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: 'demo' );
-$admitted_c->deploy();
-$assert( null !== $admitted_c->last_reason(), 'the control handle ran and has a reason' );
-try {
-	$admitted_c->deploy( 'zzz' );
-	$assert( false, 'a mismatched terminal declaration must be rejected' );
-} catch ( InvalidArgumentException ) {
-	$assert( null === $admitted_c->last_reason(), 'a rejected terminal declaration leaves no stale reason' );
-}
-
-$branch_head = $admitted_updater( null )->plugin( 'acme/demo', 'fixture-1', 'main', package_slug: 'demo' );
-try {
-	$branch_head->deploy( selected_commit: str_repeat( 'a', 40 ) );
-	$assert( false, 'a terminal call cannot add rollback intent to an admitted branch-head attempt' );
-} catch ( InvalidArgumentException ) {
-	$assert( 'upgrader_failed' === $branch_head->deploy(), 'the refused override does not consume the admitted attempt' );
 }
 
 // Remove only this fixture's temporary tree.

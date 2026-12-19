@@ -89,8 +89,8 @@ $journal     = new class() implements AdmittedAttemptJournal {
 		$this->outcome = $code; }
 };
 $archives    = new class() implements AdmittedArchiveSource {
-	public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
-		unset( $deployment, $baseline );
+	public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
+		unset( $deployment );
 		throw new RuntimeException( 'Unexpected archive access.' ); }
 	public function verify_current_head(): void {
 		throw new RuntimeException( 'Unexpected archive access.' ); }
@@ -135,8 +135,7 @@ $lock        = new class() implements MutationLock {
 		throw new RuntimeException( 'Unexpected lock access.' ); }
 };
 $declaration = new BranchDeploymentDeclaration( 'consumer-attempt', 'plugin', 'demo', 'acme/demo', 'repository-id', 'main', null, 'update', null, 'demo/demo.php' );
-$updater     = BranchUpdater::for_admitted_attempt( $declaration, $journal, $archives, $target, $executor, $lock );
-$deployment  = $updater->plugin( 'acme/demo', 'repository-id', 'main', 'demo/demo.php' );
+$deployment  = BranchUpdater::for_admitted_attempt( $declaration, $journal, $archives, $target, $executor, $lock );
 if ( 'consumer-attempt' !== $deployment->attempt_id() || 'policy_blocked' !== $deployment->deploy() || 'policy_blocked' !== $journal->outcome || 1 !== $target->policy_checks ) {
 	throw new RuntimeException( 'Installed admitted API did not journal its terminal policy outcome.' );
 }

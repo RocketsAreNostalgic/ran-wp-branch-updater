@@ -85,9 +85,10 @@ final class AdmittedBranchRunner {
 	private function prepare_before_lock( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
 		$this->target->assert_mutation_allowed();
 		$baseline       = $this->target->frozen_target( $deployment, true );
-		$this->stage    = 'preflight_failed';
-		$artifact       = $this->archives->prepare( $deployment, $baseline );
+		$this->stage    = 'archive_download_failed';
+		$artifact       = $this->archives->prepare( $deployment );
 		$this->artifact = $artifact;
+		$this->stage    = 'preflight_failed';
 		if ( null !== $deployment->selected_commit && ! hash_equals( $deployment->selected_commit, $artifact->resolved_ref() ) ) {
 			$this->reason = new AdmittedFailureReason( FailureReason::REF_MISMATCH );
 			throw new AdmittedBranchStageFailure( 'provider_failed' );

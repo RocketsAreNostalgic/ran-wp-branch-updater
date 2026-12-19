@@ -9,6 +9,8 @@ use InvalidArgumentException;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
+use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
 use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
@@ -90,6 +92,25 @@ class WordPressCorePackageExecutor {
 	public function __construct( ?callable $core_operation = null, string $offer_namespace = 'ran-branch-deployment' ) {
 		$this->core_operation  = null === $core_operation ? null : Closure::fromCallable( $core_operation );
 		$this->offer_namespace = $offer_namespace;
+	}
+
+	/**
+	 * Verify artifact custody and (for themes) child-theme Template parent availability
+	 * before acquiring the mutation lock or marking mutation started.
+	 *
+	 * @throws ReasonedFailure            When artifact custody changed (`archive_custody_changed`).
+	 * @throws AdmittedBranchStageFailure When a child theme's archive or Template parent is invalid or missing (`preflight_failed` / `core_invalid_request`).
+	 */
+	public function preflight( BranchDeploymentDeclaration $deployment, PreparedPackageArtifact $artifact ): void {
+		$artifact->assert_unchanged();
+		if ( 'theme' !== $deployment->package_type ) {
+			return;
+		}
+		$parent_failure = $this->theme_parent_failure( $artifact, $deployment->slug, $deployment->subdirectory );
+		if ( null !== $parent_failure ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Closed failure reason and screened parent cause; never rendered directly.
+			throw new AdmittedBranchStageFailure( 'preflight_failed', FailureReason::CORE_INVALID_REQUEST->value, $parent_failure );
+		}
 	}
 
 	public function install_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory ): CorePackageExecutionResult {

@@ -116,6 +116,95 @@ final class InstalledWordPressProof {
 								self::check( 'theme_parent_missing' === $eligibility->invoke( $executor, $artifact, 'demo', 'demo' ), 'Unavailable synthetic parent must remain ineligible.' );
 								$update = $executor->update_theme( $artifact, 'demo', 'demo', 'demo' );
 								self::check( CorePackageExecutionFailure::INVALID_REQUEST === $update->get_failure() && 'theme_parent_missing' === $update->get_detail(), 'A native theme update must refuse a missing parent before calling Core.' );
+								// Issue #171: pre-lock preflight() rejects missing child-theme Template parent before lock acquisition or mark_mutation_started().
+								$preflight_artifact = PreparedArchive::download_and_validate( ( new GitHubFixtureProvider( $archive, 'abc123' ) )->prepare( $d ), $d, get_temp_dir() . 'ran-branch-proof-custody' );
+								$preflight_journal  = new class() implements AdmittedAttemptJournal {
+									public int $fences     = 0;
+									public string $outcome = '';
+									public function record_resolved_ref( string $ref ): void {}
+									public function mark_mutation_started(): void {
+										++$this->fences;
+									}
+									public function finish( string $code ): void {
+										$this->outcome = $code;
+									}
+								};
+								$preflight_lock     = new class() implements \RAN\WPBranchUpdater\V1\Contract\MutationLock {
+									public int $calls = 0;
+									public function run( callable $operation ): mixed {
+										++$this->calls;
+										return $operation();
+									}
+								};
+								$preflight_archives = new class( $preflight_artifact ) implements AdmittedArchiveSource {
+									public function __construct( private PreparedArchive $artifact ) {}
+									public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
+										unset( $deployment );
+										return $this->artifact;
+									}
+									public function verify_current_head(): void {}
+								};
+								$preflight_target   = new class() implements AdmittedTargetFacts {
+									public function target_directory( BranchDeploymentDeclaration $deployment ): string {
+										return get_theme_root() . '/' . $deployment->slug;
+									}
+									public function assert_mutation_allowed(): void {}
+									public function frozen_target( BranchDeploymentDeclaration $deployment, bool $defer_existing ): ?array {
+										unset( $deployment, $defer_existing );
+										return null;
+									}
+									public function maintenance_active(): bool {
+										return false;
+									}
+									public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {
+										unset( $deployment );
+									}
+									public function installed( BranchDeploymentDeclaration $deployment ): array {
+										unset( $deployment );
+										return array(
+											'identifier' => 'demo',
+											'version'    => '1.0.0',
+											'active'     => false,
+										);
+									}
+									public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
+										unset( $deployment, $baseline );
+										return null;
+									}
+									public function adopt( BranchDeploymentDeclaration $deployment ): bool {
+										unset( $deployment );
+										return true;
+									}
+								};
+								$preflight_exec     = new class( $executor ) implements AdmittedPackageExecutor {
+									public int $executes = 0;
+									public function __construct( private WordPressCorePackageExecutor $executor ) {}
+									public function preflight( BranchDeploymentDeclaration $deployment, AdmittedBranchArtifact $artifact ): void {
+										if ( ! $artifact instanceof PreparedArchive ) {
+											throw new RuntimeException( 'Expected prepared archive.' );
+										}
+										$this->executor->preflight( $deployment, $artifact );
+									}
+									public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
+										unset( $deployment, $baseline, $artifact );
+										++$this->executes;
+										return CorePackageExecutionResult::succeeded();
+									}
+								};
+								$preflight_attempt  = BranchUpdater::for_admitted_attempt( $d, $preflight_journal, $preflight_archives, $preflight_target, $preflight_exec, $preflight_lock );
+								$preflight_outcome  = $preflight_attempt->deploy();
+								$preflight_reason   = $preflight_attempt->last_reason();
+								self::check(
+									'preflight_failed' === $preflight_outcome
+										&& 'preflight_failed' === $preflight_journal->outcome
+										&& 0 === $preflight_lock->calls
+										&& 0 === $preflight_journal->fences
+										&& 0 === $preflight_exec->executes
+										&& null !== $preflight_reason
+										&& FailureReason::CORE_INVALID_REQUEST === $preflight_reason->reason
+										&& 'theme_parent_missing' === $preflight_reason->detail,
+									'Missing child-theme parent must fail in pre-lock preflight before acquiring lock or marking mutation started.'
+								);
 								self::check( wp_mkdir_p( $parent_root ), 'Restore only the synthetic parent for remaining formatting controls.' );
 								// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Restore only the synthetic parent before remaining formatting controls.
 								file_put_contents( $parent_root . '/style.css', "/* Theme Name: Header parent */\nVersion: 1.0.0" );
@@ -596,8 +685,8 @@ final class InstalledWordPressProof {
 		$archives = new class( fn (): PreparedArchive => $this->artifact( $d, '1.0.0', $mismatch ? 'Wrong.php' : 'Bootstrap.php', $mismatch && 'theme' === $type ) ) implements AdmittedArchiveSource {
 			/** @param \Closure():PreparedArchive $prepare */
 			public function __construct( private \Closure $prepare ) {}
-			public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
-				InstalledWordPressProof::check( null === $baseline && null !== $deployment->expected_identifier, 'Initial archive admission must retain the requested identity without a baseline.' );
+			public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
+				InstalledWordPressProof::check( null !== $deployment->expected_identifier, 'Initial archive admission must retain the requested identity.' );
 				return ( $this->prepare )();
 			}
 			public function verify_current_head(): void {}
@@ -608,7 +697,7 @@ final class InstalledWordPressProof {
 				if ( ! $artifact instanceof PreparedArchive ) {
 					throw new RuntimeException( 'Installed proof requires real validated archive custody.' );
 				}
-				$artifact->assert_unchanged();
+				( new WordPressCorePackageExecutor() )->preflight( $deployment, $artifact );
 			}
 			public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
 				if ( ! $artifact instanceof PreparedArchive ) {
@@ -618,14 +707,11 @@ final class InstalledWordPressProof {
 				return ( new InstalledProofExecutor() )->execute_core( $deployment, $artifact );
 			}
 		};
-		$updater  = BranchUpdater::for_admitted_attempt( $d, $journal, $archives, $target, $executor, new WordPressUpdaterLock() );
-		$pending  = 'plugin' === $type
-			? $updater->plugin( $d->repository, $d->repository_id, $d->branch, null, $slug, $d->subdirectory )
-			: $updater->theme( $d->repository, $d->repository_id, $d->branch, $slug, $d->subdirectory );
+		$pending  = BranchUpdater::for_admitted_attempt( $d, $journal, $archives, $target, $executor, new WordPressUpdaterLock() );
 		$outcome  = $pending->deploy();
 		self::check( $journal->outcome === $outcome, 'The admitted outcome must be journalled.' );
 		if ( $mismatch ) {
-			self::check( 'preflight_failed' === $outcome && 0 === $journal->fences && 0 === $executor->calls && 0 === $target->adoptions, 'Mismatched archive must refuse before mutation or adoption.' );
+			self::check( 'archive_download_failed' === $outcome && 0 === $journal->fences && 0 === $executor->calls && 0 === $target->adoptions, 'Mismatched archive must refuse before mutation or adoption.' );
 			self::check( ! file_exists( $path ), 'Refused identity must leave destination absent.' );
 		} else {
 			self::check( 'deployed' === $outcome && 1 === $journal->fences && 1 === $executor->calls && 1 === $target->adoptions, 'Exact identity must install and adopt once.' );
@@ -685,7 +771,7 @@ final class InstalledWordPressProof {
 			add_action( 'pre_auto_update', $observe_offer, 10, 2 );
 			try {
 				if ( $mixed_case && 'update' === $operation ) {
-					$this->deploy_admitted_update( $declaration, $artifact, '1.0.0', 'deployed' );
+					$this->deploy_admitted_update( $declaration, $artifact, 'deployed' );
 				} else {
 					$result = $executor->execute_core( $declaration, $artifact );
 					self::check( $result->is_successful(), $type . ' ' . $operation . ' must succeed through the native adapter.' );
@@ -782,7 +868,7 @@ final class InstalledWordPressProof {
 		) {
 			$d                 = new BranchDeploymentDeclaration( $attempt, $type, $slug, 'fixture/repository', 'fixture', 'main', null, 'update', 'packages/target', $d->installed_identifier, selected_commit: $selected, allow_working_copy: $allow_working_copy );
 			$artifact          = $this->artifact( $d, $version );
-			$reason            = $this->deploy_admitted_update( $d, $artifact, $initial_version, $expected );
+			$reason            = $this->deploy_admitted_update( $d, $artifact, $expected );
 			$mutated           = 'deployed' === $expected;
 			$installed_version = $mutated ? $version : $initial_version;
 			self::check( $installed_version === $wordpress->installed_facts( $d )['version'], 'Update must preserve or replace the installed version as admitted.' );
@@ -794,12 +880,12 @@ final class InstalledWordPressProof {
 		}
 	}
 
-	private function deploy_admitted_update( BranchDeploymentDeclaration $d, PreparedArchive $artifact, string $initial_version, string $expected ): ?FailureReason {
+	private function deploy_admitted_update( BranchDeploymentDeclaration $d, PreparedArchive $artifact, string $expected ): ?FailureReason {
 		$wordpress = new InstalledProofExecutor();
-		$archives  = new class( $artifact, $initial_version ) implements AdmittedArchiveSource {
-			public function __construct( private PreparedArchive $artifact, private string $initial_version ) {}
-			public function prepare( BranchDeploymentDeclaration $deployment, ?array $baseline ): AdmittedBranchArtifact {
-				InstalledWordPressProof::check( 'update' === $deployment->operation && ( $baseline['version'] ?? null ) === $this->initial_version, 'Admission must read the current installed version.' );
+		$archives  = new class( $artifact ) implements AdmittedArchiveSource {
+			public function __construct( private PreparedArchive $artifact ) {}
+			public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
+				InstalledWordPressProof::check( 'update' === $deployment->operation, 'Admission must declare an update operation.' );
 				return $this->artifact;
 			}
 			public function verify_current_head(): void {}
@@ -841,17 +927,18 @@ final class InstalledWordPressProof {
 		};
 		$executor  = new class( $wordpress ) implements AdmittedPackageExecutor {
 			public function __construct( private InstalledProofExecutor $wordpress ) {}
-			public function preflight( BranchDeploymentDeclaration $deployment, AdmittedBranchArtifact $artifact ): void {}
+			public function preflight( BranchDeploymentDeclaration $deployment, AdmittedBranchArtifact $artifact ): void {
+				if ( $artifact instanceof PreparedArchive ) {
+					( new WordPressCorePackageExecutor() )->preflight( $deployment, $artifact );
+				}
+			}
 			public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
 				if ( ! $artifact instanceof PreparedArchive ) {
 					throw new RuntimeException( 'Expected prepared archive.' ); }
 				return $this->wordpress->execute_core( $deployment, $artifact );
 			}
 		};
-		$updater   = BranchUpdater::for_admitted_attempt( $d, $journal, $archives, $target, $executor, new WordPressUpdaterLock() );
-		$pending   = 'plugin' === $d->package_type
-			? $updater->plugin( $d->repository, $d->repository_id, $d->branch, $d->installed_identifier, subdirectory: $d->subdirectory )
-			: $updater->theme( $d->repository, $d->repository_id, $d->branch, $d->slug, $d->subdirectory );
+		$pending   = BranchUpdater::for_admitted_attempt( $d, $journal, $archives, $target, $executor, new WordPressUpdaterLock() );
 		$outcome   = $pending->deploy();
 		self::check( $expected === $outcome && $journal->outcome === $outcome, 'Admitted update must journal its exact outcome for ' . $d->attempt_id );
 		self::check( ( 'deployed' === $expected ? 1 : 0 ) === $journal->fences, 'Admitted update must fence only when mutating.' );

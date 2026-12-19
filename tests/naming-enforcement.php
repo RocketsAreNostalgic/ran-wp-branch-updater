@@ -22,7 +22,7 @@ $cases         = array(
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'function update_plugin(', 'function updatePlugin(', $method_code ),
 	array( 'src/Runtime/BranchDeploymentDeclaration.php', '$attempt_id', '$attemptId', $variable_code ),
 	array( 'src/Archive/ArchiveOffer.php', '$verify_head', '$verifyHead', $variable_code ),
-	array( 'src/Runtime/BranchDeployment.php', '$expected_commit', '$expectedCommit', $variable_code ),
+	array( 'src/Runtime/BranchDeployment.php', '$started', '$hasStarted', $variable_code ),
 	array( 'src/Runtime/AdmittedBranchRunner.php', '->outcome_code', '->outcomeCode', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
 	array( 'src/Archive/ArchiveValidator.php', 'phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'external-contract WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'external-contract WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
