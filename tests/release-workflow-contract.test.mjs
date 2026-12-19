@@ -26,7 +26,7 @@ test('release workflow is a thin pinned Profile A caller', () => {
 	assert.match(workflow, /expected-workflow-path: \.github\/workflows\/ci\.yml/);
 	assert.match(
 		workflow,
-		/release-pr-head: release-please--branches--main--components--ran\/wp-branch-updater/
+		/release-pr-head: release-please--branches--main--components--rocketsarenostalgic\/wp-branch-updater/
 	);
 	assert.match(workflow, /actions: write/);
 	assert.doesNotMatch(workflow, /release-publisher/);
@@ -42,7 +42,7 @@ test('canonical CI authenticates Profile A candidate dispatch before classificat
 	assert.match(ciWorkflow, /Resolve exact Release Please PR for dispatch/);
 	assert.match(
 		ciWorkflow,
-		/expected_head='release-please--branches--main--components--ran\/wp-branch-updater'/
+		/expected_head='release-please--branches--main--components--rocketsarenostalgic\/wp-branch-updater'/
 	);
 	assert.match(ciWorkflow, /\.user\.login == \$bot/);
 	assert.match(ciWorkflow, /\.head\.sha == \$sha/);

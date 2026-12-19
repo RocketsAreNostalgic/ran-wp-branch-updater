@@ -1,6 +1,6 @@
 # RAN WordPress Branch Updater
 
-`ran/wp-branch-updater` performs an explicitly requested deployment from a declared repository branch. It acquires one branch ZIP, validates the exact local artifact, and, when the deployment is bound to an expected commit, rechecks that branch head immediately before mutation. WordPress Core then receives the admitted package for installation or update.
+`rocketsarenostalgic/wp-branch-updater` performs an explicitly requested deployment from a declared repository branch. It acquires one branch ZIP, validates the exact local artifact, and, when the deployment is bound to an expected commit, rechecks that branch head immediately before mutation. WordPress Core then receives the admitted package for installation or update.
 
 It is intentionally not a native update-registration service. It has no polling loop, webhook route, scheduler, or provider credential store. Hosts own source credentials and admission; WordPress Core owns installation.
 
@@ -17,7 +17,7 @@ admit attempt
 
 ## Install and configure
 
-While consuming the current prerelease line from GitHub, a root project must explicitly configure VCS repositories for both this package and `ran/updater-support`. Composer does not inherit repository declarations from dependencies. The root requires the branch updater and resolves its `ran/updater-support` dependency transitively under `^1.0.0-beta.11`. The root must admit beta packages while preferring stable packages where available.
+While consuming the current prerelease line from GitHub, a root project must explicitly configure VCS repositories for both this package and `rocketsarenostalgic/updater-support`. Composer does not inherit repository declarations from dependencies. The root requires the branch updater and resolves its `rocketsarenostalgic/updater-support` dependency transitively under `^1.0.0-beta.17`. The root must admit beta packages while preferring stable packages where available.
 
 ```json
 {
@@ -34,7 +34,7 @@ While consuming the current prerelease line from GitHub, a root project must exp
     }
   ],
   "require": {
-    "ran/wp-branch-updater": "dev-main"
+    "rocketsarenostalgic/wp-branch-updater": "dev-main"
   }
 }
 ```
@@ -93,7 +93,7 @@ Declaration
 
 The branch updater owns one synchronous ordered deployment through a **Runner** and exposes `deploy()`. The release updater joins WordPress's future native update lifecycle, so persistent state can span callbacks and is coordinated rather than represented as the same runner shape; its public terminal action is `register()`.
 
-Likewise, dependency mechanics intentionally differ. The branch package consumes `ran/updater-support` as a normal production Composer dependency. The release package may consume the same helper during development/build and seal the required runtime implementation into its verified runtime copy where its physical-runtime selection model requires that.
+Likewise, dependency mechanics intentionally differ. The branch package consumes `rocketsarenostalgic/updater-support` as a normal production Composer dependency. The release package may consume the same helper during development/build and seal the required runtime implementation into its verified runtime copy where its physical-runtime selection model requires that.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the family model and ownership boundaries, [API.md](API.md) for the package API, and [MIGRATING.md](MIGRATING.md) for the beta namespace/class migration.
 

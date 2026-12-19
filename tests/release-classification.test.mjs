@@ -30,7 +30,7 @@ const releaseConfig = {
 const baseComposer = {
   require: {
     php: "^8.2",
-    "ran/updater-support": "0.1.0-beta.2",
+    "rocketsarenostalgic/updater-support": "0.1.0-beta.2",
   },
   "require-dev": {
     "phpstan/phpstan": "^2.1",
@@ -67,7 +67,7 @@ function withTemporaryRepository(callback) {
       ...baseComposer,
       require: {
         php: "^8.2",
-        "ran/updater-support": "0.1.0-beta.3",
+        "rocketsarenostalgic/updater-support": "0.1.0-beta.3",
       },
     });
     git(root, ["add", "composer.json"]);
@@ -107,7 +107,7 @@ test("detects production requirement changes independent of key order", () => {
     productionRequirementsChanged(baseComposer, {
       ...baseComposer,
       require: {
-        "ran/updater-support": "0.1.0-beta.2",
+        "rocketsarenostalgic/updater-support": "0.1.0-beta.2",
         php: "^8.2",
       },
     }),
@@ -119,7 +119,7 @@ test("detects production requirement changes independent of key order", () => {
       ...baseComposer,
       require: {
         php: "^8.2",
-        "ran/updater-support": "0.1.0-beta.3",
+        "rocketsarenostalgic/updater-support": "0.1.0-beta.3",
       },
     }),
     true,
@@ -150,7 +150,7 @@ test("accepts a visible dependency classification for production requirement cha
       ...baseComposer,
       require: {
         php: "^8.2",
-        "ran/updater-support": "0.1.0-beta.3",
+        "rocketsarenostalgic/updater-support": "0.1.0-beta.3",
       },
     },
     releaseConfig,
@@ -168,7 +168,7 @@ test("accepts another visible release-driving type when repository policy allows
       ...baseComposer,
       require: {
         php: "^8.3",
-        "ran/updater-support": "0.1.0-beta.2",
+        "rocketsarenostalgic/updater-support": "0.1.0-beta.2",
       },
     },
     releaseConfig,
@@ -187,7 +187,7 @@ test("rejects hidden classification when production requirements changed", () =>
         ...baseComposer,
         require: {
           php: "^8.2",
-          "ran/updater-support": "0.1.0-beta.3",
+          "rocketsarenostalgic/updater-support": "0.1.0-beta.3",
         },
       },
       releaseConfig,
@@ -204,7 +204,7 @@ test("accepts explicit breaking classification even when the base type is hidden
       ...baseComposer,
       require: {
         php: "^9.0",
-        "ran/updater-support": "0.1.0-beta.2",
+        "rocketsarenostalgic/updater-support": "0.1.0-beta.2",
       },
     },
     releaseConfig,

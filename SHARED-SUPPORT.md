@@ -2,7 +2,7 @@
 
 This document records the bounded shared-support review performed after the branch updater architectural normalisation.
 
-The extraction rule is intentionally strict. A rule belongs in `ran/updater-support` only when both updater packages implement the same semantic rule, the implementation is non-trivial, drift would create meaningful correctness or security risk, the contract is stable enough to version, and extraction does not couple branch-specific or release-specific policy.
+The extraction rule is intentionally strict. A rule belongs in `rocketsarenostalgic/updater-support` only when both updater packages implement the same semantic rule, the implementation is non-trivial, drift would create meaningful correctness or security risk, the contract is stable enough to version, and extraction does not couple branch-specific or release-specific policy.
 
 ## Result
 
@@ -16,7 +16,7 @@ target and a theme that names itself as its parent. Comparisons of the declared
 slug with the installed folder stay exact, because the slug is the installed folder
 and its case is authoritative. Archive entry paths belong to `ArchiveSafety`.
 
-The library requires `ran/updater-support` under `^1.0.0-beta.11`. Its development
+The library requires `rocketsarenostalgic/updater-support` under `^1.0.0-beta.17`. Its development
 lock qualifies published beta.11; consuming roots lock and qualify their own
 selected compatible helper version.
 
