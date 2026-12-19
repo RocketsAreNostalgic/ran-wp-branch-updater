@@ -27,7 +27,7 @@ $manifest = array(
 			'url'     => $package,
 			'options' => array(
 				'symlink'  => false,
-				'versions' => array( 'ran/wp-branch-updater' => 'dev-main' ),
+				'versions' => array( 'rocketsarenostalgic/wp-branch-updater' => 'dev-main' ),
 			),
 		),
 		array(
@@ -36,8 +36,8 @@ $manifest = array(
 		),
 	),
 	'require'           => array(
-		'php'                   => '^8.2',
-		'ran/wp-branch-updater' => 'dev-main',
+		'php'                                   => '^8.2',
+		'rocketsarenostalgic/wp-branch-updater' => 'dev-main',
 	),
 );
 

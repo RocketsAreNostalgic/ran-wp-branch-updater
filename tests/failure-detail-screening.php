@@ -126,10 +126,10 @@ foreach ( array_merge(
 	$assert( is_string( $closed_detail ) && AdmittedFailureReason::screen_detail( $closed_detail ) === $closed_detail, 'closed allow-listed detail survives: ' . (string) $closed_detail );
 }
 
-// Shared corpus: the installed ran/updater-support dev copy is the pinned contract (composer.lock binds the tag).
+// Shared corpus: the installed rocketsarenostalgic/updater-support copy is the pinned contract (composer.lock binds the tag).
 // Every hostile and strict-only entry is dropped through the record and the reasoned failure; every benign entry
 // that is inside this package's charset survives as the exact bounded prefix, and every one outside it is dropped.
-$corpus_path = dirname( __DIR__ ) . '/vendor/ran/updater-support/tests/fixtures/failure-text-corpus.php';
+$corpus_path = dirname( __DIR__ ) . '/vendor/rocketsarenostalgic/updater-support/tests/fixtures/failure-text-corpus.php';
 $assert( is_file( $corpus_path ), 'the shared failure-text corpus is installed with the pinned package' );
 $corpus = require $corpus_path;
 $assert( count( $corpus['hostile'] ) >= 200 && count( $corpus['strict_only'] ) >= 40 && count( $corpus['benign'] ) >= 40, 'the shared corpus has its expected size' );
