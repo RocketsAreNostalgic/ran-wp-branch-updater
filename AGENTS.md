@@ -35,7 +35,6 @@ source. Precise `ZipArchive::$numFiles` exceptions preserve
 that external API. `composer test:naming` proves method, property, parameter,
 variable and standards enforcement. The connected beta API is intentionally
 breaking: prepare and qualify matching Core consumers before released adoption.
-See MIGRATING.md and the accepted #59 / Core #167 handoff.
 Yoda conditions, unused parameters, useless overrides, reserved parameter names
 and exception-output checks are enforced. Keep justified callback, promoted-property
 and diagnostic exceptions restricted to their annotated lines.
@@ -55,9 +54,9 @@ installed no-dev consumer proof is a separate required CI lane.
 
 `composer lint:syntax` is the focused parser sweep; `composer standards` / `composer standards:fix` run PHPCS/PHPCBF; `composer analyze` retains blocking level 8; `composer test` aggregates the existing ordinary tests. Analysis runs both production and maintained profiles; both standards commands apply the common and standalone-compatibility rulesets.
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing production structure. Preserve the updater-family vocabulary by responsibility: Declaration, Provider, Adapter, Artifact, Runner, Coordinator, Journal, Store, State, Archive, Contract, Runtime, and WordPress. Do not create cosmetic symmetry with the release updater where runtime responsibilities differ.
+Read [Architecture](docs/architecture.md) and [How a deployment runs](docs/how-a-deployment-runs.md) before changing production structure. Preserve the updater-family vocabulary by responsibility: Declaration, Provider, Adapter, Artifact, Runner, Coordinator, Journal, Store, State, Archive, Contract, Runtime, and WordPress. Do not create cosmetic symmetry with the release updater where runtime responsibilities differ.
 
-- `BranchUpdater` declares targets; `BranchDeployment` is the target handle; `BranchDeploymentDeclaration` is immutable execution data; `deploy()` remains the public mutation verb.
+- `BranchUpdater::for_admitted_attempt()` returns a `BranchDeployment`, the handle for one attempt; `BranchDeploymentDeclaration` is immutable execution data; `deploy()` remains the public mutation verb.
 - `AdmittedBranchRunner` owns the security-sensitive synchronous sequence. Do not reorder baseline acquisition, source/artifact rechecks, the mutation fence, WordPress Core execution, postcondition verification, cleanup, or terminal journaling.
 - Providers own source-specific access; hosts own credentials, admission/deduplication, scheduling/webhooks, and recovery policy; WordPress Core owns installation.
 - Keep archive custody/validation under `Archive`, stable interfaces under `Contract`, durable local state under `Persistence`, lifecycle orchestration under `Runtime`, and WordPress-specific adapters under `WordPress`.
@@ -71,7 +70,7 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing production structure. Pr
 
 ## Failure reasons
 
-Outcome codes are a stable closed contract; reasons and details only refine them. Every detail must go through `AdmittedFailureReason::screen_detail()`; never read an exception, WP_Error or provider message into a reason or detail. A new reason is an additive `FailureReason` case and a new row in [docs/error-detail-inventory.md](docs/error-detail-inventory.md), with a test through the public admitted path. Do not add a reason that carries a path, URL, credential or digest, and do not bump `ADMITTED_API_VERSION` for an additive change.
+Outcome codes are a stable closed contract; reasons and details only refine them. Every detail must go through `AdmittedFailureReason::screen_detail()`; never read an exception, WP_Error or provider message into a reason or detail. A new reason is an additive `FailureReason` case and a new row in [docs/failure-reasons.md](docs/failure-reasons.md), with a test through the public admitted path. Do not add a reason that carries a path, URL, credential or digest, and do not bump `ADMITTED_API_VERSION` for an additive change.
 
 ## Development PHP profile
 

@@ -1,0 +1,73 @@
+# ZIP checks
+
+**Branch updater technical documentation** · Rockets Are Nostalgic
+
+---
+
+This page explains what a branch ZIP must contain to pass inspection, the limits it must stay under, and how subfolder packages work.
+
+## What a ZIP must contain
+
+These checks run in `ArchiveValidator` when `PreparedArchive::download_and_validate()` inspects a downloaded ZIP.
+
+**The archive itself must:**
+
+- Be a readable, non-empty, unencrypted ZIP that PHP's `ZipArchive` can open.
+- Put every file and folder inside one top-level folder.
+- Hold only regular files and folders from Unix, macOS, DOS, or NTFS systems. Symlinks, special files, volume labels, and folders with data are refused.
+- Match each entry's declared decompressed size and CRC-32 checksum when read.
+
+**Every file name must:**
+
+- Use a relative path with forward slashes, and no leading slash, backslash, control character, or character Windows forbids (`: < > " | ? *`).
+- Avoid empty segments, dot segments (`.` or `..`), trailing dots or spaces, and Windows reserved names (like `CON`, `NUL`, or `COM1`–`LPT9`, including superscript digits).
+- Stay unique after case and Unicode folding, and never share a path with a parent folder. Non-ASCII names need PHP's `mbstring` extension, plus `ext-intl` for combining or decomposable characters.
+
+**The package inside must:**
+
+- For a plugin, have exactly one `.php` file with a `Plugin Name` header directly in the package folder. For an update, or an install with `expected_identifier`, that file must have the expected name. The ZIP's own top-level folder can have any name.
+- For a theme, have `style.css` directly in the package folder with a `Theme Name` header. Swapping a plugin and a theme is refused.
+
+A valid plugin ZIP looks like this:
+
+```text
+example-plugin-main/
+  example-plugin.php   ← Plugin Name and Version headers live here
+  readme.txt
+  includes/
+    loader.php
+```
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Default compressed ZIP | `52,428,800` bytes (50 MiB); configurable down to `1` byte |
+| Expanded size | `4×` the compressed limit (`209,715,200` bytes at default) |
+| Entry count | `1` to `10,000` entries |
+| Compression ratio | `100:1` for entries `131,072` bytes (128 KiB) or larger |
+| Path / segment length | `4,096` bytes total / `255` bytes per segment |
+| Header window / value | First `8,192` bytes (8 KiB) / `500` bytes per header |
+| `slug` and `expected_identifier` | `191` bytes |
+
+Declared size and ratio are checked before reading an entry's bytes, so an oversized entry fails as too large even if corrupt.
+
+## Header rules
+
+Headers are read from the first 8 KiB like WordPress's `get_file_data()`. A ZIP is refused when:
+
+- The required name header (`Plugin Name` or `Theme Name`) or `Version` is missing.
+- Any checked header repeats, exceeds 500 bytes, or contains control or format characters.
+- `Version` doesn't start with an ASCII letter or digit, or uses anything other than ASCII letters, digits, dots, underscores, and hyphens.
+- `Requires PHP` or `Requires at least` isn't a valid numeric version (up to four dot-separated numbers with an optional suffix) or exceeds this site's PHP or WordPress version.
+- A child theme's `Template` header is invalid, matches its folder name, or names a missing parent theme (checked by `WordPressCorePackageExecutor` before the update lock is taken).
+
+## Subfolder packages
+
+With `subdirectory` set, `ArchiveValidator` inspects that subfolder inside the ZIP's top-level folder and refuses the ZIP if no files are there. During install or update, `WordPressCorePackageExecutor` moves the extracted subfolder into a folder named after `slug` before WordPress copies it into place.
+
+## Where next
+
+- [Failure reasons](failure-reasons.md): the exact reason codes these checks produce.
+- [What Booster supplies](what-booster-supplies.md): declaration fields and how Booster prepares a ZIP.
+- [How a deployment runs](how-a-deployment-runs.md): when the ZIP is checked and rechecked under the lock.
