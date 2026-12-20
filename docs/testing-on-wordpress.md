@@ -47,7 +47,7 @@ With plugins and themes, it checks that:
 
 - installing, updating, and rolling back to a chosen commit put the right files in place
 - an older branch version isn't installed by accident
-- a child theme with a missing parent fails in pre-lock preflight before locking or mutation
+- a child theme with a missing parent is refused before the lock is taken or any files change
 - a package in a subfolder is found
 - an install stops, and isn't reported as a success, if another plugin blocks the download
 - we don't report success if WordPress says a different update finished at the same time
