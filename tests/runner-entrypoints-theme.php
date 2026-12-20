@@ -218,7 +218,7 @@ try {
 	$assert(
 		Outcome::DEPLOYED === $res['outcome'] && null === $res['reason'] && ! $res['cleanup_failed']
 			&& '2.0.0' === RAN_WP_Branch_Updater_ThemeEntrypointState::theme_version( 'demo' ) && 1 === $lock->calls
-			&& is_string( $seen ) && str_starts_with( $seen, realpath( $root . '/tmp' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater' . DIRECTORY_SEPARATOR ),
+			&& is_string( $seen ) && 1 === preg_match( '/\A' . preg_quote( realpath( $root . '/tmp' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater-', '/' ) . '[0-9a-f]{32}' . preg_quote( DIRECTORY_SEPARATOR, '/' ) . '/', $seen ) && ! is_dir( dirname( $seen ) ),
 		'3-arg theme() update uses default staging dir, preserves parent active state, and deploys v2.0.0'
 	);
 
@@ -231,6 +231,8 @@ try {
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$theme_root = '';
 	$res = $runner->theme( $style_css, 'ref-fallback', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() );
 	$assert( Outcome::DEPLOYED === $res['outcome'], 'absolute style.css falls back to WP_CONTENT_DIR/themes when get_theme_root() is empty' );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove installed theme fixture before fresh install proofs.
+	unlink( $style_css ) && rmdir( $root . '/themes/demo' );
 
 	// 2. theme() install (stays inactive, preserves expected_identifier).
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );

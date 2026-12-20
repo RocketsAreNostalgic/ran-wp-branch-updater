@@ -838,6 +838,55 @@ final class InstalledWordPressProof {
 			self::check( $identifier === $facts['identifier'] && $version === $facts['version'] && ! $facts['active'], 'Runner ' . $type . '() ' . $phase . ' must leave exact inactive version ' . $version );
 		}
 
+		// Re-installing over an already-installed package or an existing non-package folder must fail pre-lock with POLICY_BLOCKED before download.
+		$existing_dl = false;
+		$reinstall   = 'plugin' === $type
+			? $runner->plugin(
+				$slug,
+				'local-reinstall',
+				static function () use ( &$existing_dl ): void {
+					$existing_dl = true;
+				},
+				operation: 'install'
+			)
+			: $runner->theme(
+				$slug,
+				'local-reinstall',
+				static function () use ( &$existing_dl ): void {
+					$existing_dl = true;
+				},
+				operation: 'install'
+			);
+		self::check( Outcome::POLICY_BLOCKED === $reinstall['outcome'] && null === $reinstall['reason'] && ! $existing_dl, 'Runner ' . $type . '() install over already-installed package must fail pre-lock with POLICY_BLOCKED.' );
+
+		$non_pkg_slug = 'ran-existing-folder-' . $type;
+		$non_pkg_dir  = ( 'plugin' === $type ? WP_PLUGIN_DIR : get_theme_root() ) . '/' . $non_pkg_slug;
+		self::check( ! file_exists( $non_pkg_dir ) && wp_mkdir_p( $non_pkg_dir ), 'Existing-folder proof requires a fresh non-package directory.' );
+		try {
+			$folder_dl     = false;
+			$folder_result = 'plugin' === $type
+				? $runner->plugin(
+					$non_pkg_slug,
+					'local-folder',
+					static function () use ( &$folder_dl ): void {
+						$folder_dl = true;
+					},
+					operation: 'install'
+				)
+				: $runner->theme(
+					$non_pkg_slug,
+					'local-folder',
+					static function () use ( &$folder_dl ): void {
+						$folder_dl = true;
+					},
+					operation: 'install'
+				);
+			self::check( Outcome::POLICY_BLOCKED === $folder_result['outcome'] && null === $folder_result['reason'] && ! $folder_dl, 'Runner ' . $type . '() install over existing non-package folder must fail pre-lock with POLICY_BLOCKED.' );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean synthetic non-package folder.
+			rmdir( $non_pkg_dir );
+		}
+
 		$downloaded = false;
 		$block_mods = static fn ( bool $allowed, string $context ): bool => 'ran_branch_updater' === $context ? false : $allowed;
 		add_filter( 'file_mod_allowed', $block_mods, 10, 2 );
