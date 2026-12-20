@@ -218,7 +218,7 @@ try {
 		Outcome::DEPLOYED === $res['outcome'] && null === $res['reason'] && ! $res['cleanup_failed']
 			&& '2.0.0' === RAN_WP_Branch_Updater_PluginEntrypointState::plugin_version( 'demo/demo.php' )
 			&& is_plugin_active( 'demo/demo.php' ) && 1 === $lock->calls
-			&& is_string( $seen ) && str_starts_with( $seen, realpath( $root . '/tmp' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater' . DIRECTORY_SEPARATOR ),
+			&& is_string( $seen ) && 1 === preg_match( '/\A' . preg_quote( realpath( $root . '/tmp' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater-', '/' ) . '[0-9a-f]{32}' . preg_quote( DIRECTORY_SEPARATOR, '/' ) . '/', $seen ) && ! is_dir( dirname( $seen ) ),
 		'3-arg plugin() update uses default staging dir, preserves active state, and deploys v2.0.0'
 	);
 
@@ -228,6 +228,8 @@ try {
 	RAN_WP_Branch_Updater_PluginEntrypointState::$next_version = '2.0.0';
 	$res = $runner->plugin( $abs_file, 'ref-abs', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
 	$assert( Outcome::DEPLOYED === $res['outcome'], 'absolute WP_PLUGIN_DIR path normalizes cleanly on update' );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove installed fixture folder before fresh install proofs.
+	unlink( $abs_file ) && rmdir( $root . '/plugins/demo' );
 
 	// 2. plugin() install: bare slug + slug/file.php deriving expected_identifier + stays inactive + unexpected activation.
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );

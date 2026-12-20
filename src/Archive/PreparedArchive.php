@@ -44,7 +44,7 @@ final class PreparedArchive implements PreparedPackageArtifact {
 	 * Acquire, fingerprint, and validate a local branch archive inside a private staging directory.
 	 *
 	 * @param callable(string, int): void $acquire
-	 * @throws InvalidArgumentException When $maximum_artifact_bytes is invalid or overflows expanded limits.
+	 * @throws InvalidArgumentException When $resolved_ref or $maximum_artifact_bytes is invalid or overflows expanded limits.
 	 * @throws BranchFailure            When staging, custody, size, or archive validation fails.
 	 */
 	public static function download_and_validate(
@@ -54,6 +54,9 @@ final class PreparedArchive implements PreparedPackageArtifact {
 		string $directory,
 		int $maximum_artifact_bytes = self::DEFAULT_MAXIMUM_ARTIFACT_BYTES
 	): self {
+		if ( '' === trim( $resolved_ref ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $resolved_ref ) ) {
+			throw new InvalidArgumentException( 'Invalid resolved reference.' );
+		}
 		$maximum_expanded_bytes = ArchiveSafety::maximum_expanded_bytes( $maximum_artifact_bytes );
 		$resolved_directory     = self::prepare_directory( $directory );
 		try {
