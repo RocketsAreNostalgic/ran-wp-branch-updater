@@ -12,7 +12,14 @@ The plugin or theme isn't touched during steps 1 to 15. From step 16 on, assume 
 
 ## Step-by-step order
 
-Several checks run before the lock and again after taking it, because the site or the branch can change in between. You can call `run()` more than once on the same runner; each call keeps its own state. See [Failure reasons](failure-reasons.md) for what each result code means.
+Several checks run before the lock and again after taking it, because the site or the branch can change in between. You can call `run()`, `plugin()`, or `theme()` more than once on the same runner; each call keeps its own state. See [Failure reasons](failure-reasons.md) for what each result code means.
+
+The steps below are the ones Booster uses, through `run()`. [`plugin()` and `theme()`](deploying-on-your-own-site.md) follow the same order, with four differences:
+
+- **Steps 1 and 14** refuse multisite, and any site where WordPress doesn't allow file changes. They don't check the user's capabilities.
+- **Steps 2 and 10** read the installed package from WordPress. Updates stop with `policy_blocked` (`baseline_unreadable`) if the package isn't installed; plugin installs stop with `policy_blocked` (`multiple_plugins`) if the target folder already holds more than one plugin file.
+- **Steps 7, 8, and 16, and adopting an install in step 19,** do nothing. No attempt is recorded, and the Git host isn't asked.
+- **Step 21** returns the outcome, reason, detail, and cleanup result in an array.
 
 ### Before the lock
 
@@ -62,10 +69,11 @@ A lock expires after one hour. When `acquire()` finds an expired lock with a val
 
 Subclasses, such as Booster's own lock wrapper, can inspect stored locks with `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`.
 
-WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`.
+WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`, `plugin()`, or `theme()`.
 
 ## Where next
 
 - [What Booster supplies](what-booster-supplies.md): `BranchHost` methods and `BranchTarget` fields.
 - [ZIP checks](zip-checks.md): what gets a branch ZIP accepted or refused in step 3.
 - [Failure reasons](failure-reasons.md): every outcome, thrown error, and failure reason.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself.

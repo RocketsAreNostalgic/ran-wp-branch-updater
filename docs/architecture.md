@@ -30,10 +30,10 @@ Shipped code lives under `src/` in four namespaces beneath `RAN\WPBranchUpdater\
 
 | Branch updater | Release updater |
 | --- | --- |
-| Runs one explicit deployment right now with `BranchDeploymentRunner::run()`. | Joins WordPress's native update schedule with `register()`. |
+| Runs one explicit deployment right now with `BranchDeploymentRunner::run()` (or the single-site `plugin()` and `theme()` calls). | Joins WordPress's native update schedule with `register()`. |
 | Runs synchronously in one pass through `BranchDeploymentRunner`. | Spreads its state across separate WordPress callbacks. |
-| Booster supplies the Git providers and site state through `BranchHost`. | Ships built-in providers, plus per-target functions for other hosts. |
-| Built only for Booster, loading updater support as an ordinary Composer dependency. | Built to be bundled by third-party plugins, picking the newest compatible copy at runtime with an internal copy of updater support. |
+| Booster supplies Git providers and site state through `BranchHost`; single-site scripts can use `plugin()` and `theme()` with their own download callback. | Ships built-in providers, plus per-target functions for other hosts. |
+| Built for Booster and single-site tooling you manage yourself, loading updater support as an ordinary Composer dependency. | Built to be bundled by third-party plugins, picking the newest compatible copy at runtime with an internal copy of updater support. |
 
 ## When code should move into updater support
 
@@ -50,3 +50,4 @@ Move a rule into updater support only when all five hold:
 - [Overview](../README.md): what the branch updater does and the rules to keep when changing it.
 - [How a deployment runs](how-a-deployment-runs.md): the step-by-step order of a deployment.
 - [What Booster supplies](what-booster-supplies.md): the `BranchHost` interface and `BranchTarget` fields.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself.

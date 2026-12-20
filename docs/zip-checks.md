@@ -74,7 +74,7 @@ What these checks can't catch:
 
 - **Changes after the handoff to WordPress.** Once the path is returned to WordPress to unpack, another process with write access to the folder could still alter the file before WordPress finishes reading it.
 - **Same-size edits before step 17.** Earlier checks look at the file's details, not its contents, so an in-place rewrite of exactly the same size can go unnoticed until the SHA-256 check right before WordPress unpacks.
-- **Weak folder permissions or transport tampering.** `0700`/`0600` is best-effort (Windows, ACLs, and setgid folders can ignore Unix modes, and owner checks need POSIX), and hashing starts only after download. Booster must keep the staging folder private and verify downloads over HTTPS.
+- **Weak folder permissions or transport tampering.** `0700`/`0600` is best-effort (Windows, ACLs, and setgid folders can ignore Unix modes, and owner checks need POSIX), and hashing starts only after download. The caller (Booster, or your script when using `plugin()` or `theme()`) must keep the staging folder private and verify downloads over HTTPS.
 
 ## Subfolder packages
 

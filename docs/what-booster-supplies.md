@@ -8,6 +8,8 @@ This page explains what Booster passes into the branch updater for a deployment,
 
 Booster implements `BranchHost` for ordinary manual and webhook deployments, and for Return to Branch (switching a release-tracked package back to a branch).
 
+If you're updating a plugin or theme on one site you manage yourself and don't need a custom `BranchHost`, see [Deploying on your own site](deploying-on-your-own-site.md) for `BranchDeploymentRunner::plugin()` and `BranchDeploymentRunner::theme()`.
+
 ## The call Booster makes
 
 Booster builds a `BranchTarget`, passes it with a `BranchHost` into `BranchDeploymentRunner::run()`, and gets back an `Outcome` (or a Booster-specific code if a check stops the run before files can change):
@@ -93,3 +95,4 @@ The runner always stops with `policy_blocked` (`target_is_working_copy`) if the 
 - [How a deployment runs](how-a-deployment-runs.md): steps 1 through 21 and how the lock works.
 - [ZIP checks](zip-checks.md): what a branch ZIP must contain to pass step 3.
 - [Failure reasons](failure-reasons.md): outcomes, thrown errors, and how to read failure reasons.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself without implementing `BranchHost`.
