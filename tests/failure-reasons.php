@@ -282,13 +282,28 @@ foreach ( array(
 );
 $assert( Outcome::UPGRADER_FAILED === $absent_out && FailureReason::CORE_WORDPRESS_FAILED === $absent_host->reason, 'failed fresh install with positively absent target is UPGRADER_FAILED' );
 
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create leftover directory to trigger RESTORATION_UNCERTAIN.
+// Pre-existing directory before fresh install fails pre-lock as POLICY_BLOCKED; leftover directory created during failed Core install stays RESTORATION_UNCERTAIN.
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create pre-existing target directory to prove pre-lock POLICY_BLOCKED refusal.
 mkdir( $root . '/plugins/demo', 0700, true );
+[$existing_out, $existing_host] = $run_scenario(
+	array(
+		'operation'        => 'install',
+		'target_directory' => $root . '/plugins/demo',
+	)
+);
+$assert( Outcome::POLICY_BLOCKED === $existing_out && null === $existing_host->reason && 0 === $existing_host->fences, 'fresh install over pre-existing folder fails pre-lock as POLICY_BLOCKED' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove pre-existing target directory before leftover-after-Core proof.
+rmdir( $root . '/plugins/demo' );
+
 [$leftover_out, $leftover_host] = $run_scenario(
 	array(
 		'operation'        => 'install',
 		'target_directory' => $root . '/plugins/demo',
-		'core_op'          => static fn (): WP_Error => new WP_Error( 'copy_failed', 'err' ),
+		'core_op'          => static function () use ( $root ): WP_Error {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Simulate Core leaving partial directory behind on failed fresh install.
+			mkdir( $root . '/plugins/demo', 0700, true );
+			return new WP_Error( 'copy_failed', 'err' );
+		},
 	)
 );
 $assert( Outcome::RESTORATION_UNCERTAIN === $leftover_out && FailureReason::CORE_WORDPRESS_FAILED === $leftover_host->reason, 'failed fresh install with leftover target stays RESTORATION_UNCERTAIN' );
