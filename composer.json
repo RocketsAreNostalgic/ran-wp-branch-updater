@@ -4,7 +4,7 @@
   "type": "library",
   "license": "GPL-2.0-or-later",
   "require": {
-    "php": "^8.2",
+    "php": "^8.3",
     "ext-hash": "*",
     "ext-json": "*",
     "ext-zip": "*",
@@ -84,7 +84,7 @@
   },
   "config": {
     "platform": {
-      "php": "8.2.0"
+      "php": "8.3.0"
     },
     "allow-plugins": {
       "dealerdirect/phpcodesniffer-composer-installer": true

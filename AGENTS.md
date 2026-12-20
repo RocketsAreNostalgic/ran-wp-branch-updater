@@ -33,13 +33,12 @@ check covers every shipped declaration, including inherited classes, with no
 remaining owned-method migration deferrals. Variable naming covers all shipped
 source. Precise `ZipArchive::$numFiles` exceptions preserve
 that external API. `composer test:naming` proves method, property, parameter,
-variable and standards enforcement. The connected beta API is intentionally
-breaking: prepare and qualify matching Core consumers before released adoption.
+variable and standards enforcement.
 Yoda conditions, unused parameters, useless overrides, reserved parameter names
 and exception-output checks are enforced. Keep justified callback, promoted-property
 and diagnostic exceptions restricted to their annotated lines.
 
-Keep the package's actual contract local: PHP `^8.2`, the `RAN\WPBranchUpdater\V1` namespace, source paths, updater-specific tests, and justified runtime/security exceptions. Do not add a WordPress-version floor unless this package explicitly claims one, and do not copy shared rules back into local configuration.
+Keep the package's actual contract local: PHP `^8.3`, the `RAN\WPBranchUpdater\V1` namespace, source paths, updater-specific tests, and justified runtime/security exceptions. Do not add a WordPress-version floor unless this package explicitly claims one, and do not copy shared rules back into local configuration.
 
 `composer check` retains strict Composer validation, shared PHPCS/PHPCompatibility,
 both level-8 PHPStan profiles, architecture/archive/runner/error-code and release
@@ -54,12 +53,12 @@ installed no-dev consumer proof is a separate required CI lane.
 
 `composer lint:syntax` is the focused parser sweep; `composer standards` / `composer standards:fix` run PHPCS/PHPCBF; `composer analyze` retains blocking level 8; `composer test` aggregates the existing ordinary tests. Analysis runs both production and maintained profiles; both standards commands apply the common and standalone-compatibility rulesets.
 
-Read [Architecture](docs/architecture.md) and [How a deployment runs](docs/how-a-deployment-runs.md) before changing production structure. Preserve the updater-family vocabulary by responsibility: Declaration, Provider, Adapter, Artifact, Runner, Coordinator, Journal, Store, State, Archive, Contract, Runtime, and WordPress. Do not create cosmetic symmetry with the release updater where runtime responsibilities differ.
+Read [Architecture](docs/architecture.md) and [How a deployment runs](docs/how-a-deployment-runs.md) before changing production structure. Do not create cosmetic symmetry with the release updater where runtime responsibilities differ.
 
-- `BranchUpdater::for_admitted_attempt()` returns a `BranchDeployment`, the handle for one attempt; `BranchDeploymentDeclaration` is immutable execution data; `deploy()` remains the public mutation verb.
-- `AdmittedBranchRunner` owns the security-sensitive synchronous sequence. Do not reorder baseline acquisition, source/artifact rechecks, the mutation fence, WordPress Core execution, postcondition verification, cleanup, or terminal journaling.
-- Providers own source-specific access; hosts own credentials, admission/deduplication, scheduling/webhooks, and recovery policy; WordPress Core owns installation.
-- Keep archive custody/validation under `Archive`, stable interfaces under `Contract`, durable local state under `Persistence`, lifecycle orchestration under `Runtime`, and WordPress-specific adapters under `WordPress`.
+- `BranchDeploymentRunner::run(BranchTarget, BranchHost)` is the stateless-per-call synchronous runner; `BranchTarget` holds immutable target and operation data; `BranchHost` is the single host adapter contract.
+- `BranchDeploymentRunner` owns the security-sensitive synchronous sequence and invokes `WordPressCorePackageExecutor` directly. Do not reorder pre-lock preflight, head verification, lock acquisition, locked rechecks, the mutation fence, WordPress Core execution, postcondition verification, cleanup, or terminal reporting.
+- Hosts own providers, credentials, admission/deduplication, scheduling/webhooks, attempt persistence, and recovery policy; WordPress Core owns installation.
+- Keep shipped source compact under four namespaces: archive custody/validation under `Archive`, the two public interfaces (`BranchHost` and `PreparedPackageArtifact`) under `Contract`, lifecycle orchestration/types under `Runtime`, and WordPress-specific adapters under `WordPress`.
 - Move a rule into `rocketsarenostalgic/updater-support` only when it is semantically identical across updater packages, non-trivial, stable, drift-sensitive, and domain-neutral.
 - Run `composer check` and the installed no-dev consumer proof before committing runtime or Composer changes. Preserve mutation-fence, custody, durability, terminal outcome, and diagnostic behavior.
 - Keep fake transports and executors in development-only test support.
@@ -70,7 +69,7 @@ Read [Architecture](docs/architecture.md) and [How a deployment runs](docs/how-a
 
 ## Failure reasons
 
-Outcome codes are a stable closed contract; reasons and details only refine them. Every detail must go through `AdmittedFailureReason::screen_detail()`; never read an exception, WP_Error or provider message into a reason or detail. A new reason is an additive `FailureReason` case and a new row in [docs/failure-reasons.md](docs/failure-reasons.md), with a test through the public admitted path. Do not add a reason that carries a path, URL, credential or digest, and do not bump `ADMITTED_API_VERSION` for an additive change.
+`Outcome` is a stable closed contract for runner-owned outcomes; reasons and details only refine outcomes. Every detail must go through `BranchFailure::screen_detail()`; never read an exception, `WP_Error`, or provider message into a reason or detail. A new reason is an additive `FailureReason` case and a new row in [docs/failure-reasons.md](docs/failure-reasons.md), with a test through the public runner path. Do not add a reason that carries a path, URL, credential, or digest.
 
 ## Development PHP profile
 

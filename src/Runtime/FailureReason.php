@@ -6,8 +6,7 @@ namespace RAN\WPBranchUpdater\V1\Runtime;
 
 /**
  * The closed, stable vocabulary of failure reasons. A reason refines, and never
- * replaces, the closed outcome code. Values match /\A[a-z][a-z0-9_]{0,47}\z/.
- * Removing or renaming a value is a breaking change; adding one is additive.
+ * replaces, the terminal outcome. Values match /\A[a-z][a-z0-9_]{0,47}\z/.
  */
 enum FailureReason: string {
 	// Provider and source checks.
@@ -52,7 +51,7 @@ enum FailureReason: string {
 	case LOCK_STALE_REINSERT_FAIL = 'lock_stale_reinsert_failed';
 	case LOCK_STORAGE             = 'lock_storage';
 	case LOCK_RELEASE             = 'lock_release';
-	// WordPress Core execution (one per CorePackageExecutionFailure value).
+	// WordPress Core execution.
 	case CORE_INVALID_REQUEST     = 'core_invalid_request';
 	case CORE_WORDPRESS_REFUSED   = 'core_wordpress_refused';
 	case CORE_WORDPRESS_FAILED    = 'core_wordpress_failed';
@@ -66,10 +65,5 @@ enum FailureReason: string {
 	case ADOPT_FAILED        = 'adopt_failed';
 	// Ambiguous durability, and cleanup that failed beside another cause.
 	case DURABILITY_UNCERTAIN = 'durability_uncertain';
-	case JOURNAL_UNCERTAIN    = 'journal_uncertain';
 	case CLEANUP_ALSO_FAILED  = 'cleanup_also_failed';
-
-	public static function for_core( CorePackageExecutionFailure $failure ): self {
-		return self::from( 'core_' . $failure->value );
-	}
 }

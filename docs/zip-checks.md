@@ -4,11 +4,11 @@
 
 ---
 
-This page explains what a branch ZIP must contain to pass inspection, the limits it must stay under, and how subfolder packages work.
+This page explains what a branch ZIP must contain to pass inspection, the limits it must stay under, how custody keeps the downloaded file unchanged, and how subfolder packages work.
 
 ## What a ZIP must contain
 
-These checks run in `ArchiveValidator` when `PreparedArchive::download_and_validate()` inspects a downloaded ZIP.
+These checks run in `ArchiveValidator` when `PreparedArchive::download_and_validate()` inspects a downloaded ZIP. Validation runs in a single `ZipArchive` pass and throws `BranchFailure` with a `FailureReason` on rejection.
 
 **The archive itself must:**
 
@@ -48,7 +48,7 @@ example-plugin-main/
 | Compression ratio | `100:1` for entries `131,072` bytes (128 KiB) or larger |
 | Path / segment length | `4,096` bytes total / `255` bytes per segment |
 | Header window / value | First `8,192` bytes (8 KiB) / `500` bytes per header |
-| `slug` and `expected_identifier` | `191` bytes |
+| `slug`, `installed_identifier`, and `expected_identifier` | `191` bytes |
 
 Declared size and ratio are checked before reading an entry's bytes, so an oversized entry fails as too large even if corrupt.
 
@@ -57,10 +57,22 @@ Declared size and ratio are checked before reading an entry's bytes, so an overs
 Headers are read from the first 8 KiB like WordPress's `get_file_data()`. A ZIP is refused when:
 
 - The required name header (`Plugin Name` or `Theme Name`) or `Version` is missing.
-- Any checked header repeats, exceeds 500 bytes, or contains control or format characters.
+- Any checked header (`Plugin Name`, `Theme Name`, `Version`, `Template`, `Requires PHP`, or `Requires at least`) repeats, exceeds 500 bytes, or contains control or format characters.
 - `Version` doesn't start with an ASCII letter or digit, or uses anything other than ASCII letters, digits, dots, underscores, and hyphens.
-- `Requires PHP` or `Requires at least` isn't a valid numeric version (up to four dot-separated numbers with an optional suffix) or exceeds this site's PHP or WordPress version.
-- A child theme's `Template` header is invalid, matches its folder name, or names a missing parent theme (checked by `WordPressCorePackageExecutor` before the update lock is taken).
+- `Requires PHP` or `Requires at least` isn't a valid numeric version (up to four dot-separated numbers with an optional suffix) or exceeds this site's PHP or WordPress version. Validated values are preserved as screened details on `requires_newer_php` / `requires_newer_wp`.
+- A child theme's `Template` header is invalid, matches its folder name, or names a missing parent theme. `ArchiveValidator` extracts `Requires PHP` and `Template` during the single archive scan and stores them on `PreparedArchive` so `WordPressCorePackageExecutor` does not reopen the ZIP for Branch deploys (while keeping a header fallback for non-`PreparedArchive` `PreparedPackageArtifact` callers).
+
+## Archive custody
+
+`PreparedArchive` stages each downloaded ZIP in a private directory using exclusive file creation (`x+b`), symlink refusal, and best-effort `0700`/`0600` permissions (tolerating Windows, setgid, and ACL filesystems without weakening symlink or ownership checks).
+
+On POSIX filesystems, a full Branch deployment hashes the ZIP at most twice and scans the `ZipArchive` once:
+
+1. One SHA-256 hash and `RegularFileStat` capture immediately after download, plus one `ZipArchive` validation scan.
+2. O(1) `assert_stat_unchanged()` checks during preflight and locked validation.
+3. One final SHA-256 `assert_unchanged()` check at the `upgrader_pre_download` handoff right before WordPress unpacks, catching any in-place byte tamper.
+
+On filesystems where `inode === 0`, `cleanup()` falls back to verifying the SHA-256 digest before unlinking.
 
 ## Subfolder packages
 
@@ -69,5 +81,5 @@ With `subdirectory` set, `ArchiveValidator` inspects that subfolder inside the Z
 ## Where next
 
 - [Failure reasons](failure-reasons.md): the exact reason codes these checks produce.
-- [What Booster supplies](what-booster-supplies.md): declaration fields and how Booster prepares a ZIP.
+- [What Booster supplies](what-booster-supplies.md): `BranchTarget` fields and how Booster prepares a ZIP.
 - [How a deployment runs](how-a-deployment-runs.md): when the ZIP is checked and rechecked under the lock.

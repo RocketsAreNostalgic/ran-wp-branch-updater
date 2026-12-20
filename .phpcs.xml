@@ -2,7 +2,7 @@
 <ruleset name="RAN WP Branch Updater Coding Standards">
 	<description>Shared RAN WordPress-library coding and PHP compatibility baseline for the branch updater.</description>
 
-	<config name="testVersion" value="8.2-"/>
+	<config name="testVersion" value="8.3-"/>
 
 	<!-- Check every first-party PHP surface, including new roots; exclude dependencies and generated proof output. -->
 	<file>.</file>

@@ -8,64 +8,64 @@ This page walks through what happens during a branch deployment, when files on d
 
 ## When files may have changed
 
-The plugin or theme isn't touched during steps 1 to 15. From step 16 on, assume its files may have changed, even if an error stops the run. **Never retry automatically after an uncertain result.** Look at the site first, so you don't hide a half-finished install.
+The plugin or theme isn't touched during steps 1 to 15. From step 16 (`mark_mutation_started()`) on, assume its files may have changed, even if an error stops the run. **Never retry automatically after an uncertain result.** Look at the site first, so you don't hide a half-finished install.
 
 ## Step-by-step order
 
-Several checks run before the lock and again after taking it, because the site or the branch can change in between. A deployment runner works only once; calling `deploy()` again throws `RuntimeException`. See [Failure reasons](failure-reasons.md) for what each result code means.
+Several checks run before the lock and again after taking it, because the site or the branch can change in between. `BranchDeploymentRunner` is stateless per call and invokes `WordPressCorePackageExecutor` directly. See [Failure reasons](failure-reasons.md) for what each outcome and reason means.
 
 ### Before the lock
 
 | Step | What happens | If it fails |
 | --- | --- | --- |
-| 1 | Confirm this site can modify files. | `policy_blocked` or a Booster code |
-| 2 | Read what's installed now. If Booster already manages the package a new install asks for, step 10 refuses it. | `policy_blocked` or a Booster code |
-| 3 | Download the ZIP and check that it's safe and valid. | `archive_download_failed`, `archive_integrity_failed`, or a Booster code |
-| 4 | If a specific commit was requested, confirm the ZIP came from it. | `provider_failed` |
-| 5 | Block older versions, unless a specific commit was requested. | `downgrade_blocked` |
-| 6 | Check that the local ZIP is ready for WordPress, and that a child theme's parent is installed. | `preflight_failed` or `archive_integrity_failed` |
-| 7 | Save the resolved commit in Booster's attempt record. | Throws a journal error |
-| 8 | Ask the Git host to confirm the branch head or commit is still valid. | `provider_failed` or a Booster code |
+| 1 | `assert_mutation_allowed()` confirms this site can modify files. | `policy_blocked` or a host pre-fence code |
+| 2 | `read_target('pre_lock')` reads what's installed now. | `policy_blocked` or a host pre-fence code |
+| 3 | `acquire_archive()` downloads the ZIP and validates it in one pass (hashing the file once and extracting headers, `Requires PHP`, and `Template`). | `archive_download_failed`, `archive_integrity_failed`, or a host pre-fence code |
+| 4 | If `selected_commit` was requested, confirm `PreparedArchive::$resolved_ref` matches it. | `provider_failed` (`ref_mismatch`) |
+| 5 | Block older versions unless `allow_downgrade` is true (with `selected_commit`). | `downgrade_blocked` |
+| 6 | Direct pre-lock preflight via `WordPressCorePackageExecutor::preflight()`: O(1) stat identity check on the local ZIP, and child-theme parent availability (`Template`). Missing parent themes fail here before the lock or mutation fence. | `preflight_failed` or `archive_integrity_failed` |
+| 7 | `record_resolved_ref()` saves the resolved commit in Booster's attempt record. | Throws ambiguous `BranchFailure` (`durability_uncertain`) |
+| 8 | `verify_current_head()` asks the Git host to confirm the branch head or commit is still valid. | `provider_failed` or a host pre-fence code |
 
 ### Under the lock
 
 | Step | What happens | If it fails |
 | --- | --- | --- |
-| 9 | Take WordPress's update lock so no other update runs alongside this one. | `lock_unavailable` or throws a lock error |
-| 10 | Read what's installed again. Refuse a new install if Booster already manages the package. | `policy_blocked` or a Booster code |
+| 9 | `with_lock()` takes WordPress's update lock so no other update runs alongside this one. | `lock_unavailable` or throws ambiguous `BranchFailure` (`lock_storage`) |
+| 10 | `read_target('locked')` reads fresh target facts and lets the host enforce locked target/managed policy. | `policy_blocked` or a host pre-fence code |
 | 11 | Repeat the downgrade check against the fresh installed version. | `downgrade_blocked` |
-| 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
-| 13 | Stop if WordPress is already in maintenance mode. | `deployment_maintenance_active` |
-| 14 | Check again that the site can modify files, and repeat step 6. | `policy_blocked`, `preflight_failed`, or `archive_integrity_failed` |
-| 15 | Stop if the target folder is a version-control checkout, unless working copies are allowed. | `policy_blocked` |
-| 16 | Record that file changes are about to begin. | `lock_unavailable` if the lock was lost, or throws a journal error |
-| 17 | Hand the ZIP to WordPress to install or update the files. | Continues to step 18, or `interrupted` on an error |
+| 12 | `assert_stat_unchanged()` confirms the local ZIP's O(1) file identity hasn't changed on disk since step 3. | `archive_integrity_failed` (`archive_custody_changed`) |
+| 13 | Stop if WordPress's `.maintenance` file already exists. | `deployment_maintenance_active` (`preflight_maintenance_active`) |
+| 14 | Repeat `assert_mutation_allowed()` and `WordPressCorePackageExecutor::preflight()`. | `policy_blocked`, `preflight_failed`, or `archive_integrity_failed` |
+| 15 | Stop unconditionally if the target folder directly holds `.git`, `.svn`, `.hg`, or `.bzr`. | `policy_blocked` (`target_is_working_copy`) |
+| 16 | `mark_mutation_started()` records that file changes are about to begin. | `lock_unavailable` if the lock was lost, or throws ambiguous `BranchFailure` |
+| 17 | Hand the ZIP to `WordPressCorePackageExecutor`: the `upgrader_pre_download` handoff runs the full SHA-256 `assert_unchanged()` check (the second and final hash on POSIX), catching any in-place tamper before WordPress unpacks. | Continues to step 18, or `interrupted` on an error |
 
 ### After WordPress runs
 
-An unexpected error in steps 18 to 20 ends as `interrupted`.
+An unexpected error in steps 18 to 20 ends as `Outcome::INTERRUPTED`.
 
 | Step | What happens | If it fails |
 | --- | --- | --- |
-| 18 | Check that WordPress didn't leave maintenance mode turned on. | `maintenance_remaining` |
-| 19 | On success, verify the package, version, and active state, and adopt installs. | `installed_version_mismatch`, `activation_state_changed`, or `persistence_uncertain` |
-| 20 | On failure, confirm the previous package is intact or the install folder is still missing. | `upgrader_failed` if WordPress clearly failed and that's confirmed; otherwise `restoration_uncertain` |
-| 21 | Delete the temporary ZIP, release the lock, and save the outcome. | Throws a lock or journal error |
+| 18 | Check that WordPress didn't leave `.maintenance` behind. | `maintenance_remaining` |
+| 19 | On success, `read_target('installed')` verifies identifier, version, and active state (and lets the host recheck managed state on updates, calling `adopt_managed()` on installs). | `installed_version_mismatch`, `activation_state_changed`, or `persistence_uncertain` |
+| 20 | On failure, `read_target('restored')` confirms the previous package is intact or the install folder is still missing. Non-ambiguous read throws map to `restoration_uncertain` (`baseline_unreadable`). | `upgrader_failed` if WordPress clearly failed and prior state is confirmed intact; otherwise `restoration_uncertain` |
+| 21 | Delete the temporary ZIP, release the lock, and call `finish()` with outcome, reason, screened detail, and cleanup status. | Throws ambiguous `BranchFailure` (preserving `cleanup_failed` if ZIP deletion also failed) |
 
-If deleting the temporary ZIP fails in step 21, the runner records that on `last_reason()` instead of replacing `deployed` or a primary failure.
+If deleting the temporary ZIP fails in step 21, `finish()` receives `cleanup_failed: true` without replacing `Outcome::DEPLOYED` or a primary failure reason (using `FailureReason::CLEANUP_ALSO_FAILED` only when no primary reason existed).
 
 ## How the lock works
 
 The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Multisite is not supported at this time.
 
-A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over.
+A lock expires after one hour (`3600` seconds). When `acquire()` finds an expired lock with a valid timestamp, it reclaims it; an unexpired or malformed lock is never reclaimed. Lock storage and lock release failures throw `BranchFailure::ambiguous()` (`LOCK_STORAGE` / `LOCK_RELEASE`).
 
-WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took.
+Subclasses (such as Booster's metadata-bearing lock) can inspect lock rows using `WordPressUpdaterLock::token_timestamp()`, `WordPressUpdaterLock::is_live_token()`, and `protected read_lock_value()`.
 
-Use `try_acquire_without_reclaim()` when you must not steal an interrupted operation's lock. It succeeds only when no row exists and returns `null` if any row is there, even an expired or malformed one. Always call `release()` in `finally`.
+WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally` (or use `run()`).
 
 ## Where next
 
-- [What Booster supplies](what-booster-supplies.md): the five parts Booster passes in and which steps call each method.
+- [What Booster supplies](what-booster-supplies.md): `BranchHost` methods and `BranchTarget` rules.
 - [ZIP checks](zip-checks.md): what gets a branch ZIP accepted or refused in step 3.
-- [Failure reasons](failure-reasons.md): every outcome code, thrown error, and failure reason.
+- [Failure reasons](failure-reasons.md): every outcome, thrown error, and failure reason.

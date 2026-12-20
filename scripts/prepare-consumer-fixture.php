@@ -36,7 +36,7 @@ $manifest = array(
 		),
 	),
 	'require'           => array(
-		'php'                                   => '^8.2',
+		'php'                                   => '^8.3',
 		'rocketsarenostalgic/wp-branch-updater' => 'dev-main',
 	),
 );

@@ -3,342 +3,414 @@
 declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
+require_once __DIR__ . '/Support/WordPressErrorStub.php';
 
-use RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptJournal;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedPackageExecutor;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedTargetFacts;
-use RAN\WPBranchUpdater\V1\Contract\MutationLock;
-use RAN\WPBranchUpdater\V1\Persistence\BranchDeploymentJournalFailure;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchDurabilityFailure;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchRunner;
-use RAN\WPBranchUpdater\V1\Runtime\AdmittedBranchStageFailure;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionFailure;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
+use RAN\WPBranchUpdater\V1\Contract\BranchHost;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 
-final class RAN_WP_Branch_Updater_RunnerFixtureJournal implements AdmittedAttemptJournal {
-	public int $finish_calls = 0;
-	public function __construct( private ?\Throwable $record_failure = null, private ?\Throwable $fence_failure = null ) {}
-	public function record_resolved_ref( string $ref ): void {
-		if ( null !== $this->record_failure ) {
-			throw $this->record_failure;
-		}
-	}
-	public function mark_mutation_started(): void {
-		if ( null !== $this->fence_failure ) {
-			throw $this->fence_failure;
-		}
-	}
-	public function finish( string $code ): void {
-		++$this->finish_calls;
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Standalone runner fault-injection proof shares minimal hook state and host double.
+final class RAN_WP_Branch_Updater_RunnerHooks {
+	/** @var array<string,callable> */
+	public static array $filters = array();
+	/** @var array<string,callable> */
+	public static array $actions = array();
+	public static int $executes  = 0;
+	public static function executes(): int {
+		return self::$executes;
 	}
 }
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- These test-only fault-injection doubles share one standalone behavioral proof.
-final class RAN_WP_Branch_Updater_RunnerFixtureArtifact implements AdmittedBranchArtifact {
-	public int $cleanup_calls = 0;
-	public function __construct( private ?\Throwable $cleanup_failure = null, private string $ref = 'abc123' ) {}
-	public function resolved_ref(): string {
-		return $this->ref; }
-	public function expected_version(): string {
-		return '1.2.3'; }
-	public function assert_unchanged(): void {}
-	public function cleanup(): void {
-		++$this->cleanup_calls;
-		if ( null !== $this->cleanup_failure ) {
-			throw $this->cleanup_failure;
-		}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
+function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+	RAN_WP_Branch_Updater_RunnerHooks::$filters[ $hook_name ] = $callback;
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
+function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool {
+	unset( RAN_WP_Branch_Updater_RunnerHooks::$filters[ $hook_name ] );
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
+function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+	RAN_WP_Branch_Updater_RunnerHooks::$actions[ $hook_name ] = $callback;
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
+function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool {
+	unset( RAN_WP_Branch_Updater_RunnerHooks::$actions[ $hook_name ] );
+	return true;
+}
+/** @param callable|string|array<int,mixed>|false $callback */
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
+function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
+	return isset( RAN_WP_Branch_Updater_RunnerHooks::$actions[ $hook_name ] ) ? 10 : false;
+}
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound -- Test-only stand-in for WP_Theme used by standalone runner proof.
+class WP_Theme {
+	public function __construct( private readonly string $stylesheet ) {}
+	public function exists(): bool {
+		return 'installed-parent' === $this->stylesheet;
+	}
+	public function cache_delete(): void {}
+	public function get( string $header ): string|false {
+		return 'Version' === $header ? '1.0.0' : false;
 	}
 }
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stub wp_get_theme() for pre-lock child-theme preflight unit proof.
+function wp_get_theme( string $stylesheet = '' ): WP_Theme {
+	return new WP_Theme( $stylesheet );
+}
 
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- These test-only fault-injection doubles share one standalone behavioral proof.
-final class RAN_WP_Branch_Updater_RunnerFixtureArchives implements AdmittedArchiveSource {
-	public int $verify_calls = 0;
-	/** @param \ArrayObject<int,string>|null $trace */
-	public function __construct(
-		private RAN_WP_Branch_Updater_RunnerFixtureArtifact $artifact,
-		private ?\Throwable $verify_failure = null,
-		private ?\ArrayObject $trace = null
-	) {}
-	public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
-		if ( null !== $this->trace ) {
-			$this->trace[] = 'prepare';
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Configurable BranchHost test double.
+final class RAN_WP_Branch_Updater_RunnerHost implements BranchHost {
+	public int $lock_calls                = 0;
+	public int $fence_calls               = 0;
+	public int $finish_calls              = 0;
+	public int $verify_calls              = 0;
+	public Outcome|string|null $outcome   = null;
+	public ?FailureReason $reason         = null;
+	public ?string $detail                = null;
+	public bool $cleanup_failed           = false;
+	public ?PreparedArchive $last_archive = null;
+
+	/**
+	 * @param Closure(): PreparedArchive $acquire
+	 * @param array<string,mixed>        $o
+	 */
+	public function __construct( private Closure $acquire, private array $o = array() ) {}
+
+	public function acquire_archive(): PreparedArchive {
+		if ( isset( $this->o['acquire_failure'] ) && $this->o['acquire_failure'] instanceof Throwable ) {
+			throw $this->o['acquire_failure'];
 		}
-		return $this->artifact; }
+		$this->last_archive = ( $this->acquire )();
+		return $this->last_archive;
+	}
+
 	public function verify_current_head(): void {
 		++$this->verify_calls;
-		if ( null !== $this->trace ) {
-			$this->trace[] = 'verify_current_head';
+		if ( isset( $this->o['head_failure'] ) && $this->o['head_failure'] instanceof Throwable ) {
+			throw $this->o['head_failure'];
 		}
-		if ( null !== $this->verify_failure ) {
-			throw $this->verify_failure;
-		}
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- These test-only fault-injection doubles share one standalone behavioral proof.
-final class RAN_WP_Branch_Updater_RunnerFixtureTarget implements AdmittedTargetFacts {
-	public function target_directory( BranchDeploymentDeclaration $deployment ): string {
-		return __DIR__ . '/build/absent-target/' . $deployment->slug;
 	}
 
-	public int $adoptions            = 0;
-	public bool $baseline_unreadable = false;
-	public function __construct( private ?\Throwable $first_frozen_failure = null, private bool $installed_active = false, private string $identifier = 'demo', private ?bool $pre_lock_active = null ) {}
-	public function assert_mutation_allowed(): void {}
-	public function frozen_target( BranchDeploymentDeclaration $deployment, bool $defer_existing ): ?array {
-		if ( $defer_existing && null !== $this->first_frozen_failure ) {
-			throw $this->first_frozen_failure;
+	public function read_target( string $phase ): ?array {
+		if ( isset( $this->o[ 'read_' . $phase . '_failure' ] ) && $this->o[ 'read_' . $phase . '_failure' ] instanceof Throwable ) {
+			throw $this->o[ 'read_' . $phase . '_failure' ];
 		}
-		if ( null !== $this->pre_lock_active ) {
-			return array(
-				'identifier' => $this->identifier,
-				'version'    => '1.2.2',
-				'active'     => $defer_existing ? $this->pre_lock_active : $this->installed_active,
-			);
+		if ( array_key_exists( $phase, $this->o ) ) {
+			/** @var array{identifier:string,version:string,active:bool}|null $snapshot */
+			$snapshot = $this->o[ $phase ];
+			return $snapshot;
 		}
-		return null;
-	}
-	public function maintenance_active(): bool {
-		return false; }
-	public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {}
-	public function installed( BranchDeploymentDeclaration $deployment ): array {
 		return array(
-			'identifier' => $this->identifier,
-			'version'    => '1.2.3',
-			'active'     => $this->installed_active,
-		); }
-	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
-		return $this->baseline_unreadable ? null : ( $this->frozen_target( $deployment, false ) ?? $baseline );
-	}
-	public function adopt( BranchDeploymentDeclaration $deployment ): bool {
-		++$this->adoptions;
-		return true; }
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- These test-only fault-injection doubles share one standalone behavioral proof.
-final class RAN_WP_Branch_Updater_RunnerFixtureExecutor implements AdmittedPackageExecutor {
-	/** @var array{identifier:string,version:string,active:bool}|null */
-	public ?array $observed_baseline = null;
-	public function __construct( private ?CorePackageExecutionResult $result = null ) {}
-	public function preflight( BranchDeploymentDeclaration $deployment, AdmittedBranchArtifact $artifact ): void {}
-	public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
-		$this->observed_baseline = $baseline;
-		return $this->result ?? CorePackageExecutionResult::succeeded();
-	}
-}
-
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- These test-only fault-injection doubles share one standalone behavioral proof.
-final class RAN_WP_Branch_Updater_RunnerFixtureLock implements MutationLock {
-	public int $calls = 0;
-	/** @param \ArrayObject<int,string>|null $trace */
-	public function __construct( private ?\Throwable $failure = null, private ?\ArrayObject $trace = null ) {}
-	public function run( callable $operation ): mixed {
-		++$this->calls;
-		if ( null !== $this->trace ) {
-			$this->trace[] = 'lock.enter';
-		}
-		if ( null !== $this->failure ) {
-			throw $this->failure;
-		}
-		try {
-			return $operation();
-		} finally {
-			if ( null !== $this->trace ) {
-				$this->trace[] = 'lock.exit';
-			}
-		}
-	}
-}
-
-$assert              = static function ( bool $actual, string $message ): void {
-	if ( ! $actual ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML; preserve the actual failing fixture detail.
-		throw new \RuntimeException( 'FAIL: ' . $message );
-	}
-};
-$deployment          = new BranchDeploymentDeclaration( 'focused-runner', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', 'update', 'demo', 'demo/demo.php' );
-$runner              = static fn( RAN_WP_Branch_Updater_RunnerFixtureJournal $journal, RAN_WP_Branch_Updater_RunnerFixtureArtifact $artifact, RAN_WP_Branch_Updater_RunnerFixtureTarget $target, RAN_WP_Branch_Updater_RunnerFixtureLock $lock ): AdmittedBranchRunner => new AdmittedBranchRunner( $journal, new RAN_WP_Branch_Updater_RunnerFixtureArchives( $artifact ), $target, new RAN_WP_Branch_Updater_RunnerFixtureExecutor(), $lock );
-$changed_before_lock = new RAN_WP_Branch_Updater_RunnerFixtureTarget( installed_active: true, pre_lock_active: false );
-$assert(
-	'deployed' === $runner( new RAN_WP_Branch_Updater_RunnerFixtureJournal(), new RAN_WP_Branch_Updater_RunnerFixtureArtifact(), $changed_before_lock, new RAN_WP_Branch_Updater_RunnerFixtureLock() )->run( $deployment ),
-	'activation changes before the lock must not be attributed to the updater'
-);
-foreach ( array( false, true ) as $unreadable ) {
-	$changed_before_lock->baseline_unreadable = $unreadable;
-	$failed_executor                          = new RAN_WP_Branch_Updater_RunnerFixtureExecutor( CorePackageExecutionResult::failed( CorePackageExecutionFailure::WORDPRESS_REFUSED ) );
-	$failed_runner                            = new AdmittedBranchRunner(
-		new RAN_WP_Branch_Updater_RunnerFixtureJournal(),
-		new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ),
-		$changed_before_lock,
-		$failed_executor,
-		new RAN_WP_Branch_Updater_RunnerFixtureLock()
-	);
-	$failed_outcome                           = $failed_runner->run( $deployment );
-	$assert( true === ( $failed_executor->observed_baseline['active'] ?? false ), 'executor receives the post-lock activation state' );
-	$assert( ( $unreadable ? 'restoration_uncertain' : 'upgrader_failed' ) === $failed_outcome, 'failure restoration compares against the locked baseline' );
-	$assert( ! $unreadable || FailureReason::BASELINE_UNREADABLE === $failed_runner->last_reason()?->reason, 'unreadable facts retain the bounded baseline reason' );
-}
-$accepted_slug = 'package.' . str_repeat( 'a', 183 );
-$accepted      = new BranchDeploymentDeclaration( 'accepted-dotted-slug', 'plugin', $accepted_slug, 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: $accepted_slug . '/plugin.php' );
-$assert( $accepted_slug === $accepted->slug, 'admitted Core dotted package slugs remain accepted through 191 characters' );
-
-$numeric_attempt = new BranchDeploymentDeclaration( '123', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: 'demo/demo.php' );
-$numeric_journal = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-$numeric_bound   = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt( $numeric_attempt, $numeric_journal, new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ), new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureExecutor(), new RAN_WP_Branch_Updater_RunnerFixtureLock() );
-$assert( '123' === $numeric_bound->attempt_id() && 'deployed' === $numeric_bound->deploy() && 1 === $numeric_journal->finish_calls, 'custom admitted journals retain numeric attempt IDs and deploy directly from for_admitted_attempt()' );
-
-foreach ( array(
-	'demo/custom.php' => 'deployed',
-	'demo/wrong.php'  => 'persistence_uncertain',
-) as $identifier => $expected_outcome ) {
-	$exact          = new BranchDeploymentDeclaration( 'exact-initial', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', operation: 'install', expected_identifier: 'demo/custom.php' );
-	$exact_artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
-	$exact_target   = new RAN_WP_Branch_Updater_RunnerFixtureTarget( identifier: $identifier );
-	$exact_bound    = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt( $exact, new RAN_WP_Branch_Updater_RunnerFixtureJournal(), new RAN_WP_Branch_Updater_RunnerFixtureArchives( $exact_artifact ), $exact_target, new RAN_WP_Branch_Updater_RunnerFixtureExecutor(), new RAN_WP_Branch_Updater_RunnerFixtureLock() );
-	$assert( $expected_outcome === $exact_bound->deploy() && 1 === $exact_artifact->cleanup_calls, 'admitted copies retain exact initial target and postcondition' );
-	$assert( ( 'deployed' === $expected_outcome ? 1 : 0 ) === $exact_target->adoptions, 'installed identity mismatch refuses adoption' );
-}
-
-// Issue #172: BranchUpdater::for_admitted_attempt() returns a directly deployable BranchDeployment with ADMITTED_API_VERSION = 5.
-$assert( 5 === constant( \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::class . '::ADMITTED_API_VERSION' ), 'ADMITTED_API_VERSION advances to 5 for direct deployable attempt and archive prepare signature' );
-foreach ( array( false, true ) as $admitted_override ) {
-	$guarded = new BranchDeploymentDeclaration( 'immutable-override', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', installed_identifier: 'demo/demo.php', allow_working_copy: $admitted_override );
-	$journal = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-	$bound   = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt( $guarded, $journal, new RAN_WP_Branch_Updater_RunnerFixtureArchives( new RAN_WP_Branch_Updater_RunnerFixtureArtifact() ), new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureExecutor(), new RAN_WP_Branch_Updater_RunnerFixtureLock() );
-	$assert( 'deployed' === $bound->deploy() && 1 === $journal->finish_calls, 'direct deployable attempt executes admitted declaration once' );
-}
-
-$historical = new BranchDeploymentDeclaration( 'historical', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', null, installed_identifier: 'demo/demo.php', selected_commit: str_repeat( 'a', 40 ) );
-$journal    = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-$artifact   = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
-$outcome    = $runner( $journal, $artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureLock() )->run( $historical );
-$assert( 'provider_failed' === $outcome && 1 === $artifact->cleanup_calls && 1 === $journal->finish_calls, 'admitted historical artifact mismatch fails with captured cleanup' );
-
-$artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact( ref: str_repeat( 'a', 40 ) );
-$journal  = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-$target   = new RAN_WP_Branch_Updater_RunnerFixtureTarget();
-$bound    = \RAN\WPBranchUpdater\V1\Runtime\BranchUpdater::for_admitted_attempt( $historical, $journal, new RAN_WP_Branch_Updater_RunnerFixtureArchives( $artifact ), $target, new RAN_WP_Branch_Updater_RunnerFixtureExecutor(), new RAN_WP_Branch_Updater_RunnerFixtureLock() );
-$assert( 'deployed' === $bound->deploy() && 1 === $artifact->cleanup_calls, 'admitted direct deployable attempt preserves historical selection' );
-
-$journal  = new RAN_WP_Branch_Updater_RunnerFixtureJournal( new BranchDeploymentJournalFailure( 'record unavailable' ) );
-$artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
-try {
-	$runner( $journal, $artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureLock() )->run( $deployment );
-	$assert( false, 'journal record failure must escape' );
-// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Reaching this catch proves the expected rejection; no mutation is needed.
-} catch ( BranchDeploymentJournalFailure ) { // Expected rejection is the assertion; execution continues only for this exception.
-}
-$assert( 1 === $artifact->cleanup_calls, 'journal record failure cleans the prepared artifact' );
-$assert( 0 === $journal->finish_calls, 'journal record failure never finishes the attempt' );
-
-$journal  = new RAN_WP_Branch_Updater_RunnerFixtureJournal( null, new BranchDeploymentJournalFailure( 'fence unavailable' ) );
-$artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact( new \RuntimeException( 'cleanup unavailable' ) );
-try {
-	$runner( $journal, $artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureLock() )->run( $deployment );
-	$assert( false, 'journal fence failure must escape' );
-// phpcs:ignore Generic.CodeAnalysis.EmptyStatement.DetectedCatch -- Reaching this catch proves the expected rejection; no mutation is needed.
-} catch ( BranchDeploymentJournalFailure ) { // Expected rejection is the assertion; execution continues only for this exception.
-}
-$assert( 1 === $artifact->cleanup_calls, 'journal fence failure attempts cleanup once' );
-$assert( 0 === $journal->finish_calls, 'journal fence failure never finishes the attempt' );
-
-$journal  = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-$artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
-$outcome  = $runner( $journal, $artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureLock( new \RuntimeException( 'lock held' ) ) )->run( $deployment );
-$assert( 'lock_unavailable' === $outcome, 'generic pre-fence lock contention is lock_unavailable' );
-$assert( 1 === $journal->finish_calls, 'lock contention records its terminal outcome' );
-
-$journal  = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-$artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
-$outcome  = $runner( $journal, $artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget( new \RuntimeException( 'policy unavailable' ) ), new RAN_WP_Branch_Updater_RunnerFixtureLock() )->run( $deployment );
-$assert( 'policy_blocked' === $outcome, 'generic pre-lock policy failure is policy_blocked' );
-$assert( 1 === $journal->finish_calls, 'policy failure records its terminal outcome' );
-
-$journal             = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-$artifact            = new RAN_WP_Branch_Updater_RunnerFixtureArtifact( new \RuntimeException( 'cleanup unavailable' ) );
-$cleanup_lock_runner = $runner( $journal, $artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureLock( new \RuntimeException( 'lock held' ) ) );
-$outcome             = $cleanup_lock_runner->run( $deployment );
-$cleanup_lock_reason = $cleanup_lock_runner->last_reason();
-$assert( 'lock_unavailable' === $outcome, 'primary lock failure wins when archive cleanup also fails' );
-$assert( null !== $cleanup_lock_reason && FailureReason::CLEANUP_ALSO_FAILED === $cleanup_lock_reason->reason && $cleanup_lock_reason->cleanup_failed, 'cleanup failure beside plain lock failure records cleanup_also_failed' );
-$assert( 1 === $artifact->cleanup_calls, 'cleanup failure is attempted once' );
-$assert( 1 === $journal->finish_calls, 'cleanup failure records its terminal outcome' );
-
-$deployed_cleanup_journal  = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-$deployed_cleanup_artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact( new \RuntimeException( 'cleanup unavailable' ) );
-$deployed_cleanup_runner   = $runner( $deployed_cleanup_journal, $deployed_cleanup_artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget(), new RAN_WP_Branch_Updater_RunnerFixtureLock() );
-$deployed_cleanup_outcome  = $deployed_cleanup_runner->run( $deployment );
-$deployed_cleanup_reason   = $deployed_cleanup_runner->last_reason();
-$assert( 'deployed' === $deployed_cleanup_outcome && 1 === $deployed_cleanup_artifact->cleanup_calls && 1 === $deployed_cleanup_journal->finish_calls, 'verified deployment stays deployed when only archive cleanup fails' );
-$assert( null !== $deployed_cleanup_reason && FailureReason::CLEANUP_ALSO_FAILED === $deployed_cleanup_reason->reason && $deployed_cleanup_reason->cleanup_failed, 'post-deploy cleanup failure records cleanup_also_failed on last_reason' );
-
-$journal  = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-$artifact = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
-$install  = new BranchDeploymentDeclaration( 'focused-install', 'plugin', 'demo', 'acme/demo', 'fixture-1', 'main', 'abc123', 'install', 'demo', 'demo/demo.php' );
-$outcome  = $runner( $journal, $artifact, new RAN_WP_Branch_Updater_RunnerFixtureTarget( null, true ), new RAN_WP_Branch_Updater_RunnerFixtureLock() )->run( $install );
-$assert( 'activation_state_changed' === $outcome, 'an install unexpectedly activated by WordPress cannot succeed' );
-
-// Issue #149: Remote head verification runs before acquiring auto_updater.lock and cleans up without locking on failure.
-/** @var \ArrayObject<int,string> $order_trace */
-$order_trace = new \ArrayObject();
-$order_art   = new RAN_WP_Branch_Updater_RunnerFixtureArtifact();
-$order_arch  = new RAN_WP_Branch_Updater_RunnerFixtureArchives( $order_art, null, $order_trace );
-$order_lock  = new RAN_WP_Branch_Updater_RunnerFixtureLock( null, $order_trace );
-$order_out   = ( new AdmittedBranchRunner(
-	new RAN_WP_Branch_Updater_RunnerFixtureJournal(),
-	$order_arch,
-	new RAN_WP_Branch_Updater_RunnerFixtureTarget(),
-	new RAN_WP_Branch_Updater_RunnerFixtureExecutor(),
-	$order_lock
-) )->run( $deployment );
-$assert(
-	'deployed' === $order_out
-		&& array( 'prepare', 'verify_current_head', 'lock.enter', 'lock.exit' ) === $order_trace->getArrayCopy()
-		&& 1 === $order_arch->verify_calls
-		&& 1 === $order_lock->calls
-		&& 1 === $order_art->cleanup_calls,
-	'verify_current_head must execute before acquiring the mutation lock'
-);
-
-foreach ( array(
-	'generic head failure' => array( new \RuntimeException( 'provider timeout' ), null, 'provider_failed', false ),
-	'stale head stage'     => array( new AdmittedBranchStageFailure( 'stale_event' ), null, 'stale_event', false ),
-	'head + cleanup fail'  => array( new AdmittedBranchStageFailure( 'stale_event' ), new \RuntimeException( 'cleanup failed' ), 'stale_event', true ),
-) as $head_label => [$head_failure, $cleanup_failure, $expected_outcome, $expected_cleanup_failed] ) {
-	$head_journal = new RAN_WP_Branch_Updater_RunnerFixtureJournal();
-	$head_art     = new RAN_WP_Branch_Updater_RunnerFixtureArtifact( $cleanup_failure );
-	$head_arch    = new RAN_WP_Branch_Updater_RunnerFixtureArchives( $head_art, $head_failure );
-	$head_lock    = new RAN_WP_Branch_Updater_RunnerFixtureLock();
-	$head_runner  = new AdmittedBranchRunner(
-		$head_journal,
-		$head_arch,
-		new RAN_WP_Branch_Updater_RunnerFixtureTarget(),
-		new RAN_WP_Branch_Updater_RunnerFixtureExecutor(),
-		$head_lock
-	);
-	$head_outcome = $head_runner->run( $deployment );
-	$assert(
-		$expected_outcome === $head_outcome
-			&& 1 === $head_arch->verify_calls
-			&& 0 === $head_lock->calls
-			&& 1 === $head_art->cleanup_calls
-			&& 1 === $head_journal->finish_calls,
-		$head_label . ': pre-lock head failure must clean up and finish without acquiring the lock'
-	);
-	if ( $expected_cleanup_failed ) {
-		$head_reason = $head_runner->last_reason();
-		$assert(
-			null !== $head_reason
-				&& $head_reason->cleanup_failed
-				&& FailureReason::CLEANUP_ALSO_FAILED === $head_reason->reason,
-			$head_label . ': pre-lock head failure with failing cleanup keeps primary outcome and flags cleanup_failed'
+			'identifier' => 'demo/demo.php',
+			'version'    => 'installed' === $phase ? '1.2.3' : '1.0.0',
+			'active'     => false,
 		);
 	}
+
+	public function assert_mutation_allowed(): void {
+		if ( isset( $this->o['policy_failure'] ) && $this->o['policy_failure'] instanceof Throwable ) {
+			throw $this->o['policy_failure'];
+		}
+	}
+
+	public function adopt_managed( string $identifier ): bool {
+		unset( $identifier );
+		return (bool) ( $this->o['adopt'] ?? true );
+	}
+
+	public function with_lock( callable $operation ): mixed {
+		++$this->lock_calls;
+		if ( isset( $this->o['before_lock'] ) && is_callable( $this->o['before_lock'] ) ) {
+			( $this->o['before_lock'] )();
+		}
+		if ( isset( $this->o['lock_failure'] ) && $this->o['lock_failure'] instanceof Throwable ) {
+			throw $this->o['lock_failure'];
+		}
+		return $operation();
+	}
+
+	public function record_resolved_ref( string $ref ): void {
+		unset( $ref );
+		if ( isset( $this->o['record_failure'] ) && $this->o['record_failure'] instanceof Throwable ) {
+			throw $this->o['record_failure'];
+		}
+	}
+
+	public function mark_mutation_started(): void {
+		++$this->fence_calls;
+		if ( isset( $this->o['fence_failure'] ) && $this->o['fence_failure'] instanceof Throwable ) {
+			throw $this->o['fence_failure'];
+		}
+	}
+
+	public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+		++$this->finish_calls;
+		$this->outcome        = $outcome;
+		$this->reason         = $reason;
+		$this->detail         = $detail;
+		$this->cleanup_failed = $cleanup_failed;
+		if ( isset( $this->o['finish_failure'] ) && $this->o['finish_failure'] instanceof Throwable ) {
+			throw $this->o['finish_failure'];
+		}
+	}
 }
 
+$assert = static function ( bool $actual, string $message ): void {
+	if ( ! $actual ) {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML; preserve the actual failing fixture detail.
+		throw new RuntimeException( 'FAIL: ' . $message );
+	}
+};
 
-echo "PASS admitted branch runner fault-injection contracts\n";
+$root = __DIR__ . '/build/runner-faults-' . bin2hex( random_bytes( 4 ) );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated fixture directory.
+mkdir( $root . '/custody', 0700, true );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugins directory.
+mkdir( $root . '/plugins', 0700, true );
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_PLUGIN_DIR.
+define( 'WP_PLUGIN_DIR', $root . '/plugins' );
+
+$make_zip = static function ( string $name, array $entries ) use ( $root ): string {
+	$path = $root . '/' . $name . '.zip';
+	$zip  = new ZipArchive();
+	$zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+	foreach ( $entries as $entry => $content ) {
+		$zip->addFromString( $entry, $content );
+	}
+	$zip->close();
+	return $path;
+};
+
+$plugin_zip        = $make_zip( 'plugin', array( 'repository/demo/demo.php' => "<?php\n/*\nPlugin Name: Demo\nVersion: 1.2.3\n*/\n" ) );
+$missing_child_zip = $make_zip( 'child-missing', array( 'repository/demo/style.css' => "/*\nTheme Name: Child\nVersion: 1.2.3\nTemplate: missing-parent\n*/\n" ) );
+$newer_php_zip     = $make_zip( 'newer-php', array( 'repository/demo/demo.php' => "<?php\n/*\nPlugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 99.4\n*/\n" ) );
+$newer_wp_zip      = $make_zip( 'newer-wp', array( 'repository/demo/demo.php' => "<?php\n/*\nPlugin Name: Demo\nVersion: 1.2.3\nRequires at least: 99.1\n*/\n" ) );
+
+$acquire_zip = static fn( string $fixture, BranchTarget $t ): Closure => static fn (): PreparedArchive => PreparedArchive::download_and_validate(
+	'abc123',
+	static function ( string $dest, int $max ) use ( $fixture ): void {
+		unset( $max );
+		copy( $fixture, $dest );
+	},
+	$t,
+	$root . '/custody'
+);
+
+$executor = new WordPressCorePackageExecutor(
+	static function ( string $action, string $type, string $archive_path, ?object $offer ): mixed {
+		unset( $offer );
+		++RAN_WP_Branch_Updater_RunnerHooks::$executes;
+		$extra = array(
+			'type'   => $type,
+			'action' => $action,
+		);
+		if ( 'update' === $action ) {
+			$extra[ $type ] = 'plugin' === $type ? 'demo/demo.php' : 'demo';
+		}
+		$pre = RAN_WP_Branch_Updater_RunnerHooks::$filters['upgrader_pre_download'] ?? null;
+		if ( is_callable( $pre ) ) {
+			$pre( false, $archive_path, null, $extra );
+		}
+		$complete = RAN_WP_Branch_Updater_RunnerHooks::$actions['upgrader_process_complete'] ?? null;
+		if ( is_callable( $complete ) ) {
+			$complete( new stdClass(), $extra );
+		}
+		return true;
+	}
+);
+$runner   = new BranchDeploymentRunner( $executor, $root . '/.maintenance', static fn ( BranchTarget $t ): string => $root . '/plugins/' . $t->slug );
+
+// 1. Pre-lock child-theme preflight proof (Bug #1 fix): missing parent theme fails BEFORE with_lock() and mark_mutation_started().
+$child_target                                = new BranchTarget( 'theme', 'demo', 'install', 'demo' );
+$child_host                                  = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $missing_child_zip, $child_target ),
+	array(
+		'pre_lock' => null,
+		'locked'   => null,
+	)
+);
+RAN_WP_Branch_Updater_RunnerHooks::$executes = 0;
+$child_out                                   = $runner->run( $child_target, $child_host );
+$assert(
+	Outcome::PREFLIGHT_FAILED === $child_out
+		&& Outcome::PREFLIGHT_FAILED === $child_host->outcome
+		&& FailureReason::CORE_INVALID_REQUEST === $child_host->reason
+		&& 'theme_parent_missing' === $child_host->detail
+		&& 0 === $child_host->lock_calls
+		&& 0 === $child_host->fence_calls
+		&& 0 === RAN_WP_Branch_Updater_RunnerHooks::executes()
+		&& array() === glob( $root . '/custody/*' ),
+	'missing child-theme parent must fail pre-lock before with_lock(), mark_mutation_started(), or Core execution, and clean up'
+);
+
+// 2. #2099 detail preservation proof: REQUIRES_NEWER_PHP and REQUIRES_NEWER_WP propagate screened version strings through BranchFailure and BranchHost::finish().
+// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wp_version global.
+$GLOBALS['wp_version'] = '6.8';
+$plugin_target         = new BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php' );
+foreach ( array(
+	array( $newer_php_zip, FailureReason::REQUIRES_NEWER_PHP, '99.4' ),
+	array( $newer_wp_zip, FailureReason::REQUIRES_NEWER_WP, '99.1' ),
+) as [$compat_zip, $expected_reason, $expected_version_detail] ) {
+	$compat_host = new RAN_WP_Branch_Updater_RunnerHost(
+		static function () use ( $compat_zip, $plugin_target, $root ): PreparedArchive {
+			try {
+				return PreparedArchive::download_and_validate(
+					'abc123',
+					static function ( string $dest, int $max ) use ( $compat_zip ): void {
+						unset( $max );
+						copy( $compat_zip, $dest );
+					},
+					$plugin_target,
+					$root . '/custody'
+				);
+			} catch ( BranchFailure $failure ) {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Re-wraps typed BranchFailure enum/screened detail for host_outcome proof.
+				throw BranchFailure::host_outcome( 'archive_integrity_failed', $failure->reason, $failure->detail, $failure );
+			}
+		}
+	);
+	$compat_out  = $runner->run( $plugin_target, $compat_host );
+	$assert(
+		Outcome::ARCHIVE_INTEGRITY_FAILED === $compat_out
+			&& $expected_reason === $compat_host->reason
+			&& $expected_version_detail === $compat_host->detail
+			&& 0 === $compat_host->lock_calls
+			&& 0 === $compat_host->fence_calls,
+		'#2099 detail preservation must propagate ' . $expected_reason->value . ':' . $expected_version_detail . ' to BranchHost::finish()'
+	);
+}
+
+// 3. Pre-fence host_outcome pass-through (string preserved for host-owned outcomes, Outcome enum for runner-owned; post-fence throws settle as INTERRUPTED).
+foreach ( array( 'already_managed', 'deployment_file_mods_disabled', 'policy_forced_off', 'branch_selection_changed' ) as $host_code ) {
+	$h   = new RAN_WP_Branch_Updater_RunnerHost(
+		$acquire_zip( $plugin_zip, $plugin_target ),
+		array( 'policy_failure' => BranchFailure::host_outcome( $host_code ) )
+	);
+	$out = $runner->run( $plugin_target, $h );
+	$assert( $host_code === $out && $host_code === $h->outcome && 1 === $h->finish_calls && 0 === $h->lock_calls, 'pre-fence host outcome passes through as string: ' . $host_code );
+}
+
+$post_fence_runner = new BranchDeploymentRunner(
+	new WordPressCorePackageExecutor( static fn (): never => throw new RuntimeException( 'boom' ) ),
+	$root . '/.maintenance',
+	static fn ( BranchTarget $t ): string => $root . '/plugins/' . $t->slug
+);
+$post_fence_host   = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array( 'read_installed_failure' => BranchFailure::host_outcome( 'already_managed' ) )
+);
+$post_fence_out    = $runner->run( $plugin_target, $post_fence_host );
+$assert( Outcome::INTERRUPTED === $post_fence_out && 1 === $post_fence_host->fence_calls, 'post-fence host_outcome throw still settles unconditionally as Outcome::INTERRUPTED' );
+
+// 4. read_target('restored') non-ambiguous throw maps to RESTORATION_UNCERTAIN + BASELINE_UNREADABLE (while ambiguous throw escapes).
+$refuse_runner       = new BranchDeploymentRunner(
+	new WordPressCorePackageExecutor( static fn (): bool => false ),
+	$root . '/.maintenance',
+	static fn ( BranchTarget $t ): string => $root . '/plugins/' . $t->slug
+);
+$restored_throw_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array( 'read_restored_failure' => new RuntimeException( 'temporary facts read error' ) )
+);
+$restored_throw_out  = $refuse_runner->run( $plugin_target, $restored_throw_host );
+$assert(
+	Outcome::RESTORATION_UNCERTAIN === $restored_throw_out
+		&& FailureReason::BASELINE_UNREADABLE === $restored_throw_host->reason,
+	'non-ambiguous throw in read_target(restored) maps to RESTORATION_UNCERTAIN + BASELINE_UNREADABLE'
+);
+
+$restored_ambig_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array( 'read_restored_failure' => BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN ) )
+);
+$caught_ambig        = null;
+try {
+	$refuse_runner->run( $plugin_target, $restored_ambig_host );
+} catch ( BranchFailure $e ) {
+	$caught_ambig = $e;
+}
+$assert(
+	$caught_ambig instanceof BranchFailure && $caught_ambig->ambiguous && FailureReason::DURABILITY_UNCERTAIN === $caught_ambig->reason && 0 === $restored_ambig_host->finish_calls,
+	'ambiguous throw in read_target(restored) escapes without calling finish()'
+);
+
+// 5. Ambiguous failure escapes AND preserves cleanup_failed=true via with_cleanup_failed() when staged file was tampered/cannot clean.
+$tamper_ambig_host     = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array(
+		'lock_failure' => BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'db down' ),
+	)
+);
+$tamper_ambig_host_ref = $tamper_ambig_host;
+$tamper_ambig_host     = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array(
+		'before_lock'  => static function () use ( &$tamper_ambig_host_ref ): void {
+			if ( null !== $tamper_ambig_host_ref->last_archive ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper staged archive so cleanup fails beside ambiguous lock failure.
+				file_put_contents( $tamper_ambig_host_ref->last_archive->get_path(), 'tampered' );
+			}
+		},
+		'lock_failure' => BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'db down' ),
+	)
+);
+$tamper_ambig_host_ref = $tamper_ambig_host;
+$escaped_ambig         = null;
+try {
+	$runner->run( $plugin_target, $tamper_ambig_host );
+} catch ( BranchFailure $e ) {
+	$escaped_ambig = $e;
+}
+$assert(
+	$escaped_ambig instanceof BranchFailure
+		&& $escaped_ambig->ambiguous
+		&& FailureReason::LOCK_STORAGE === $escaped_ambig->reason
+		&& $escaped_ambig->cleanup_failed
+		&& 0 === $tamper_ambig_host->finish_calls,
+	'ambiguous lock failure preserves cleanup_failed=true via with_cleanup_failed() without calling finish()'
+);
+// Clean up the tampered leftover file from the test above.
+// phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Empty glob fallback for test cleanup.
+foreach ( glob( $root . '/custody/*' ) ?: array() as $leftover ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove tampered test file.
+	unlink( $leftover );
+}
+
+// 6. Pre-lock head verification runs before lock and cleans up without locking on failure.
+$head_fail_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array( 'head_failure' => BranchFailure::host_outcome( 'stale_event' ) )
+);
+$head_fail_out  = $runner->run( $plugin_target, $head_fail_host );
+$assert( 'stale_event' === $head_fail_out && 1 === $head_fail_host->verify_calls && 0 === $head_fail_host->lock_calls && array() === glob( $root . '/custody/*' ), 'pre-lock head failure cleans up without acquiring lock' );
+
+// 7. Generic lock contention maps to Outcome::LOCK_UNAVAILABLE and records terminal outcome.
+$lock_fail_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array( 'lock_failure' => new BranchFailure( 'held', FailureReason::LOCK_HELD ) )
+);
+$lock_fail_out  = $runner->run( $plugin_target, $lock_fail_host );
+$assert( Outcome::LOCK_UNAVAILABLE === $lock_fail_out && FailureReason::LOCK_HELD === $lock_fail_host->reason && 1 === $lock_fail_host->finish_calls, 'lock contention settles as Outcome::LOCK_UNAVAILABLE with LOCK_HELD' );
+
+// Cleanup temporary fixtures.
+foreach ( array( $plugin_zip, $missing_child_zip, $newer_php_zip, $newer_wp_zip ) as $fixture_zip ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up fixture ZIP.
+	unlink( $fixture_zip );
+}
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up custody directory.
+rmdir( $root . '/custody' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up plugins directory.
+rmdir( $root . '/plugins' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up fixture root.
+rmdir( $root );
+
+echo "PASS 1.0 runner fault-injection, pre-lock child-theme preflight, #2099 detail, and ambiguous cleanup proofs\n";

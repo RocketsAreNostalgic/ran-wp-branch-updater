@@ -15,7 +15,7 @@ plugins and themes, and leaves them there so you can look at them.
 
 You need:
 
-- an ordinary WordPress site, not multisite, on PHP 8.2 or newer
+- an ordinary WordPress site, not multisite, on PHP 8.3 or newer
 - a fresh site and database for every run
 - a folder outside this repository, or our other checks will pick up WordPress's files
 - exactly `http://localhost` as the site's address, with no port
@@ -47,6 +47,7 @@ With plugins and themes, it checks that:
 
 - installing, updating, and rolling back to a chosen commit put the right files in place
 - an older branch version isn't installed by accident
+- a child theme with a missing parent fails in pre-lock preflight before locking or mutation
 - a package in a subfolder is found
 - an install stops, and isn't reported as a success, if another plugin blocks the download
 - we don't report success if WordPress says a different update finished at the same time

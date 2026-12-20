@@ -7,37 +7,31 @@ $root          = dirname( __DIR__ );
 $method_code   = 'RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase';
 $variable_code = 'WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase';
 $cases         = array(
-	array( 'src/Archive/PreparedArchive.php', 'final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchArtifact {', 'final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchArtifact { public function silence_probe(): void { @strlen( "probe" ); }', 'WordPress.PHP.NoSilencedErrors.Discouraged' ),
+	array( 'src/Archive/PreparedArchive.php', 'final class PreparedArchive implements PreparedPackageArtifact {', 'final class PreparedArchive implements PreparedPackageArtifact { public function silence_probe(): void { @strlen( "probe" ); }', 'WordPress.PHP.NoSilencedErrors.Discouraged' ),
 
 	array( 'src/Archive/ArchiveValidator.php', 'final class ArchiveValidator {', 'final class ArchiveValidator { public function native_operation_probe(): void { json_encode( array() ); }', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode' ),
-	array( 'src/Archive/PreparedArchive.php', 'final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchArtifact {', 'final class PreparedArchive implements PreparedPackageArtifact, AdmittedBranchArtifact { public function native_operation_probe(): void { json_encode( array() ); }', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode' ),
-	array( 'src/Runtime/AdmittedBranchRunner.php', 'final class AdmittedBranchRunner {', 'final class AdmittedBranchRunner { public function native_operation_probe(): void { json_encode( array() ); }', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode' ),
-	array( 'src/Contract/AdmittedAttemptJournal.php', 'function record_resolved_ref(', 'function recordResolvedRef(', $method_code ),
-	array( 'src/Runtime/AdmittedBranchRunner.php', 'function is_consumed(', 'function isConsumed(', $method_code ),
-	array( 'src/Runtime/AdmittedBranchRunner.php', '$cleanup_failure', '$cleanupFailure', $variable_code ),
-	array( 'src/Runtime/AdmittedBranchRunner.php', 'null !== $deployment->selected_commit', '$deployment->selected_commit !== null', 'WordPress.PHP.YodaConditions.NotYoda' ),
-	array( 'src/Contract/AdmittedTargetFacts.php', 'function frozen_target(', 'function frozenTarget(', $method_code ),
+	array( 'src/Archive/PreparedArchive.php', 'final class PreparedArchive implements PreparedPackageArtifact {', 'final class PreparedArchive implements PreparedPackageArtifact { public function native_operation_probe(): void { json_encode( array() ); }', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode' ),
+	array( 'src/Runtime/BranchDeploymentRunner.php', 'final class BranchDeploymentRunner {', 'final class BranchDeploymentRunner { public function native_operation_probe(): void { json_encode( array() ); }', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode' ),
+	array( 'src/Contract/BranchHost.php', 'function record_resolved_ref(', 'function recordResolvedRef(', $method_code ),
+	array( 'src/Contract/BranchHost.php', 'function read_target(', 'function readTarget(', $method_code ),
+	array( 'src/Runtime/BranchDeploymentRunner.php', '$cleanup_failure', '$cleanupFailure', $variable_code ),
+	array( 'src/Runtime/BranchDeploymentRunner.php', 'null !== $target->selected_commit', '$target->selected_commit !== null', 'WordPress.PHP.YodaConditions.NotYoda' ),
 	array( 'src/Archive/PreparedArchive.php', 'function download_and_validate(', 'function downloadAndValidate(', $method_code ),
-	array( 'src/Runtime/BranchUpdater.php', 'function for_admitted_attempt(', 'function forAdmittedAttempt(', $method_code ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'function update_plugin(', 'function updatePlugin(', $method_code ),
-	array( 'src/Runtime/BranchDeploymentDeclaration.php', '$attempt_id', '$attemptId', $variable_code ),
-	array( 'src/Archive/ArchiveOffer.php', '$verify_head', '$verifyHead', $variable_code ),
-	array( 'src/Runtime/BranchDeployment.php', '$started', '$hasStarted', $variable_code ),
-	array( 'src/Runtime/AdmittedBranchRunner.php', '->outcome_code', '->outcomeCode', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
+	array( 'src/Runtime/BranchTarget.php', '$package_type', '$packageType', $variable_code ),
+	array( 'src/Runtime/BranchFailure.php', 'function host_outcome(', 'function hostOutcome(', $method_code ),
+	array( 'src/Runtime/BranchDeploymentRunner.php', '->cleanup_failed', '->cleanupFailed', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
 	array( 'src/Archive/ArchiveValidator.php', 'phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'external-contract WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'external-contract WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
 	array( 'src/WordPress/WordPressUpdaterLock.php', 'phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'reviewed-exception WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped' ),
 	array( 'src/Archive/ArchiveValidator.php', 'phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'reviewed-exception WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped' ),
 	array( 'src/Archive/PreparedArchive.php', 'phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'reviewed-exception WordPress.Security.EscapeOutput.ExceptionNotEscaped', 'WordPress.Security.EscapeOutput.ExceptionNotEscaped' ),
-	array( 'src/Archive/PreparedArchive.php', '1 !== $s[\'nlink\']', '$s[\'nlink\'] !== 1', 'WordPress.PHP.YodaConditions.NotYoda' ),
-
+	array( 'src/Archive/PreparedArchive.php', '1 !== $stat[\'nlink\']', '$stat[\'nlink\'] !== 1', 'WordPress.PHP.YodaConditions.NotYoda' ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed', 'reviewed-exception Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed', 'Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed' ),
-	array( 'src/Runtime/AdmittedBranchStageFailure.php', 'phpcs:ignore Generic.CodeAnalysis.UselessOverridingMethod.Found', 'reviewed-exception Generic.CodeAnalysis.UselessOverridingMethod.Found', 'Generic.CodeAnalysis.UselessOverridingMethod.Found' ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', '$parent_path', '$parent', 'Universal.NamingConventions.NoReservedKeywordParameterNames.parentFound' ),
-
 	array( 'src/Archive/ArchiveValidator.php', 'function verify_entry_contents(', 'function verifyEntryContents(', $method_code ),
-	array( 'src/Runtime/CorePackageExecutionResult.php', 'function is_successful(', 'function isSuccessful(', $method_code ),
-	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'function execute_install(', 'function executeInstall(', $method_code ),
+	array( 'src/WordPress/CorePackageExecutionResult.php', 'function is_successful(', 'function isSuccessful(', $method_code ),
+	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'function execute_operation(', 'function executeOperation(', $method_code ),
 	array( 'src/WordPress/WordPressUpdaterLock.php', 'function contention_failure(', 'function contentionFailure(', $method_code ),
 );
 
@@ -204,7 +198,7 @@ function ran_wp_branch_updater_has_unreviewed_arguments( string $source, bool $s
 		return true;
 	}
 	$config = $configurations->item( 0 );
-	if ( ! $config instanceof DOMElement || 'testVersion' !== $config->getAttribute( 'name' ) || '8.2-' !== $config->getAttribute( 'value' ) || 2 !== $config->attributes->length ) {
+	if ( ! $config instanceof DOMElement || 'testVersion' !== $config->getAttribute( 'name' ) || '8.3-' !== $config->getAttribute( 'value' ) || 2 !== $config->attributes->length ) {
 		return true;
 	}
 	$exclusions      = array();
@@ -248,19 +242,19 @@ foreach ( array(
 	}
 	$profiles[ $ruleset ] = $profile;
 }
-// Both the WordPress and standalone profiles must retain the actual PHP 8.2 diagnostic.
+// Both the WordPress and standalone profiles must retain the actual PHP 8.3 diagnostic.
 foreach ( $profiles as $ruleset => $profile ) {
-	[, $floor_report]  = ran_wp_branch_updater_naming_report( $root, 'tests/FloorProbe.php', '<?php json_validate( "{}" );', $ruleset, array( '--sniffs=PHPCompatibility.FunctionUse.NewFunctions' ) );
-	[, $raised_report] = ran_wp_branch_updater_naming_report( $root, 'tests/FloorProbe.php', '<?php json_validate( "{}" );', $ruleset, array( '--sniffs=PHPCompatibility.FunctionUse.NewFunctions', '--runtime-set', 'testVersion', '8.3-' ) );
+	[, $floor_report]  = ran_wp_branch_updater_naming_report( $root, 'tests/FloorProbe.php', '<?php mb_trim( "x" );', $ruleset, array( '--sniffs=PHPCompatibility.FunctionUse.NewFunctions' ) );
+	[, $raised_report] = ran_wp_branch_updater_naming_report( $root, 'tests/FloorProbe.php', '<?php mb_trim( "x" );', $ruleset, array( '--sniffs=PHPCompatibility.FunctionUse.NewFunctions', '--runtime-set', 'testVersion', '8.4-' ) );
 	if ( 0 !== $raised_report['totals']['errors'] || 1 !== $floor_report['totals']['errors'] ) {
-		throw new RuntimeException( 'PHP 8.3 JSON validation must remain incompatible with the supported PHP 8.2 floor.' );
+		throw new RuntimeException( 'PHP 8.4 mb_trim must remain incompatible with the supported PHP 8.3 floor.' );
 	}
-	foreach ( array( '8.3-', '', '8.2-" phpcs-only="true' ) as $target ) {
-		if ( ! ran_wp_branch_updater_has_unreviewed_arguments( str_replace( 'value="8.2-"', 'value="' . $target . '"', $profile ), '.phpcs-cli-compat.xml' === $ruleset ) ) {
+	foreach ( array( '8.4-', '', '8.3-" phpcs-only="true' ) as $target ) {
+		if ( ! ran_wp_branch_updater_has_unreviewed_arguments( str_replace( 'value="8.3-"', 'value="' . $target . '"', $profile ), '.phpcs-cli-compat.xml' === $ruleset ) ) {
 			throw new RuntimeException( 'Changed compatibility target escaped the profile guard.' );
 		}
 	}
-	if ( ! ran_wp_branch_updater_has_unreviewed_arguments( str_replace( '</ruleset>', '<config name="testVersion" value="8.3-"/></ruleset>', $profile ), '.phpcs-cli-compat.xml' === $ruleset ) ) {
+	if ( ! ran_wp_branch_updater_has_unreviewed_arguments( str_replace( '</ruleset>', '<config name="testVersion" value="8.4-"/></ruleset>', $profile ), '.phpcs-cli-compat.xml' === $ruleset ) ) {
 		throw new RuntimeException( 'Duplicate compatibility target escaped the profile guard.' );
 	}
 }
