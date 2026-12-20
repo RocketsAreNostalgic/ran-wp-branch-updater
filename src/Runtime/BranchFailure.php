@@ -60,7 +60,7 @@ final class BranchFailure extends RuntimeException {
 	 *
 	 * Any ambiguous failure in the bounded chain takes precedence over non-ambiguous
 	 * outer wrappers (preserving outer-over-inner ambiguous precedence); non-ambiguous
-	 * chains prefer a primary reason over secondary CLEANUP_ALSO_FAILED wrappers.
+	 * chains prefer a primary reason or outcome over secondary CLEANUP_ALSO_FAILED wrappers.
 	 */
 	public static function find( Throwable $failure ): ?self {
 		$primary = null;
@@ -72,12 +72,10 @@ final class BranchFailure extends RuntimeException {
 			if ( $failure->ambiguous ) {
 				return $failure;
 			}
-			if ( null !== $failure->reason ) {
-				if ( FailureReason::CLEANUP_ALSO_FAILED !== $failure->reason ) {
-					$primary ??= $failure;
-				} else {
-					$cleanup ??= $failure;
-				}
+			if ( null !== $failure->outcome || ( null !== $failure->reason && FailureReason::CLEANUP_ALSO_FAILED !== $failure->reason ) ) {
+				$primary ??= $failure;
+			} elseif ( FailureReason::CLEANUP_ALSO_FAILED === $failure->reason ) {
+				$cleanup ??= $failure;
 			}
 		}
 		return $primary ?? $cleanup;

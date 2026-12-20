@@ -313,8 +313,8 @@ final class BranchDeploymentRunner {
 		if ( $state['fenced'] ) {
 			return Outcome::INTERRUPTED;
 		}
-		if ( $failure instanceof BranchFailure && null !== $failure->outcome ) {
-			return $failure->outcome;
+		if ( null !== $found && null !== $found->outcome ) {
+			return $found->outcome;
 		}
 		if ( FailureReason::ARCHIVE_CUSTODY_CHANGED === $found?->reason ) {
 			return Outcome::ARCHIVE_INTEGRITY_FAILED;
@@ -327,11 +327,27 @@ final class BranchDeploymentRunner {
 		if ( null !== $state['reason'] ) {
 			return;
 		}
-		$found = BranchFailure::find( $failure );
-		if ( null !== $found ) {
-			$state['reason'] = $found->reason;
-			$state['detail'] = $found->detail;
+		$first = BranchFailure::find( $failure );
+		if ( null === $first ) {
+			return;
 		}
+		$found = $first;
+		for ( $steps = 0; $steps < 8 && null === $found->reason; ++$steps ) {
+			$previous = $found->getPrevious();
+			if ( null === $previous ) {
+				break;
+			}
+			$next = BranchFailure::find( $previous );
+			if ( null === $next || FailureReason::CLEANUP_ALSO_FAILED === $next->reason ) {
+				break;
+			}
+			$found = $next;
+		}
+		if ( null === $found->reason ) {
+			$found = $first;
+		}
+		$state['reason'] = $found->reason;
+		$state['detail'] = $found->detail;
 	}
 
 	private static function has_cleanup_failure( Throwable $failure ): bool {

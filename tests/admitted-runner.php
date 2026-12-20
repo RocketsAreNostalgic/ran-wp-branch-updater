@@ -486,6 +486,214 @@ $lock_fail_host = new RAN_WP_Branch_Updater_RunnerHost(
 $lock_fail_out  = $runner->run( $plugin_target, $lock_fail_host );
 $assert( Outcome::LOCK_UNAVAILABLE === $lock_fail_out && FailureReason::LOCK_HELD === $lock_fail_host->reason && 1 === $lock_fail_host->finish_calls, 'lock contention settles as Outcome::LOCK_UNAVAILABLE with LOCK_HELD' );
 
+// 8. Empty download classifies as ARCHIVE_DOWNLOAD_FAILED + ZIP_INVALID with clean temp removal, while identity tamper remains ARCHIVE_INTEGRITY_FAILED + ARCHIVE_CUSTODY_CHANGED.
+$empty_download_host = new RAN_WP_Branch_Updater_RunnerHost(
+	static fn (): PreparedArchive => PreparedArchive::download_and_validate(
+		'abc123',
+		static function ( string $dest, int $max ): void {
+			unset( $dest, $max );
+		},
+		$plugin_target,
+		$root . '/custody'
+	)
+);
+$empty_download_out  = $runner->run( $plugin_target, $empty_download_host );
+$assert(
+	Outcome::ARCHIVE_DOWNLOAD_FAILED === $empty_download_out
+		&& Outcome::ARCHIVE_DOWNLOAD_FAILED === $empty_download_host->outcome
+		&& FailureReason::ZIP_INVALID === $empty_download_host->reason
+		&& null === $empty_download_host->detail
+		&& ! $empty_download_host->cleanup_failed
+		&& 0 === $empty_download_host->lock_calls
+		&& 0 === $empty_download_host->fence_calls
+		&& array() === glob( $root . '/custody/*' ),
+	'empty download returns ARCHIVE_DOWNLOAD_FAILED + ZIP_INVALID and cleans up temp file cleanly'
+);
+
+$tampered_download_box = new class() {
+	public string $path = '';
+};
+$tamper_download_host  = new RAN_WP_Branch_Updater_RunnerHost(
+	static fn (): PreparedArchive => PreparedArchive::download_and_validate(
+		'abc123',
+		static function ( string $dest, int $max ) use ( $plugin_zip, $tampered_download_box ): void {
+			unset( $max );
+			$tampered_download_box->path = $dest;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate file replacement during acquisition.
+			unlink( $dest );
+			copy( $plugin_zip, $dest );
+		},
+		$plugin_target,
+		$root . '/custody'
+	)
+);
+$tamper_download_out   = $runner->run( $plugin_target, $tamper_download_host );
+$tamper_download_kept  = '' !== $tampered_download_box->path && is_file( $tampered_download_box->path );
+if ( $tamper_download_kept ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up unowned replacement file after proof.
+	unlink( $tampered_download_box->path );
+}
+$assert(
+	Outcome::ARCHIVE_INTEGRITY_FAILED === $tamper_download_out
+		&& Outcome::ARCHIVE_INTEGRITY_FAILED === $tamper_download_host->outcome
+		&& FailureReason::ARCHIVE_CUSTODY_CHANGED === $tamper_download_host->reason
+		&& 'identity' === $tamper_download_host->detail
+		&& $tamper_download_host->cleanup_failed
+		&& $tamper_download_kept
+		&& 0 === $tamper_download_host->lock_calls
+		&& 0 === $tamper_download_host->fence_calls,
+	'identity tamper during download remains ARCHIVE_INTEGRITY_FAILED + ARCHIVE_CUSTODY_CHANGED with cleanup_failed=true'
+);
+
+// 9. Reason-less host_outcome survives CLEANUP_ALSO_FAILED wrapper during $acquire, outer-over-inner precedence holds, and wrapped ambiguous still escapes.
+$wrapped_host_box  = new class() {
+	public string $path = '';
+};
+$wrapped_host      = new RAN_WP_Branch_Updater_RunnerHost(
+	static fn (): PreparedArchive => PreparedArchive::download_and_validate(
+		'abc123',
+		static function ( string $dest, int $max ) use ( $plugin_zip, $wrapped_host_box ): void {
+			unset( $max );
+			$wrapped_host_box->path = $dest;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Simulate replacement so cleanup fails around host_outcome throw.
+			unlink( $dest );
+			copy( $plugin_zip, $dest );
+			throw BranchFailure::host_outcome( 'provider_rate_limited' );
+		},
+		$plugin_target,
+		$root . '/custody'
+	)
+);
+$wrapped_host_out  = $runner->run( $plugin_target, $wrapped_host );
+$wrapped_host_kept = '' !== $wrapped_host_box->path && is_file( $wrapped_host_box->path );
+if ( $wrapped_host_kept ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up unowned replacement file after proof.
+	unlink( $wrapped_host_box->path );
+}
+$assert(
+	'provider_rate_limited' === $wrapped_host_out
+		&& 'provider_rate_limited' === $wrapped_host->outcome
+		&& FailureReason::CLEANUP_ALSO_FAILED === $wrapped_host->reason
+		&& null === $wrapped_host->detail
+		&& $wrapped_host->cleanup_failed
+		&& $wrapped_host_kept
+		&& 1 === $wrapped_host->finish_calls
+		&& 0 === $wrapped_host->lock_calls,
+	'reason-less host_outcome thrown in $acquire survives CLEANUP_ALSO_FAILED wrapper and preserves cleanup_failed=true'
+);
+
+$outer_inner_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array(
+		'policy_failure' => BranchFailure::host_outcome(
+			'outer_code',
+			null,
+			null,
+			BranchFailure::host_outcome( 'inner_code', FailureReason::ZIP_INVALID )
+		),
+	)
+);
+$outer_inner_out  = $runner->run( $plugin_target, $outer_inner_host );
+$assert(
+	'outer_code' === $outer_inner_out
+		&& 'outer_code' === $outer_inner_host->outcome
+		&& FailureReason::ZIP_INVALID === $outer_inner_host->reason
+		&& 1 === $outer_inner_host->finish_calls,
+	'outer non-ambiguous host_outcome preserves outer-over-inner outcome precedence and wrapped inner reason'
+);
+
+foreach ( array(
+	'cleanup -> host_outcome -> inner' => new BranchFailure(
+		'cleanup failed',
+		FailureReason::CLEANUP_ALSO_FAILED,
+		null,
+		null,
+		false,
+		true,
+		BranchFailure::host_outcome(
+			'outer_code',
+			null,
+			null,
+			new BranchFailure( 'bad header', FailureReason::HEADER_UNREADABLE, null, 'Plugin Name' )
+		)
+	),
+	'host_outcome -> cleanup -> inner' => BranchFailure::host_outcome(
+		'outer_code',
+		null,
+		null,
+		new BranchFailure(
+			'cleanup failed',
+			FailureReason::CLEANUP_ALSO_FAILED,
+			null,
+			null,
+			false,
+			true,
+			new BranchFailure( 'bad header', FailureReason::HEADER_UNREADABLE, null, 'Plugin Name' )
+		)
+	),
+) as $chain_label => $chained_failure ) {
+	$chain_host = new RAN_WP_Branch_Updater_RunnerHost(
+		$acquire_zip( $plugin_zip, $plugin_target ),
+		array( 'acquire_failure' => $chained_failure )
+	);
+	$chain_out  = $runner->run( $plugin_target, $chain_host );
+	$assert(
+		'outer_code' === $chain_out
+			&& 'outer_code' === $chain_host->outcome
+			&& FailureReason::HEADER_UNREADABLE === $chain_host->reason
+			&& 'Plugin Name' === $chain_host->detail
+			&& $chain_host->cleanup_failed
+			&& 1 === $chain_host->finish_calls,
+		'reason-less host_outcome preserves outer outcome, inner reason/detail, and cleanup_failed: ' . $chain_label
+	);
+}
+
+$detail_only_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array(
+		'policy_failure' => BranchFailure::host_outcome(
+			'outer_code',
+			null,
+			'http_429',
+			BranchFailure::host_outcome( 'inner_code' )
+		),
+	)
+);
+$detail_only_out  = $runner->run( $plugin_target, $detail_only_host );
+$assert(
+	'outer_code' === $detail_only_out
+		&& 'outer_code' === $detail_only_host->outcome
+		&& null === $detail_only_host->reason
+		&& 'http_429' === $detail_only_host->detail
+		&& 1 === $detail_only_host->finish_calls,
+	'reason-less host_outcome without an inner reason preserves its own detail'
+);
+
+$reasonless_ambig_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array(
+		'lock_failure' => BranchFailure::host_outcome(
+			'outer_code',
+			null,
+			null,
+			BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'wrapped db down' )
+		),
+	)
+);
+$caught_reasonless_amb = null;
+try {
+	$runner->run( $plugin_target, $reasonless_ambig_host );
+} catch ( BranchFailure $e ) {
+	$caught_reasonless_amb = $e;
+}
+$assert(
+	$caught_reasonless_amb instanceof BranchFailure
+		&& $caught_reasonless_amb->ambiguous
+		&& FailureReason::LOCK_STORAGE === $caught_reasonless_amb->reason
+		&& 0 === $reasonless_ambig_host->finish_calls,
+	'reason-less outer host_outcome wrapping ambiguous failure still escapes unflattened'
+);
+
 // Cleanup temporary fixtures.
 foreach ( array( $plugin_zip, $missing_child_zip, $newer_php_zip, $newer_wp_zip ) as $fixture_zip ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up fixture ZIP.

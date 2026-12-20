@@ -86,9 +86,8 @@ final class PreparedArchive implements PreparedPackageArtifact {
 			if ( ! is_array( $after_fstat ) || null === $written
 				|| ! self::same_handle_stat( $after_fstat, $written )
 				|| $written['dev'] !== $created['dev'] || $written['ino'] !== $created['ino']
-				|| ( 0 === $created['ino'] && ( $written['uid'] !== $created['uid'] || $written['gid'] !== $created['gid'] ) )
-				|| $written['size'] < 1 ) {
-				throw new BranchFailure( 'Archive file identity or size is invalid.', FailureReason::ARCHIVE_CUSTODY_CHANGED, null, 'identity' );
+				|| ( 0 === $created['ino'] && ( $written['uid'] !== $created['uid'] || $written['gid'] !== $created['gid'] ) ) ) {
+				throw new BranchFailure( 'Archive file identity is invalid.', FailureReason::ARCHIVE_CUSTODY_CHANGED, null, 'identity' );
 			}
 			$owned = $written;
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the verified descriptor after post-acquire descriptor-to-path identity is established.
@@ -96,6 +95,9 @@ final class PreparedArchive implements PreparedPackageArtifact {
 			$handle_open = false;
 			if ( ! $closed ) {
 				self::fail_prepare( 'Cannot create private archive file.' );
+			}
+			if ( $written['size'] < 1 ) {
+				throw new BranchFailure( 'Archive file is empty.', FailureReason::ZIP_INVALID );
 			}
 			if ( $written['size'] > $maximum_artifact_bytes ) {
 				throw new BranchFailure( 'The archive size is invalid.', FailureReason::COMPRESSED_TOO_LARGE );

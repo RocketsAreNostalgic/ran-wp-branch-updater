@@ -600,6 +600,28 @@ namespace {
 		exit( 1 );
 	}
 
+	// Zero-inode empty download throws ZIP_INVALID and cleans up cleanly without CLEANUP_ALSO_FAILED.
+	$empty_err = null;
+	try {
+		\RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate(
+			'abc123',
+			static function ( string $dest, int $max ): void {
+				unset( $dest, $max );
+			},
+			$target,
+			$dir
+		);
+	} catch ( \Throwable $e ) {
+		$empty_err = $e;
+	}
+	if ( ! $empty_err instanceof \RAN\WPBranchUpdater\V1\Runtime\BranchFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ZIP_INVALID !== $empty_err->reason
+		|| $empty_err->cleanup_failed
+		|| array() !== ( glob( $dir . '/ran-branch-*' ) ?: array() ) ) {
+		fwrite( STDERR, 'Zero-inode empty download did not throw ZIP_INVALID or did not clean up cleanly' );
+		exit( 1 );
+	}
+
 	// Zero-inode partial write throwing during $acquire cleanly unlinks without CLEANUP_ALSO_FAILED.
 	$partial_err = null;
 	try {
