@@ -58,13 +58,12 @@ final class BranchFailure extends RuntimeException {
 	/**
 	 * Find the nearest authoritative BranchFailure in an exception chain.
 	 *
-	 * Ambiguous failures preserve their own reason over $previous; non-ambiguous
-	 * chains walk past secondary CLEANUP_ALSO_FAILED wrappers.
+	 * Any ambiguous failure in the bounded chain takes precedence over non-ambiguous
+	 * outer wrappers (preserving outer-over-inner ambiguous precedence); non-ambiguous
+	 * chains prefer a primary reason over secondary CLEANUP_ALSO_FAILED wrappers.
 	 */
 	public static function find( Throwable $failure ): ?self {
-		if ( $failure instanceof self && $failure->ambiguous ) {
-			return $failure;
-		}
+		$primary = null;
 		$cleanup = null;
 		for ( $depth = 0; null !== $failure && $depth < 8; ++$depth, $failure = $failure->getPrevious() ) {
 			if ( ! $failure instanceof self ) {
@@ -75,12 +74,13 @@ final class BranchFailure extends RuntimeException {
 			}
 			if ( null !== $failure->reason ) {
 				if ( FailureReason::CLEANUP_ALSO_FAILED !== $failure->reason ) {
-					return $failure;
+					$primary ??= $failure;
+				} else {
+					$cleanup ??= $failure;
 				}
-				$cleanup ??= $failure;
 			}
 		}
-		return $cleanup;
+		return $primary ?? $cleanup;
 	}
 
 	/** Screen detail over the full raw string using the ASCII allow-list and FailureText::strict(). */

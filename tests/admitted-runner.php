@@ -330,7 +330,7 @@ $assert(
 
 $restored_ambig_host = new RAN_WP_Branch_Updater_RunnerHost(
 	$acquire_zip( $plugin_zip, $plugin_target ),
-	array( 'read_restored_failure' => BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN ) )
+	array( 'read_restored_failure' => new RuntimeException( 'wrapped read failure', 0, BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN ) ) )
 );
 $caught_ambig        = null;
 try {
@@ -340,8 +340,93 @@ try {
 }
 $assert(
 	$caught_ambig instanceof BranchFailure && $caught_ambig->ambiguous && FailureReason::DURABILITY_UNCERTAIN === $caught_ambig->reason && 0 === $restored_ambig_host->finish_calls,
-	'ambiguous throw in read_target(restored) escapes without calling finish()'
+	'wrapped ambiguous throw in read_target(restored) escapes without calling finish()'
 );
+
+// Reordered-key restored snapshot with identical values settles as UPGRADER_FAILED (field-wise comparison).
+$reordered_restored_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array(
+		'locked'   => array(
+			'identifier' => 'demo/demo.php',
+			'version'    => '1.0.0',
+			'active'     => false,
+		),
+		'restored' => array(
+			'active'     => false,
+			'version'    => '1.0.0',
+			'identifier' => 'demo/demo.php',
+		),
+	)
+);
+$reordered_out           = $refuse_runner->run( $plugin_target, $reordered_restored_host );
+$assert(
+	Outcome::UPGRADER_FAILED === $reordered_out
+		&& FailureReason::CORE_WORDPRESS_REFUSED === $reordered_restored_host->reason,
+	'reordered-key restored snapshot with identical values settles as UPGRADER_FAILED, not RESTORATION_UNCERTAIN'
+);
+
+// Wrapped ambiguous failures (host_outcome or CLEANUP_ALSO_FAILED wrapping ambiguous) escape intact and preserve cleanup_failed.
+foreach ( array(
+	'host_outcome wrapping ambiguous'        => BranchFailure::host_outcome( 'provider_failed', FailureReason::ZIP_INVALID, null, BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'wrapped db down' ) ),
+	'CLEANUP_ALSO_FAILED wrapping ambiguous' => new BranchFailure( 'cleanup failed', FailureReason::CLEANUP_ALSO_FAILED, null, null, false, true, BranchFailure::ambiguous( FailureReason::LOCK_RELEASE, 'release lost' ) ),
+) as $wrap_label => $wrapped_failure ) {
+	$wrap_host   = new RAN_WP_Branch_Updater_RunnerHost(
+		$acquire_zip( $plugin_zip, $plugin_target ),
+		array( 'lock_failure' => $wrapped_failure )
+	);
+	$caught_wrap = null;
+	try {
+		$runner->run( $plugin_target, $wrap_host );
+	} catch ( BranchFailure $e ) {
+		$caught_wrap = $e;
+	}
+	$expected_reason = 'host_outcome wrapping ambiguous' === $wrap_label ? FailureReason::LOCK_STORAGE : FailureReason::LOCK_RELEASE;
+	$assert(
+		$caught_wrap instanceof BranchFailure
+			&& $caught_wrap->ambiguous
+			&& $expected_reason === $caught_wrap->reason
+			&& ( 'CLEANUP_ALSO_FAILED wrapping ambiguous' !== $wrap_label || $caught_wrap->cleanup_failed )
+			&& 0 === $wrap_host->finish_calls,
+		'wrapped ambiguous failure escapes without flattening: ' . $wrap_label
+	);
+}
+
+// Wrapped ambiguous failure thrown by finish() preserves cleanup_failed=true when staged cleanup failed.
+$finish_ambig_box       = new class() {
+	public ?RAN_WP_Branch_Updater_RunnerHost $host = null;
+};
+$finish_ambig_host      = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array(
+		'before_lock'    => static function () use ( $finish_ambig_box ): void {
+			if ( null !== $finish_ambig_box->host && null !== $finish_ambig_box->host->last_archive ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper staged archive so cleanup fails before finish().
+				file_put_contents( $finish_ambig_box->host->last_archive->get_path(), 'tampered' );
+			}
+		},
+		'finish_failure' => new RuntimeException( 'db wrapper', 0, BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN, 'finish lost' ) ),
+	)
+);
+$finish_ambig_box->host = $finish_ambig_host;
+$caught_finish          = null;
+try {
+	$runner->run( $plugin_target, $finish_ambig_host );
+} catch ( BranchFailure $e ) {
+	$caught_finish = $e;
+}
+$assert(
+	$caught_finish instanceof BranchFailure
+		&& $caught_finish->ambiguous
+		&& FailureReason::DURABILITY_UNCERTAIN === $caught_finish->reason
+		&& $caught_finish->cleanup_failed,
+	'wrapped ambiguous failure thrown by finish() unwraps and preserves cleanup_failed=true'
+);
+// phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Empty glob fallback for test cleanup.
+foreach ( glob( $root . '/custody/*' ) ?: array() as $leftover ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove tampered test file.
+	unlink( $leftover );
+}
 
 // 5. Ambiguous failure escapes AND preserves cleanup_failed=true via with_cleanup_failed() when staged file was tampered/cannot clean.
 $tamper_ambig_host     = new RAN_WP_Branch_Updater_RunnerHost(

@@ -176,6 +176,14 @@ $cleanup_wrapper = new BranchFailure( 'cleanup', FailureReason::CLEANUP_ALSO_FAI
 $assert( BranchFailure::find( $cleanup_wrapper ) === $inner, 'non-ambiguous find walks past CLEANUP_ALSO_FAILED to primary cause' );
 $ambiguous = BranchFailure::ambiguous( FailureReason::LOCK_RELEASE, 'release failed', $inner );
 $assert( BranchFailure::find( $ambiguous ) === $ambiguous && FailureReason::LOCK_RELEASE === $ambiguous->reason, 'ambiguous failure preserves its own reason over previous' );
+$outer_ambiguous = BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN, 'outer ambiguous', $ambiguous );
+$assert( BranchFailure::find( $outer_ambiguous ) === $outer_ambiguous, 'outer ambiguous failure takes precedence over inner ambiguous failure' );
+$host_wrapping_ambig = BranchFailure::host_outcome( 'provider_failed', FailureReason::ZIP_INVALID, null, $ambiguous );
+$assert( BranchFailure::find( $host_wrapping_ambig ) === $ambiguous, 'ambiguous failure takes precedence over non-ambiguous outer host_outcome wrapper' );
+$cleanup_wrapping_ambig = new BranchFailure( 'cleanup', FailureReason::CLEANUP_ALSO_FAILED, null, null, false, true, $ambiguous );
+$assert( BranchFailure::find( $cleanup_wrapping_ambig ) === $ambiguous, 'ambiguous failure takes precedence over outer CLEANUP_ALSO_FAILED wrapper' );
+$runtime_wrapping_ambig = new RuntimeException( 'outer runtime', 0, $ambiguous );
+$assert( BranchFailure::find( $runtime_wrapping_ambig ) === $ambiguous, 'ambiguous failure is found through plain RuntimeException wrapper' );
 $with_cleanup = $ambiguous->with_cleanup_failed();
 $assert( $with_cleanup->ambiguous && $with_cleanup->cleanup_failed && FailureReason::LOCK_RELEASE === $with_cleanup->reason, 'with_cleanup_failed preserves ambiguity and reason' );
 

@@ -190,7 +190,7 @@ class WordPressCorePackageExecutor {
 			}
 			return $this->map_result( $result, $type, $action, $identifier, $completions );
 		} catch ( Throwable $failure ) {
-			if ( array() === $completions && ( null !== $custody_failure || self::is_custody_reason( $failure ) ) ) {
+			if ( array() === $completions && ( null !== $custody_failure || FailureReason::ARCHIVE_CUSTODY_CHANGED === BranchFailure::find( $failure )?->reason ) ) {
 				return self::custody_result( $custody_failure ?? $failure );
 			}
 			return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, $failure instanceof \Error ? 'php_error' : 'exception' );
@@ -260,10 +260,6 @@ class WordPressCorePackageExecutor {
 			return self::CUSTODY_DETAILS[ $found->detail ] ?? 'archive_changed';
 		}
 		return 'archive_changed';
-	}
-
-	private static function is_custody_reason( Throwable $failure ): bool {
-		return FailureReason::ARCHIVE_CUSTODY_CHANGED === BranchFailure::find( $failure )?->reason;
 	}
 
 	private function update_offer( string $type, PreparedPackageArtifact $artifact, string $slug, string $identifier, ?string $subdirectory ): object {

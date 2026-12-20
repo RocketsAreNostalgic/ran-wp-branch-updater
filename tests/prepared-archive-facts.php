@@ -568,6 +568,61 @@ namespace {
 		fwrite( STDERR, 'Zero-inode validation failure did not clean up cleanly' );
 		exit( 1 );
 	}
+
+	// Zero-inode file replacement during $acquire is rejected as identity custody failure and NOT unlinked.
+	$replaced_path = '';
+	$replace_err   = null;
+	try {
+		\RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate(
+			'abc123',
+			static function ( string $dest, int $max ) use ( $source, &$replaced_path ): void {
+				unset( $max );
+				$replaced_path = $dest;
+				\unlink( $dest );
+				copy( $source, $dest );
+			},
+			$target,
+			$dir
+		);
+	} catch ( \Throwable $e ) {
+		$replace_err = $e;
+	}
+	$replaced_kept = '' !== $replaced_path && is_file( $replaced_path );
+	if ( $replaced_kept ) {
+		\unlink( $replaced_path );
+	}
+	$replace_found = null !== $replace_err ? \RAN\WPBranchUpdater\V1\Runtime\BranchFailure::find( $replace_err ) : null;
+	if ( ! $replace_found instanceof \RAN\WPBranchUpdater\V1\Runtime\BranchFailure
+		|| \RAN\WPBranchUpdater\V1\Runtime\FailureReason::ARCHIVE_CUSTODY_CHANGED !== $replace_found->reason
+		|| 'identity' !== $replace_found->detail
+		|| ! $replaced_kept ) {
+		fwrite( STDERR, 'Zero-inode replacement during acquire was not rejected or was unlinked' );
+		exit( 1 );
+	}
+
+	// Zero-inode partial write throwing during $acquire cleanly unlinks without CLEANUP_ALSO_FAILED.
+	$partial_err = null;
+	try {
+		\RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate(
+			'abc123',
+			static function ( string $dest, int $max ): void {
+				unset( $max );
+				file_put_contents( $dest, 'partial-bytes' );
+				throw new \RuntimeException( 'partial network failure' );
+			},
+			$target,
+			$dir
+		);
+	} catch ( \Throwable $e ) {
+		$partial_err = $e;
+	}
+	if ( ! $partial_err instanceof \RuntimeException
+		|| $partial_err instanceof \RAN\WPBranchUpdater\V1\Runtime\BranchFailure
+		|| 'partial network failure' !== $partial_err->getMessage()
+		|| array() !== ( glob( $dir . '/ran-branch-*' ) ?: array() ) ) {
+		fwrite( STDERR, 'Zero-inode partial write failure did not unlink cleanly without CLEANUP_ALSO_FAILED' );
+		exit( 1 );
+	}
 	echo 'OK';
 }
 PHP,

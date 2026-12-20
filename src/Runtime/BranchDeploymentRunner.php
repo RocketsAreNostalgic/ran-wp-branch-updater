@@ -74,9 +74,10 @@ final class BranchDeploymentRunner {
 		}
 		try {
 			$host->finish( $outcome, $state['reason'], $state['detail'], $state['cleanup_failed'] );
-		} catch ( BranchFailure $terminal_failure ) {
-			if ( $terminal_failure->ambiguous && $state['cleanup_failed'] && ! $terminal_failure->cleanup_failed ) {
-				throw $terminal_failure->with_cleanup_failed();
+		} catch ( Throwable $terminal_failure ) {
+			$found = BranchFailure::find( $terminal_failure );
+			if ( null !== $found && $found->ambiguous ) {
+				throw $state['cleanup_failed'] && ! $found->cleanup_failed ? $found->with_cleanup_failed() : $found;
 			}
 			throw $terminal_failure;
 		}
@@ -202,12 +203,16 @@ final class BranchDeploymentRunner {
 		try {
 			$current = $host->read_target( 'restored' );
 		} catch ( Throwable $read_failure ) {
-			if ( $read_failure instanceof BranchFailure && $read_failure->ambiguous ) {
-				throw $read_failure;
+			$found = BranchFailure::find( $read_failure );
+			if ( null !== $found && $found->ambiguous ) {
+				throw $found;
 			}
 			$current = null;
 		}
-		if ( null === $current || $current !== $baseline ) {
+		if ( null === $current
+			|| $current['identifier'] !== $baseline['identifier']
+			|| $current['version'] !== $baseline['version']
+			|| $current['active'] !== $baseline['active'] ) {
 			$state['reason'] = null === $current ? FailureReason::BASELINE_UNREADABLE : FailureReason::BASELINE_CHANGED;
 			return Outcome::RESTORATION_UNCERTAIN;
 		}
@@ -288,11 +293,7 @@ final class BranchDeploymentRunner {
 			$artifact->cleanup();
 		} catch ( Throwable $cleanup_failure ) {
 			$state['cleanup_failed'] = true;
-			if ( null === $state['reason'] ) {
-				$found           = BranchFailure::find( $cleanup_failure );
-				$state['reason'] = $found instanceof BranchFailure && null !== $found->reason ? $found->reason : FailureReason::CLEANUP_ALSO_FAILED;
-				$state['detail'] = $found?->detail;
-			}
+			$this->capture_reason( $cleanup_failure, $state );
 		}
 	}
 
@@ -305,8 +306,9 @@ final class BranchDeploymentRunner {
 		if ( null !== $state['artifact'] && ! $state['cleanup_attempted'] ) {
 			$this->cleanup_artifact( $state['artifact'], $state );
 		}
-		if ( $failure instanceof BranchFailure && $failure->ambiguous ) {
-			throw $state['cleanup_failed'] && ! $failure->cleanup_failed ? $failure->with_cleanup_failed() : $failure;
+		$found = BranchFailure::find( $failure );
+		if ( null !== $found && $found->ambiguous ) {
+			throw $state['cleanup_failed'] && ! $found->cleanup_failed ? $found->with_cleanup_failed() : $found;
 		}
 		if ( $state['fenced'] ) {
 			return Outcome::INTERRUPTED;
@@ -314,7 +316,7 @@ final class BranchDeploymentRunner {
 		if ( $failure instanceof BranchFailure && null !== $failure->outcome ) {
 			return $failure->outcome;
 		}
-		if ( FailureReason::ARCHIVE_CUSTODY_CHANGED === BranchFailure::find( $failure )?->reason ) {
+		if ( FailureReason::ARCHIVE_CUSTODY_CHANGED === $found?->reason ) {
 			return Outcome::ARCHIVE_INTEGRITY_FAILED;
 		}
 		return $state['stage'];

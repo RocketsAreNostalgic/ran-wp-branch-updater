@@ -60,7 +60,7 @@ Pre-fence host checks (`assert_mutation_allowed()`, `read_target('pre_lock'|'loc
 | `slug` | Required | Folder name up to 191 bytes: starts with an ASCII letter or digit, uses ASCII letters, digits, dots, underscores, or hyphens, no trailing dot or Windows reserved name; case kept. |
 | `operation` | `'update'` | `'update'` or `'install'`. New installs stay inactive. |
 | `subdirectory` | `null` | Optional safe relative subfolder inside the repository. |
-| `installed_identifier` | `null` | Existing plugin `folder/file.php` (single `/`, lowercase `.php`, `<= 191` bytes, folder matching `slug`) or theme folder matching `slug`; required on updates, forbidden on installs. |
+| `installed_identifier` | `null` | Existing plugin `folder/file.php` (single `/`, lowercase `.php`, `<= 191` bytes, folder matching `slug`) or theme folder matching `slug`; required on updates; optional and unused by archive identity on installs. |
 | `expected_identifier` | `null` | Exact plugin `folder/file.php` or theme folder (same identifier guards); installs only. |
 | `selected_commit` | `null` | Lowercase 40- or 64-character hex commit SHA for pinning or rollback. |
 | `allow_downgrade` | `false` | Allows an older version only when `selected_commit` is also set (`allow_downgrade: true` with `selected_commit: null` throws `InvalidArgumentException`). |

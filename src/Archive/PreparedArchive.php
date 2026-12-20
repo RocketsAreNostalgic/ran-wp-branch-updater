@@ -66,46 +66,37 @@ final class PreparedArchive implements PreparedPackageArtifact {
 		if ( false === $handle ) {
 			self::fail_prepare( 'Cannot create private archive file.' );
 		}
-		$created = null;
+		$handle_open  = true;
+		$created      = null;
+		$owned        = null;
+		$owned_digest = null;
 		try {
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort private permissions; tolerates Windows, ACL, and setgid environments.
 			@chmod( $path, 0600 );
 			$fstat   = fstat( $handle );
 			$created = RegularFileStat::read( $path );
-			if ( ! is_array( $fstat ) || null === $created
-				|| ( $fstat['mode'] & 0170000 ) !== 0100000 || 1 !== $created['nlink'] || 0 !== $created['size']
-				|| (int) $fstat['dev'] !== $created['dev'] || (int) $fstat['ino'] !== $created['ino']
-				|| (int) $fstat['nlink'] !== $created['nlink'] || (int) $fstat['size'] !== $created['size']
-				|| ( 0 === $created['ino'] && ( (int) $fstat['uid'] !== $created['uid'] || (int) $fstat['gid'] !== $created['gid'] || (int) $fstat['mtime'] !== $created['mtime'] ) ) ) {
+			if ( ! is_array( $fstat ) || null === $created || 0 !== $created['size'] || ! self::same_handle_stat( $fstat, $created ) ) {
 				$created = null;
 				self::fail_prepare( 'Private archive identity is invalid.' );
 			}
-		} catch ( Throwable $failure ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exclusively created descriptor before identity-checked cleanup.
-			fclose( $handle );
-			if ( null !== $created ) {
-				self::cleanup_matching_file( $path, $created, null, $failure );
-			}
-			throw $failure;
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the verified descriptor once descriptor-to-path identity is established.
-		if ( ! fclose( $handle ) ) {
-			$close_error = new BranchFailure( 'Cannot create private archive file.', FailureReason::ARCHIVE_PREPARE_FAILED );
-			self::cleanup_matching_file( $path, $created, null, $close_error );
-			throw $close_error;
-		}
-		$owned        = $created;
-		$owned_digest = null;
-		try {
+			$owned = $created;
 			$acquire( $path, $maximum_artifact_bytes );
-			$written = RegularFileStat::read( $path );
-			if ( null === $written || 1 !== $written['nlink']
+			$after_fstat = fstat( $handle );
+			$written     = RegularFileStat::read( $path );
+			if ( ! is_array( $after_fstat ) || null === $written
+				|| ! self::same_handle_stat( $after_fstat, $written )
 				|| $written['dev'] !== $created['dev'] || $written['ino'] !== $created['ino']
 				|| ( 0 === $created['ino'] && ( $written['uid'] !== $created['uid'] || $written['gid'] !== $created['gid'] ) )
 				|| $written['size'] < 1 ) {
 				throw new BranchFailure( 'Archive file identity or size is invalid.', FailureReason::ARCHIVE_CUSTODY_CHANGED, null, 'identity' );
 			}
 			$owned = $written;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the verified descriptor after post-acquire descriptor-to-path identity is established.
+			$closed      = fclose( $handle );
+			$handle_open = false;
+			if ( ! $closed ) {
+				self::fail_prepare( 'Cannot create private archive file.' );
+			}
 			if ( $written['size'] > $maximum_artifact_bytes ) {
 				throw new BranchFailure( 'The archive size is invalid.', FailureReason::COMPRESSED_TOO_LARGE );
 			}
@@ -130,7 +121,22 @@ final class PreparedArchive implements PreparedPackageArtifact {
 			$archive->assert_stat_unchanged();
 			return $archive;
 		} catch ( Throwable $failure ) {
-			self::cleanup_matching_file( $path, $owned, $owned_digest, $failure );
+			if ( $handle_open ) {
+				if ( null !== $created ) {
+					$catch_fstat = fstat( $handle );
+					$current     = RegularFileStat::read( $path );
+					if ( is_array( $catch_fstat ) && null !== $current
+						&& self::same_handle_stat( $catch_fstat, $current )
+						&& $current['dev'] === $created['dev'] && $current['ino'] === $created['ino'] ) {
+						$owned = $current;
+					}
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exclusively created descriptor before identity-checked cleanup.
+				fclose( $handle );
+			}
+			if ( null !== $owned ) {
+				self::cleanup_matching_file( $path, $owned, $owned_digest, $failure );
+			}
 			throw $failure;
 		}
 	}
@@ -193,20 +199,10 @@ final class PreparedArchive implements PreparedPackageArtifact {
 
 	private static function prepare_directory( string $directory ): string {
 		clearstatcache( true, $directory );
-		if ( ( file_exists( $directory ) || is_link( $directory ) ) && ( is_link( $directory ) || ! is_dir( $directory ) ) ) {
-			self::fail_prepare( 'Archive directory is unsafe.' );
-		}
-		if ( ! is_dir( $directory ) ) {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the private staging directory; concurrent creation is rechecked below.
-			if ( ! @mkdir( $directory, 0700, true ) ) {
-				clearstatcache( true, $directory );
-				if ( is_link( $directory ) ) {
-					self::fail_prepare( 'Archive directory is unsafe.' );
-				}
-				if ( ! is_dir( $directory ) ) {
-					self::fail_prepare( 'Cannot create private archive directory.' );
-				}
-			}
+		if ( ! is_link( $directory ) && ! file_exists( $directory ) ) {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create the private staging directory; concurrent creation is rechecked via lstat below.
+			@mkdir( $directory, 0700, true );
+			clearstatcache( true, $directory );
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify directory type and ownership before best-effort chmod.
 		$pre_stat = @lstat( $directory );
@@ -271,6 +267,20 @@ final class PreparedArchive implements PreparedPackageArtifact {
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal or read failure during zero-inode cleanup verification fails closed.
 		$current_digest = @hash_file( 'sha256', $path );
 		return is_string( $current_digest ) && hash_equals( $digest, $current_digest ) && RegularFileStat::read( $path ) === $current;
+	}
+
+	/**
+	 * @param array<int|string,int> $fstat
+	 * @param FileStat              $stat
+	 */
+	private static function same_handle_stat( array $fstat, array $stat ): bool {
+		return ( $fstat['mode'] & 0170000 ) === 0100000
+			&& 1 === $stat['nlink']
+			&& $fstat['dev'] === $stat['dev']
+			&& $fstat['ino'] === $stat['ino']
+			&& $fstat['nlink'] === $stat['nlink']
+			&& $fstat['size'] === $stat['size']
+			&& ( 0 !== $stat['ino'] || ( $fstat['uid'] === $stat['uid'] && $fstat['gid'] === $stat['gid'] && $fstat['mtime'] === $stat['mtime'] ) );
 	}
 
 	/**
