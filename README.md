@@ -41,7 +41,7 @@ $result = $runner->plugin( 'example-plugin/example-plugin.php', $commit, $downlo
 ## Rules to keep when you change it
 
 - **New installs stay inactive.** The package never activates a plugin or theme, so an administrator can look at new code before it runs.
-- **Don't retry automatically when the result is uncertain.** If a deployment throws a `BranchFailure`, or ends with a code such as `interrupted` or `restoration_uncertain`, files may already have changed. Trying again could hide the damage.
+- **Don't retry automatically when the result is uncertain.** If a deployment throws an error, or ends with a code such as `interrupted` or `restoration_uncertain`, files may already have changed. Trying again could hide the damage.
 - **Protect Git checkouts.** If the target folder itself contains `.git`, `.svn`, `.hg`, or `.bzr`, the deployment always stops so it can't wipe out local work. See [Protecting version-controlled checkouts](docs/what-booster-supplies.md#protecting-version-controlled-checkouts).
 - **Keep ZIPs and attempt records private.** Store them where the web server can't serve them, so nobody can read private code or records.
 

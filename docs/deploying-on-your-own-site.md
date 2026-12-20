@@ -67,10 +67,14 @@ try {
 	exit( 1 );
 }
 
+if ( $result['cleanup_failed'] ) {
+	echo "The temporary ZIP couldn't be deleted.\n";
+}
+
 if ( Outcome::DEPLOYED !== $result['outcome'] ) {
 	$outcome = $result['outcome'] instanceof Outcome ? $result['outcome']->value : $result['outcome'];
 	$reason  = $result['reason']?->value;
-	echo 'Deployment failed: ' . $outcome . ( null !== $reason ? " ({$reason})" : '' ) . "\n";
+	echo 'Not confirmed as deployed: ' . $outcome . ( null !== $reason ? " ({$reason})" : '' ) . "\n";
 	exit( 1 );
 }
 
@@ -83,8 +87,9 @@ Use a full commit hash rather than a branch name, so you know which code was ins
 
 - **Write into the file you're given.** It already exists and is empty. Don't replace it, for example by renaming another file over it, or the deployment stops with `archive_integrity_failed`.
 - **Throw an error when the download fails.** The deployment then stops with `archive_download_failed`, and nothing on the site changes.
-- **Respect the size limit.** The example asks for one byte more than the limit. A ZIP that's too large is then refused as too large, instead of being cut short.
-- **Protect your token.** For a private repository, keep the token out of your code, and never print or log it. Keep `'redirection' => 0`, so a redirect can't pass the token to another host.
+- **Respect the size limit.** The example asks for one byte more than the limit. That way, a ZIP that's too large is refused for its size (`compressed_too_large`), instead of being cut off at the limit and refused as a broken ZIP.
+- **Use HTTPS.** Keep WordPress's certificate check on too, so nobody can change the ZIP on its way to you.
+- **Protect your token.** For a private repository, send the token in an `Authorization` header, not in the URL. Keep it out of your code, and never print or log it. Keep `'redirection' => 0`, so a redirect can't pass the token to another host.
 
 ## Updating a theme
 
@@ -103,7 +108,7 @@ $result = $runner->plugin( 'example-plugin', $commit, $download, operation: 'ins
 $result = $runner->theme( 'example-theme', $commit, $download, operation: 'install' );
 ```
 
-For a plugin, you can pass the folder name, as here, or `example-plugin/example-plugin.php` to insist on that main file. If the package is already installed, update it instead.
+For a plugin, you can pass the folder name, as here, or `example-plugin/example-plugin.php` to insist on that main file. If the package is already installed, update it instead: an install never replaces an existing folder.
 
 ## Arguments
 
@@ -112,27 +117,29 @@ The first three are required. Pass the others by name.
 | Argument | Default | What it does |
 | --- | --- | --- |
 | `$plugin_file` or `$stylesheet` | Required | The [plugin or theme](#naming-the-plugin-or-theme) to deploy. |
-| `$resolved_ref` | Required | The commit you're deploying. It's recorded, but not checked against the ZIP or the Git host. |
+| `$resolved_ref` | Required | The commit you're deploying. It's only compared with `$selected_commit`, if you pass one. It isn't checked against the ZIP or the Git host. |
 | `$download` | Required | Your download function. It receives the file to write to and the size limit in bytes. |
 | `$operation` | `'update'` | `'update'` or `'install'`. |
 | `$staging_directory` | A temporary folder | Where the ZIP is kept [while it's checked](#the-staging-folder). |
 | `$subdirectory` | `null` | The folder inside the repository that holds the plugin or theme, if it isn't at the top. |
-| `$expected_identifier` | Depends on the first argument | Installs only. The `folder/file.php` a new plugin must have. For a theme, it can only be the folder name. |
-| `$selected_commit` | `null` | A full commit hash that `$resolved_ref` must match. |
-| `$allow_downgrade` | `false` | Allows an older version. Also needs `$selected_commit`. |
+| `$expected_identifier` | `null` | Installs only. The `folder/file.php` a new plugin must have. You don't need it if you passed that as the first argument, or for a theme. |
+| `$selected_commit` | `null` | A full commit hash, in lowercase, that `$resolved_ref` must match. |
+| `$allow_downgrade` | `false` | Allows an older version. Also needs `$selected_commit`. It replaces files only, and doesn't undo database changes. |
 | `$maximum_artifact_bytes` | 50 MiB | The largest ZIP to accept. Its unpacked files can total up to four times this. |
 | `$lock` | WordPress's update lock | Your own `WordPressUpdaterLock`, if you've extended it. |
 
 ### Naming the plugin or theme
 
-- **A plugin:** `folder/file.php`, or the full path to that file inside WordPress's plugins folder. If the plugin's folder is a symlink to somewhere else, use `folder/file.php`.
+- **A plugin:** `folder/file.php`, or the full path to that file inside WordPress's plugins folder. For a new install, the folder name is enough. A plugin that's a single file with no folder isn't supported.
 - **A theme:** its folder name, or the full path to its `style.css` inside WordPress's main themes folder. For a theme in any other themes folder, use the folder name.
+
+If the plugin's or theme's folder is a symlink to somewhere else, don't use the full path.
 
 ### The staging folder
 
-By default, the ZIP goes in a `ran-branch-updater` folder inside WordPress's temporary folder. WordPress can fall back to `wp-content` for that, where the web server might serve the file. If your code is private, pass a folder outside the web root.
+By default, the ZIP goes in a `ran-branch-updater` folder inside WordPress's temporary folder. If WordPress can't write to the system's temporary folder, it uses `wp-content`, where the web server might serve the ZIP. If your code is private, pass a folder outside the web root.
 
-The folder has to belong to the system user that runs the script. If the web server's user created it and you then run a script as yourself, the deployment stops with `archive_download_failed` (`archive_prepare_failed`). Pass a different folder for each user.
+The folder has to belong to the system user that runs the script. If the web server's user created it and you then run a script as yourself, the deployment stops with `archive_download_failed` (`archive_prepare_failed`). It's best to run the script as the user that owns WordPress's files. Otherwise, the new files can end up with an owner that stops WordPress updating them later.
 
 ## What comes back
 
@@ -140,12 +147,12 @@ The folder has to belong to the system user that runs the script. If the web ser
 
 | Key | What it holds |
 | --- | --- |
-| `outcome` | An `Outcome`. `Outcome::DEPLOYED` means it worked. If your download function throws `BranchFailure::host_outcome()` with a code of its own, this is that code, as a string. |
+| `outcome` | An `Outcome`. `Outcome::DEPLOYED` means it worked. It's a string only if your own code throws `BranchFailure::host_outcome()` with a custom code. |
 | `reason` | A `FailureReason` with more detail, or `null`. |
 | `detail` | A short piece of text, such as a version number, or `null`. Escape it before you show it. |
 | `cleanup_failed` | `true` if the temporary ZIP couldn't be deleted. |
 
-[Failure reasons](failure-reasons.md) explains every outcome and reason. Two you may meet first are both `policy_blocked`: with `baseline_unreadable`, the package you're updating isn't installed. With no reason, the site doesn't allow file changes.
+[Failure reasons](failure-reasons.md) explains every outcome and reason. Two you may meet first are both `policy_blocked`: with `baseline_unreadable`, the package you're updating isn't installed. With no reason, the site doesn't allow file changes, or it's a multisite.
 
 Two kinds of error are thrown instead:
 
@@ -154,9 +161,16 @@ Two kinds of error are thrown instead:
 
 ## When the result is uncertain
 
-If `BranchFailure` is thrown, or the outcome is one where [files may have changed](failure-reasons.md#files-may-have-changed), **don't try again automatically**. Look at the site first.
+If `BranchFailure` is thrown, or the outcome is one where [files may have changed](failure-reasons.md#files-may-have-changed), **don't try again automatically**.
 
-Let the script end, too. During an update, WordPress keeps a backup of the old files. It restores or deletes that backup when PHP shuts down, after the update lock has been released. If a long-running script tries again before then, the two can interfere with each other.
+**Let the script end before you repair anything.** During an update, WordPress moves the old files to `wp-content/upgrade-temp-backup/`. If the update fails, it puts them back when PHP shuts down, after the update lock has been released. Anything you fix or deploy before then can be overwritten.
+
+Then check:
+
+1. **The site loads.** If it's stuck in maintenance mode, look for a `.maintenance` file in WordPress's root folder.
+2. **The plugin or theme is complete.** Check its files, its version, and whether it's active. If files are missing, look in `wp-content/upgrade-temp-backup/` for the old ones.
+3. **The update lock is free,** if the reason was `lock_storage` or `lock_release`. A lock that's left behind expires after an hour.
+4. **No ZIP is left behind,** if `cleanup_failed` is `true`. Look in the staging folder.
 
 ## What Booster adds
 

@@ -18,8 +18,8 @@ The steps below are the ones Booster uses, through `run()`. [`plugin()` and `the
 
 - **Steps 1 and 14** refuse multisite, and any site where WordPress doesn't allow file changes. They don't check the user's capabilities.
 - **Steps 2 and 10** read the installed package from WordPress. Updates stop with `policy_blocked` (`baseline_unreadable`) if the package isn't installed; plugin installs stop with `policy_blocked` (`multiple_plugins`) if the target folder already holds more than one plugin file.
-- **Steps 7, 8, and 16, and adopting an install in step 19,** do nothing. No attempt is recorded, and the Git host isn't asked.
-- **Step 21** returns the outcome, reason, detail, and cleanup result in an array.
+- **Steps 7, 8, and 16** do nothing, and neither does adopting an install in step 19. No attempt is recorded, and the Git host isn't asked.
+- **Step 21** returns the outcome, reason, detail, and cleanup result in an array, instead of passing them to Booster.
 
 ### Before the lock
 
