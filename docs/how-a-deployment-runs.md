@@ -12,14 +12,21 @@ The plugin or theme isn't touched during steps 1 to 15. From step 16 on, assume 
 
 ## Step-by-step order
 
-Several checks run before the lock and again after taking it, because the site or the branch can change in between. You can call `run()` more than once on the same runner; each call keeps its own state. See [Failure reasons](failure-reasons.md) for what each result code means.
+Several checks run before the lock and again after taking it, because the site or the branch can change in between. You can call `run()`, `plugin()`, or `theme()` more than once on the same runner; each call keeps its own state. See [Failure reasons](failure-reasons.md) for what each result code means.
+
+The steps below are the ones Booster uses, through `run()`. [`plugin()` and `theme()`](deploying-on-your-own-site.md) follow the same order, with four differences:
+
+- **Steps 1 and 14** refuse multisite, and any site where WordPress doesn't allow file changes. They don't check the user's capabilities.
+- **Steps 2 and 10** read the installed package from WordPress. Updates stop with `policy_blocked` (`baseline_unreadable`) if the package isn't installed; plugin installs stop with `policy_blocked` (`multiple_plugins`) if the target folder already holds more than one plugin file.
+- **Steps 7, 8, and 16** do nothing, and neither does adopting an install in step 19. No attempt is recorded, and the Git host isn't asked.
+- **Step 21** returns the outcome, reason, detail, and cleanup result in an array, instead of passing them to Booster.
 
 ### Before the lock
 
 | Step | What happens | If it fails |
 | --- | --- | --- |
 | 1 | Confirm this site can modify files. | `policy_blocked` or a Booster code |
-| 2 | Read what's installed now. Booster can refuse here if site policy blocks the run. | `policy_blocked` or a Booster code |
+| 2 | Read what's installed now. A new install stops if the package or a folder with its name is already there. Booster can refuse here if site policy blocks the run. | `policy_blocked` or a Booster code |
 | 3 | Download the ZIP and check that it's safe and valid. | `archive_download_failed`, `archive_integrity_failed`, or a Booster code |
 | 4 | If a specific commit was requested, confirm the ZIP came from it. | `provider_failed` |
 | 5 | Block older versions, unless a downgrade to a specific commit was allowed. | `downgrade_blocked` |
@@ -32,7 +39,7 @@ Several checks run before the lock and again after taking it, because the site o
 | Step | What happens | If it fails |
 | --- | --- | --- |
 | 9 | Take WordPress's update lock so no other update runs alongside this one. | `lock_unavailable`, a Booster code, or throws `BranchFailure` on a lock storage error |
-| 10 | Read what's installed again. Booster can refuse here if site policy blocks the run, such as a new install it already manages. | `policy_blocked` or a Booster code |
+| 10 | Read what's installed again, and repeat the check for a new install. Booster can refuse here if site policy blocks the run, such as a new install it already manages. | `policy_blocked` or a Booster code |
 | 11 | Repeat the downgrade check against the fresh installed version. | `downgrade_blocked` |
 | 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
 | 13 | Stop if WordPress is already in maintenance mode. | `deployment_maintenance_active` |
@@ -62,10 +69,11 @@ A lock expires after one hour. When `acquire()` finds an expired lock with a val
 
 Subclasses, such as Booster's own lock wrapper, can inspect stored locks with `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`.
 
-WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`.
+WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`, `plugin()`, or `theme()`.
 
 ## Where next
 
 - [What Booster supplies](what-booster-supplies.md): `BranchHost` methods and `BranchTarget` fields.
 - [ZIP checks](zip-checks.md): what gets a branch ZIP accepted or refused in step 3.
 - [Failure reasons](failure-reasons.md): every outcome, thrown error, and failure reason.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself.

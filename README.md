@@ -15,9 +15,9 @@
 ## What it does
 
 - Checks the ZIP before WordPress touches any files: its paths, size, headers, version, and the PHP and WordPress versions it needs.
-- Checks the branch or commit again just before taking the update lock, and the ZIP again right before WordPress unpacks it.
-- Refuses to install an older version from a branch. To go back on purpose, Booster explicitly allows a downgrade for one exact commit that an administrator confirmed.
-- Returns a fixed outcome code and reports any failure reason to Booster. It throws an error when it can't be sure what was recorded, or when a lock error leaves the run uncertain.
+- Checks the ZIP again right before WordPress unpacks it. When Booster runs a deployment, the branch or commit is also confirmed with the Git host before the update lock is taken.
+- Refuses to install an older version from a branch. Going back on purpose has to be allowed for one exact commit. In Booster, an administrator confirms it.
+- Reports a fixed outcome code and any failure reason. It throws an error when it can't be sure what was recorded, or when a lock error leaves the run uncertain.
 
 ## How Booster uses it
 
@@ -27,10 +27,21 @@ For each deployment, Booster passes a `BranchTarget` and a `BranchHost` to `Bran
 
 **Return to Branch** works the same way. Booster also uses `WordPressCorePackageExecutor` by itself, to install its extensions and to install or switch to a release.
 
+## Using it on a site you run yourself
+
+You can also deploy a branch from your own script, for example from the command line, on a single site you control:
+
+```php
+$runner = new BranchDeploymentRunner();
+$result = $runner->plugin( 'example-plugin/example-plugin.php', $commit, $download );
+```
+
+`$download` is your function that fetches the ZIP, and `theme()` does the same for a theme. These calls don't check who is running them, and they don't confirm the commit with the Git host. [Deploying on your own site](docs/deploying-on-your-own-site.md) has a complete example, and what to do when a deployment fails.
+
 ## Rules to keep when you change it
 
 - **New installs stay inactive.** The package never activates a plugin or theme, so an administrator can look at new code before it runs.
-- **Don't retry automatically when the result is uncertain.** If `run()` throws an error, or returns a code such as `interrupted` or `restoration_uncertain`, files may already have changed. Trying again could hide the damage.
+- **Don't retry automatically when the result is uncertain.** If a deployment throws an error, or ends with a code such as `interrupted` or `restoration_uncertain`, files may already have changed. Trying again could hide the damage.
 - **Protect Git checkouts.** If the target folder itself contains `.git`, `.svn`, `.hg`, or `.bzr`, the deployment always stops so it can't wipe out local work. See [Protecting version-controlled checkouts](docs/what-booster-supplies.md#protecting-version-controlled-checkouts).
 - **Keep ZIPs and attempt records private.** Store them where the web server can't serve them, so nobody can read private code or records.
 
@@ -39,6 +50,7 @@ For each deployment, Booster passes a `BranchTarget` and a `BranchHost` to `Bran
 | If you want to | Start here |
 | --- | --- |
 | Give your own plugin or theme updates | [Release updater](https://github.com/RocketsAreNostalgic/ran-wp-release-updater) |
+| Update a plugin or theme on one site you run yourself | [Deploying on your own site](docs/deploying-on-your-own-site.md) |
 | Follow a deployment step by step | [How a deployment runs](docs/how-a-deployment-runs.md) |
 | Change how Booster calls it, or go back to an older commit | [What Booster supplies](docs/what-booster-supplies.md) |
 | See what a ZIP must contain, and the limits | [ZIP checks](docs/zip-checks.md) |
