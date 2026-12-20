@@ -4,20 +4,20 @@
 
 ---
 
-This page lists every `Outcome` a deployment can return, the errors `run()` can throw, every `FailureReason` value, and how to display details safely.
+This page lists every outcome a deployment can return, the errors it can throw, every failure reason code, and how to display details safely.
 
 ## Outcome codes `run()` can return
 
-When a deployment succeeds and passes every postcondition check, `BranchDeploymentRunner::run()` returns `Outcome::DEPLOYED` (`'deployed'`).
+When a deployment succeeds and passes every check afterward, `BranchDeploymentRunner::run()` returns `Outcome::DEPLOYED` (`deployed`).
 
-Pre-fence host checks can also return extra Booster-owned outcome strings by throwing `BranchFailure::host_outcome()` with a validated snake_case code matching `/\A[a-z][a-z0-9_]{0,63}\z/`. Any code matching a runner-owned `Outcome` case is normalized to that `Outcome` enum case.
+Checks that run before files can change may also return a Booster-specific outcome string by throwing `BranchFailure::host_outcome()` with a lowercase code matching `/\A[a-z][a-z0-9_]{0,63}\z/`. If that code matches one of the `Outcome` values below, the runner returns that `Outcome` case instead of a string.
 
 ### Nothing changed
 
 | Code (`Outcome` value) | What happened |
 | --- | --- |
-| `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` was not enabled with a `selected_commit`. |
-| `policy_blocked` | Target is a version-control checkout, target state disagrees with install/update, or a host policy check failed without a specific code. |
+| `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` wasn't enabled with a `selected_commit`. |
+| `policy_blocked` | Target is a version-control checkout, the path to its folder couldn't be worked out, or a host policy check failed without a specific code. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
 | `preflight_failed` | The ZIP wasn't ready for WordPress, such as when a child theme's parent isn't installed. |
 | `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
@@ -43,14 +43,14 @@ Never retry these outcomes automatically; inspect the site first.
 
 | Exception | When it's thrown | Files may have changed? |
 | --- | --- | --- |
-| `BranchFailure` (`$ambiguous === true`) | Lock storage/release failed (`lock_storage`, `lock_release`), or host persistence threw an ambiguous durability failure (`durability_uncertain`). Carries `$cleanup_failed` if temporary ZIP cleanup also failed. | Maybe |
-| Any other `Throwable` | `BranchHost::finish()` itself threw while recording the terminal outcome. | Maybe |
+| `BranchFailure` (`$ambiguous` is `true`) | A lock database or release error (`lock_storage`, `lock_release`) or failed state save (`durability_uncertain`) left the run uncertain. Sets `$cleanup_failed` to `true` if ZIP cleanup also failed. | Maybe |
+| Any other `Throwable` | `BranchHost::finish()` threw while saving the final outcome. | Maybe |
 
-`BranchTarget::__construct()` and `PreparedArchive::download_and_validate()` throw `InvalidArgumentException` for invalid caller arguments (such as invalid slugs, `allow_downgrade: true` without `selected_commit`, or out-of-range artifact byte ceilings).
+`BranchTarget` and `PreparedArchive::download_and_validate()` throw `InvalidArgumentException` for invalid arguments, such as a bad slug, `allow_downgrade: true` without `selected_commit`, or an out-of-range size limit.
 
 ## Every `FailureReason` value
 
-A `FailureReason` refines an outcome; it never replaces it.
+A failure reason refines an outcome; it never replaces it.
 
 ### The ZIP file
 
@@ -89,8 +89,8 @@ Rule names come from updater support's `ArchiveSafety`:
 | `version_missing` | `Version` is missing or empty. | `Version` |
 | `version_invalid` | `Version` is repeated, malformed, or over 500 bytes. | `Version` |
 | `compat_invalid` | Compatibility header is invalid, or site version can't be read. | `Requires PHP` or `Requires at least` |
-| `requires_newer_php` | Package needs a newer PHP version. | Validated `Requires PHP` header value, or `null` if dropped by the detail screener |
-| `requires_newer_wp` | Package needs a newer WordPress version. | Validated `Requires at least` header value, or `null` if dropped by the detail screener |
+| `requires_newer_php` | Package needs a newer PHP version. | The version it needs, such as `8.4`, or none |
+| `requires_newer_wp` | Package needs a newer WordPress version. | The version it needs, such as `6.8`, or none |
 | `plugin_missing` | No `.php` file in the package folder has `Plugin Name`. | None |
 | `theme_missing` | The package folder has no `style.css`. | None |
 | `multiple_plugins` | More than one `.php` file has `Plugin Name`. | None |
@@ -130,24 +130,30 @@ Request and theme causes for `core_invalid_request`: `input_invalid`, `identifie
 
 Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePackageExecutor::UPGRADER_ERROR_CODES`, plus `source_invalid`, `subdirectory_missing`, `destination_exists`, and `move_failed`.
 
-### After the install, durability, and cleanup
+### After the install, attempt record, and cleanup
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
-| `baseline_unreadable` | Previous package couldn't be read after WordPress failed. | Keeps the WordPress detail |
+| `baseline_unreadable` | Installed package couldn't be read after WordPress succeeded or failed. | Keeps the WordPress detail on failure, or none |
 | `baseline_changed` | Package no longer matched prior state after WordPress failed. | Keeps the WordPress detail |
 | `identifier_mismatch` | Installed identifier didn't match `expected_identifier`. | None |
 | `adopt_failed` | Booster's `adopt_managed()` returned `false` on an install. | None |
-| `durability_uncertain` | Saving Booster's attempt record or mutation fence failed. | None |
+| `durability_uncertain` | Saving Booster's attempt record or file-change marker failed. | None |
 | `cleanup_also_failed` | Deleting the temporary ZIP failed, and there's no other reason to report. | None |
 
 ## Reading and showing reasons safely
 
-`BranchHost::finish( $outcome, $reason, $detail, $cleanup_failed )` receives the structured failure directly. If deleting the temporary ZIP fails, `$cleanup_failed` is `true` without replacing `Outcome::DEPLOYED` or a primary failure.
+`BranchHost::finish()` receives the outcome, failure reason, screened detail, and `$cleanup_failed` flag directly. If deleting the temporary ZIP fails, `$cleanup_failed` is `true` without replacing `deployed` or a primary failure.
 
-When catching errors from `PreparedArchive::download_and_validate()` or `BranchDeploymentRunner::run()`, inspect `BranchFailure` directly or call `BranchFailure::find( $throwable )` to pull the structured failure out of an exception chain (skipping `CLEANUP_ALSO_FAILED` wrappers when an inner reason exists, while keeping an ambiguous outer failure's own reason).
+When catching errors from `PreparedArchive::download_and_validate()` or `BranchDeploymentRunner::run()`, call `BranchFailure::find()` to get the most useful `BranchFailure` from the first eight exceptions in the chain:
 
-Every detail string passes through `BranchFailure::screen_detail()`, which keeps only ASCII letters, digits, spaces, dots, underscores, and hyphens (`/\A[A-Za-z0-9 ._-]+\z/D`), then runs updater support's `FailureText::strict()` with a 64-byte limit, dropping anything unsafe to `null`; see [updater support's failure-text rules](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md). Escape `detail` on output, and never copy raw exception or `WP_Error` messages into UI text.
+- If any of them has `$ambiguous` set to `true`, it returns the outermost one.
+- Otherwise, it returns the outermost one with a reason, and prefers any other reason to `cleanup_also_failed`.
+- If there's neither, it returns `null`.
+
+If deleting a rejected ZIP failed too, the failure you get back may still have `$cleanup_failed` set to `false`. To find out, check the other exceptions in the chain.
+
+Every detail string passes through `BranchFailure::screen_detail()`, which keeps only ASCII letters, digits, spaces, dots, underscores, and hyphens. It then runs updater support's `FailureText::strict()` with a 64-byte limit, dropping anything unsafe to `null`; see [updater support's failure-text rules](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md). Escape `detail` on output, and never copy raw exception or `WP_Error` messages into UI text.
 
 ## Where next
 

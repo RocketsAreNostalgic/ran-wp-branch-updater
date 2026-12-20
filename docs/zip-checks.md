@@ -4,11 +4,11 @@
 
 ---
 
-This page explains what a branch ZIP must contain to pass inspection, the limits it must stay under, how custody keeps the downloaded file unchanged, and how subfolder packages work.
+This page explains what a branch ZIP must contain to pass inspection, the limits it must stay under, how the package notices changes to the downloaded file, and how subfolder packages work.
 
 ## What a ZIP must contain
 
-These checks run in `ArchiveValidator` when `PreparedArchive::download_and_validate()` inspects a downloaded ZIP. Validation runs in a single `ZipArchive` pass and throws `BranchFailure` with a `FailureReason` on rejection.
+These checks run in `ArchiveValidator` when `PreparedArchive::download_and_validate()` inspects a downloaded ZIP.
 
 **The archive itself must:**
 
@@ -59,20 +59,22 @@ Headers are read from the first 8 KiB like WordPress's `get_file_data()`. A ZIP 
 - The required name header (`Plugin Name` or `Theme Name`) or `Version` is missing.
 - Any checked header (`Plugin Name`, `Theme Name`, `Version`, `Template`, `Requires PHP`, or `Requires at least`) repeats, exceeds 500 bytes, or contains control or format characters.
 - `Version` doesn't start with an ASCII letter or digit, or uses anything other than ASCII letters, digits, dots, underscores, and hyphens.
-- `Requires PHP` or `Requires at least` isn't a valid numeric version (up to four dot-separated numbers with an optional suffix) or exceeds this site's PHP or WordPress version. Validated values are preserved as screened details on `requires_newer_php` / `requires_newer_wp`.
-- A child theme's `Template` header is invalid, matches its folder name, or names a missing parent theme. `ArchiveValidator` extracts `Requires PHP` and `Template` during the single archive scan and stores them on `PreparedArchive` so `WordPressCorePackageExecutor` does not reopen the ZIP for Branch deploys (while keeping a header fallback for non-`PreparedArchive` `PreparedPackageArtifact` callers).
+- `Requires PHP` or `Requires at least` isn't a valid numeric version (up to four dot-separated numbers with an optional suffix) or exceeds this site's PHP or WordPress version.
+- A child theme's `Template` header is invalid, matches its folder name, or names a missing parent theme (checked by `WordPressCorePackageExecutor` before the update lock is taken).
 
-## Archive custody
+## Watching for changes to the ZIP
 
-`PreparedArchive` stages each downloaded ZIP in a private directory using exclusive file creation (`x+b`), symlink refusal, and best-effort `0700`/`0600` permissions (tolerating Windows, setgid, and ACL filesystems without weakening symlink or ownership checks).
+`PreparedArchive` saves each downloaded ZIP in a private folder owned by the current process, refuses symbolic links, creates the file exclusively, and sets `0700`/`0600` permissions where supported.
 
-On POSIX filesystems, a full Branch deployment hashes the ZIP at most twice and scans the `ZipArchive` once:
+- **During download:** keeps the file open, and checks afterward that the path still leads to the same file and that it isn't empty. It then records its file identity (device, inode, size, permissions, and link count, plus owner and timestamps when inodes aren't available) and SHA-256 hash.
+- **Before WordPress unpacks:** rechecks the file identity before and under the lock, then rechecks both identity and SHA-256 hash right before WordPress unpacks it.
+- **During `cleanup()`:** verifies the file identity (and SHA-256 hash when inodes aren't available) before deleting the file, so it won't delete a file something else put there.
 
-1. One SHA-256 hash and `RegularFileStat` capture immediately after download, plus one `ZipArchive` validation scan.
-2. O(1) `assert_stat_unchanged()` checks during preflight and locked validation.
-3. One final SHA-256 `assert_unchanged()` check at the `upgrader_pre_download` handoff right before WordPress unpacks, catching any in-place byte tamper.
+What these checks can't catch:
 
-On filesystems where `inode === 0`, `cleanup()` falls back to verifying the SHA-256 digest before unlinking.
+- **Changes after the handoff to WordPress.** Once the path is returned to WordPress to unpack, another process with write access to the folder could still alter the file before WordPress finishes reading it.
+- **Same-size edits before step 17.** Earlier checks look at the file's details, not its contents, so an in-place rewrite of exactly the same size can go unnoticed until the SHA-256 check right before WordPress unpacks.
+- **Weak folder permissions or transport tampering.** `0700`/`0600` is best-effort (Windows, ACLs, and setgid folders can ignore Unix modes, and owner checks need POSIX), and hashing starts only after download. Booster must keep the staging folder private and verify downloads over HTTPS.
 
 ## Subfolder packages
 

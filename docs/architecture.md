@@ -4,29 +4,27 @@
 
 ---
 
-This page shows what each part of the update stack owns, how the 1.0 package is structured, how the branch updater differs from the release updater, and when to move shared rules into updater support.
+This page shows what each part of the update stack owns, how the package is laid out, how the branch updater differs from the release updater, and when to move shared rules into updater support.
 
 ## Who owns what
 
 | Layer | Owns |
 | --- | --- |
-| **Branch updater** | Checking branch ZIPs in one pass (`ArchiveValidator`), keeping the downloaded file unchanged under custody (`PreparedArchive`), running the deployment steps in `BranchDeploymentRunner`, holding the update lock (`WordPressUpdaterLock`), scoping the WordPress upgrader call (`WordPressCorePackageExecutor`), and checking the installed result. |
+| **Branch updater** | Checking branch ZIPs, keeping the downloaded file unchanged until install, running the deployment steps in `BranchDeploymentRunner`, holding the update lock, scoping the WordPress upgrader call, and checking the installed result. |
 | **WordPress Core** | Extracting ZIPs, writing plugin and theme files, temporary backups and rollback, and maintenance mode. |
-| **Booster** | Git providers, credentials, webhooks, scheduling, user confirmation, attempt persistence, site policy, and recovery after uncertain runs (supplied through `BranchHost`). |
+| **Booster** | Git providers, credentials, webhooks, scheduling, user confirmation, attempt history, site policy, and recovery after uncertain runs. |
 | **Updater support** | Shared low-level rules for ZIP safety, folder names, plugin identifiers, headers, working-copy checks, runtime versions, and failure-text screening. |
 
 ## Package layout
 
-Shipped source under `src/` consists of 12 files across four namespaces under `RAN\WPBranchUpdater\V1`:
+Shipped code lives under `src/` in four namespaces beneath `RAN\WPBranchUpdater\V1`:
 
-| Namespace | Files | Responsibility |
+| Namespace | Classes and interfaces | Responsibility |
 | --- | --- | --- |
-| `Archive` | `ArchiveValidator`, `PreparedArchive` | Single-pass ZIP validation, header/compatibility extraction, private-file custody, O(1) stat identity checks, and SHA-256 verification. |
-| `Contract` | `BranchHost`, `PreparedPackageArtifact` | The only two public interfaces: what Booster supplies to `BranchDeploymentRunner`, and the artifact contract consumed by `WordPressCorePackageExecutor`. |
-| `Runtime` | `BranchDeploymentRunner`, `BranchTarget`, `BranchFailure`, `FailureReason`, `Outcome` | Stateless-per-call deployment orchestration, target validation, closed outcome enum, structured failure reasons, and single typed exception. |
-| `WordPress` | `WordPressCorePackageExecutor`, `CorePackageExecutionResult`, `WordPressUpdaterLock` | Native WordPress Core upgrader scoping, preflight checks, and `auto_updater.lock` coordination. |
-
-`BranchDeploymentRunner` invokes `WordPressCorePackageExecutor` directly (no extra executor adapter layer) and leaves attempt persistence entirely to `BranchHost`.
+| `Archive` | `ArchiveValidator`, `PreparedArchive` | Validates branch ZIPs, reads package headers, stages the downloaded file privately, and checks that it hasn't changed before use. |
+| `Contract` | `BranchHost`, `PreparedPackageArtifact` | Public interfaces for what Booster supplies to the runner and what the WordPress executor reads from a prepared ZIP. |
+| `Runtime` | `BranchDeploymentRunner`, `BranchTarget`, `BranchFailure`, `FailureReason`, `Outcome` | Runs deployments step by step, validates target inputs, and defines outcomes, failure reasons, and thrown errors. |
+| `WordPress` | `WordPressCorePackageExecutor`, `CorePackageExecutionResult`, `WordPressUpdaterLock` | Runs preflight checks, scopes WordPress Core's upgrader calls, and manages `auto_updater.lock`. |
 
 ## How it differs from the release updater
 
@@ -34,7 +32,7 @@ Shipped source under `src/` consists of 12 files across four namespaces under `R
 | --- | --- |
 | Runs one explicit deployment right now with `BranchDeploymentRunner::run()`. | Joins WordPress's native update schedule with `register()`. |
 | Runs synchronously in one pass through `BranchDeploymentRunner`. | Spreads its state across separate WordPress callbacks. |
-| Booster supplies the Git providers and host state via `BranchHost`. | Ships built-in providers, plus per-target functions for other hosts. |
+| Booster supplies the Git providers and site state through `BranchHost`. | Ships built-in providers, plus per-target functions for other hosts. |
 | Built only for Booster, loading updater support as an ordinary Composer dependency. | Built to be bundled by third-party plugins, picking the newest compatible copy at runtime with an internal copy of updater support. |
 
 ## When code should move into updater support
@@ -51,4 +49,4 @@ Move a rule into updater support only when all five hold:
 
 - [Overview](../README.md): what the branch updater does and the rules to keep when changing it.
 - [How a deployment runs](how-a-deployment-runs.md): the step-by-step order of a deployment.
-- [What Booster supplies](what-booster-supplies.md): the `BranchHost` contract and `BranchTarget` fields.
+- [What Booster supplies](what-booster-supplies.md): the `BranchHost` interface and `BranchTarget` fields.
