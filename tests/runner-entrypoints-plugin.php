@@ -137,10 +137,13 @@ $assert = static function ( bool $actual, string $message ): void {
 };
 
 $root = __DIR__ . '/build/runner-entrypoints-plugin-' . bin2hex( random_bytes( 4 ) );
-foreach ( array( '/tmp', '/plugins/demo', '/plugins-evil/demo' ) as $dir ) {
+foreach ( array( '/tmp', '/plugins/demo', '/plugins-demo', '/outside' ) as $dir ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated test directories.
 	mkdir( $root . $dir, 0700, true );
 }
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create outside target for symlink escape containment check.
+file_put_contents( $root . '/outside/demo.php', "<?php\n" );
+symlink( $root . '/outside', $root . '/plugins/linked' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_PLUGIN_DIR.
 define( 'WP_PLUGIN_DIR', $root . '/plugins' );
 
@@ -240,23 +243,23 @@ try {
 	$res = $runner->plugin( 'demo', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
 	$assert( Outcome::ACTIVATION_STATE_CHANGED === $res['outcome'], 'unexpected activation on install is caught' );
 
-	// 3. Input validation & containment rejections (including L2 maximum_artifact_bytes=0 and empty staging_directory).
+	// 3. Input validation & containment rejections (including zero byte limit and empty staging directory).
 	$noop = static function (): void {};
 	foreach ( array(
-		'bare slug on update'   => static fn () => $runner->plugin( 'demo', 'ref', $noop ),
-		'outside WP_PLUGIN_DIR' => static fn () => $runner->plugin( '/tmp/demo/demo.php', 'ref', $noop ),
-		'sibling prefix spoof'  => static fn () => $runner->plugin( $root . '/plugins-evil/demo/demo.php', 'ref', $noop ),
-		'dotdot traversal abs'  => static fn () => $runner->plugin( $root . '/plugins/demo/../demo/demo.php', 'ref', $noop ),
-		'dotdot traversal rel'  => static fn () => $runner->plugin( '../demo/demo.php', 'ref', $noop ),
-		'nested plugin path'    => static fn () => $runner->plugin( 'a/b/c.php', 'ref', $noop ),
-		'invalid operation'     => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, operation: 'delete' ),
-		'empty staging dir'     => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, staging_directory: '   ' ),
-		'L2 max bytes zero'     => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, maximum_artifact_bytes: 0 ),
+		'bare slug on update'     => static fn () => $runner->plugin( 'demo', 'ref', $noop ),
+		'outside WP_PLUGIN_DIR'   => static fn () => $runner->plugin( '/tmp/demo/demo.php', 'ref', $noop ),
+		'sibling prefix boundary' => static fn () => $runner->plugin( $root . '/plugins-demo/demo.php', 'ref', $noop ),
+		'symlink escape'          => static fn () => $runner->plugin( $root . '/plugins/linked/demo.php', 'ref', $noop ),
+		'dotdot traversal abs'    => static fn () => $runner->plugin( $root . '/plugins/demo/../demo/demo.php', 'ref', $noop ),
+		'dotdot traversal rel'    => static fn () => $runner->plugin( '../demo/demo.php', 'ref', $noop ),
+		'nested plugin path'      => static fn () => $runner->plugin( 'a/b/c.php', 'ref', $noop ),
+		'invalid operation'       => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, operation: 'delete' ),
+		'empty staging dir'       => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, staging_directory: '   ' ),
+		'max bytes zero'          => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, maximum_artifact_bytes: 0 ),
 	) as $label => $call ) {
 		$throws_invalid( $call, $label );
 	}
-
-	// 4. S1 + L1: missing plugin (even with stale pre-lock cache), wrong mainfile while demo/old.php 9.0.0 is active, and disappearance before lock.
+	// 4. Missing installed plugin refused on update (even with stale pre-lock cache), wrong mainfile while demo/old.php is active, and disappearance before lock.
 	foreach ( array(
 		'missing plugin'     => array(),
 		'different mainfile' => array( 'demo/old.php' => array( 'Version' => '9.0.0' ) ),
@@ -278,7 +281,7 @@ try {
 		$assert(
 			Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason']
 				&& ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_PluginEntrypointState::$executes && 1 === RAN_WP_Branch_Updater_PluginEntrypointState::$cache_clears,
-			'S1 refuses update (' . $label . ') after L1 pre_lock cache refresh before download, lock, or Core'
+			'missing target update refused (' . $label . ') after pre-lock cache refresh before download, lock, or Core'
 		);
 	}
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
@@ -290,15 +293,14 @@ try {
 		}
 	);
 	$res         = $runner->plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $vanish_lock );
-	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_PluginEntrypointState::$executes, 'S1 refuses update when plugin disappears before locked phase' );
-
-	// 5. L1/Codex: stale pre-lock cache refreshed before pre-lock downgrade check.
+	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_PluginEntrypointState::$executes, 'update refused when plugin disappears before locked phase' );
+	// 5. Stale pre-lock plugin cache is refreshed before pre-lock downgrade check.
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$cached_plugins = array( 'demo/demo.php' => array( 'Version' => '1.0.0' ) );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins   = array( 'demo/demo.php' => array( 'Version' => '9.0.0' ) );
 	$lock = new RAN_WP_Branch_Updater_PluginEntrypointLock();
 	$res  = $runner->plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $lock );
-	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_PluginEntrypointState::$cache_clears, 'L1 clears stale plugin cache on pre_lock before downgrade check' );
+	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_PluginEntrypointState::$cache_clears, 'stale pre-lock plugin cache is refreshed before downgrade check' );
 
 	// 6. Policy, empty download, host_outcome, ambiguous rethrow, and >1 plugin files on install.
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
@@ -334,11 +336,11 @@ try {
 	if ( is_dir( $root ) ) {
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean isolated fixture tree.
-			$entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
+			( $entry->isLink() || ! $entry->isDir() ) ? unlink( $entry->getPathname() ) : rmdir( $entry->getPathname() );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean isolated fixture root.
 		rmdir( $root );
 	}
 }
 
-echo "PASS 1.0 runner plugin() 3-arg entrypoint, containment, S1, L1, L2, and policy proofs\n";
+echo "PASS 1.0 runner plugin() 3-arg entrypoint, containment, cache refresh, missing-target, and policy proofs\n";

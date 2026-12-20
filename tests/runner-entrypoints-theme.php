@@ -128,7 +128,7 @@ function get_theme_root( string $stylesheet_or_template = '' ): string {
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress theme cache stub.
 function wp_clean_themes_cache( bool $clear_update_cache = true ): void {
-	if ( $clear_update_cache ) {
+	if ( ! $clear_update_cache ) {
 		++RAN_WP_Branch_Updater_ThemeEntrypointState::$cache_clears;
 		WP_Theme::$themes = RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes;
 	}
@@ -142,10 +142,13 @@ $assert = static function ( bool $actual, string $message ): void {
 };
 
 $root = __DIR__ . '/build/runner-entrypoints-theme-' . bin2hex( random_bytes( 4 ) );
-foreach ( array( '/tmp', '/themes/demo', '/themes-evil/demo' ) as $dir ) {
+foreach ( array( '/tmp', '/themes/demo', '/themes-demo', '/outside' ) as $dir ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated test directories.
 	mkdir( $root . $dir, 0700, true );
 }
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create outside target for symlink escape containment check.
+file_put_contents( $root . '/outside/style.css', "/* Theme Name: Outside */\n" );
+symlink( $root . '/outside', $root . '/themes/linked' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_CONTENT_DIR for theme-root fallback.
 define( 'WP_CONTENT_DIR', $root );
 $make_zip       = static function ( string $name, string $contents ) use ( $root ): string {
@@ -234,23 +237,24 @@ try {
 	$res = $runner->theme( 'demo', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() );
 	$assert( Outcome::DEPLOYED === $res['outcome'] && 'default-theme' === get_stylesheet(), 'theme() install stays inactive' );
 
-	// 3. Stylesheet & input rejections (including L2 maximum_artifact_bytes=0 and empty staging_directory).
+	// 3. Stylesheet & input rejections (including zero byte limit and empty staging directory).
 	$noop = static function (): void {};
 	foreach ( array(
-		'outside theme root'  => static fn () => $runner->theme( '/tmp/demo/style.css', 'ref', $noop ),
-		'sibling prefix'      => static fn () => $runner->theme( $root . '/themes-evil/demo/style.css', 'ref', $noop ),
-		'non-style.css file'  => static fn () => $runner->theme( $root . '/themes/demo/index.php', 'ref', $noop ),
-		'nested style.css'    => static fn () => $runner->theme( $root . '/themes/demo/sub/style.css', 'ref', $noop ),
-		'dotdot traversal'    => static fn () => $runner->theme( $root . '/themes/demo/../demo/style.css', 'ref', $noop ),
-		'relative slash path' => static fn () => $runner->theme( 'demo/style.css', 'ref', $noop ),
-		'invalid operation'   => static fn () => $runner->theme( 'demo', 'ref', $noop, operation: 'remove' ),
-		'empty staging dir'   => static fn () => $runner->theme( 'demo', 'ref', $noop, staging_directory: '' ),
-		'L2 max bytes zero'   => static fn () => $runner->theme( 'demo', 'ref', $noop, maximum_artifact_bytes: 0 ),
+		'outside theme root'      => static fn () => $runner->theme( '/tmp/demo/style.css', 'ref', $noop ),
+		'sibling prefix boundary' => static fn () => $runner->theme( $root . '/themes-demo/style.css', 'ref', $noop ),
+		'symlink escape'          => static fn () => $runner->theme( $root . '/themes/linked/style.css', 'ref', $noop ),
+		'non-style.css file'      => static fn () => $runner->theme( $root . '/themes/demo/index.php', 'ref', $noop ),
+		'nested style.css'        => static fn () => $runner->theme( $root . '/themes/demo/sub/style.css', 'ref', $noop ),
+		'dotdot traversal'        => static fn () => $runner->theme( $root . '/themes/demo/../demo/style.css', 'ref', $noop ),
+		'relative slash path'     => static fn () => $runner->theme( 'demo/style.css', 'ref', $noop ),
+		'invalid operation'       => static fn () => $runner->theme( 'demo', 'ref', $noop, operation: 'remove' ),
+		'empty staging dir'       => static fn () => $runner->theme( 'demo', 'ref', $noop, staging_directory: '' ),
+		'max bytes zero'          => static fn () => $runner->theme( 'demo', 'ref', $noop, maximum_artifact_bytes: 0 ),
 	) as $label => $call ) {
 		$throws_invalid( $call, $label );
 	}
 
-	// 4. S1: missing theme on update (pre_lock and disappearing before locked).
+	// 4. Missing installed theme refused on update (pre-lock and disappearing before locked).
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
 	$dl   = false;
 	$lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock();
@@ -262,7 +266,7 @@ try {
 		},
 		lock: $lock
 	);
-	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'S1 refuses missing theme update before download, lock, or Core' );
+	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'missing theme update refused before download, lock, or Core' );
 
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '1.0.0';
 	$vanish_lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock(
@@ -272,15 +276,15 @@ try {
 		}
 	);
 	$res         = $runner->theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $vanish_lock );
-	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'S1 refuses theme update disappearing before locked phase' );
+	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'theme update refused when disappearing before locked phase' );
 
-	// 5. L1/Codex: stale pre-lock theme cache refreshed via wp_clean_themes_cache(true) before downgrade check.
+	// 5. Stale pre-lock theme cache is refreshed with clear_update_cache=false before downgrade check.
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
 	WP_Theme::$themes = array( 'demo' => '1.0.0' );
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '9.0.0';
 	$lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock();
 	$res  = $runner->theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $lock );
-	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_ThemeEntrypointState::$cache_clears, 'L1 clears stale theme cache on pre_lock before downgrade check' );
+	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_ThemeEntrypointState::$cache_clears, 'stale pre-lock theme cache is refreshed before downgrade check' );
 
 	// 6. Policy, empty download, host_outcome, ambiguous rethrow, and DISALLOW_FILE_MODS.
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
@@ -314,11 +318,11 @@ try {
 	if ( is_dir( $root ) ) {
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean isolated fixture tree.
-			$entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
+			( $entry->isLink() || ! $entry->isDir() ) ? unlink( $entry->getPathname() ) : rmdir( $entry->getPathname() );
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean isolated fixture root.
 		rmdir( $root );
 	}
 }
 
-echo "PASS 1.0 runner theme() 3-arg entrypoint, containment, S1, L1, L2, and policy proofs\n";
+echo "PASS 1.0 runner theme() 3-arg entrypoint, containment, cache refresh, missing-target, and policy proofs\n";

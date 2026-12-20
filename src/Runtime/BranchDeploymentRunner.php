@@ -93,7 +93,9 @@ final class BranchDeploymentRunner {
 	 * Deploy one plugin branch archive using the built-in WordPress host adapter.
 	 *
 	 * Accepts a relative `slug/file.php` identifier, an absolute file path strictly inside
-	 * `WP_PLUGIN_DIR`, or (for `'install'` only) a bare plugin folder slug.
+	 * `WP_PLUGIN_DIR`, or (for `'install'` only) a bare plugin folder slug. Symlinked
+	 * plugins resolving outside `WP_PLUGIN_DIR` should pass the relative `slug/file.php`
+	 * identifier.
 	 *
 	 * WordPress Core's temporary backup restore and cleanup run on PHP `shutdown` after
 	 * `WordPressUpdaterLock::run()` releases the lock; callers (such as long-running CLI
@@ -264,7 +266,7 @@ final class BranchDeploymentRunner {
 					);
 				}
 				if ( function_exists( 'wp_clean_themes_cache' ) ) {
-					wp_clean_themes_cache( true );
+					wp_clean_themes_cache( false );
 				}
 				if ( ! function_exists( 'wp_get_theme' ) || ! function_exists( 'get_stylesheet' ) || ! function_exists( 'get_template' ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason; never rendered directly.
