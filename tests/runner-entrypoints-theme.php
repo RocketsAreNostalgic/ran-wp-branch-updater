@@ -1,0 +1,324 @@
+<?php
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Standalone process-local variables never enter WordPress runtime; declarations remain checked.
+declare(strict_types=1);
+
+require dirname( __DIR__ ) . '/vendor/autoload.php';
+require_once __DIR__ . '/Support/WordPressErrorStub.php';
+require_once __DIR__ . '/Support/WordPressThemeStub.php';
+
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Standalone theme entrypoint state holder.
+final class RAN_WP_Branch_Updater_ThemeEntrypointState {
+	/** @var array<string,callable> */
+	public static array $filters = array();
+	/** @var array<string,callable> */
+	public static array $actions = array();
+	/** @var array<string,string> */
+	public static array $disk_themes    = array();
+	public static string $stylesheet    = 'default-theme';
+	public static string $template      = 'default-theme';
+	public static string $theme_root    = '';
+	public static string $temp_dir      = '';
+	public static bool $multisite       = false;
+	public static bool $file_mods       = true;
+	public static ?string $file_mod_ctx = null;
+	public static int $cache_clears     = 0;
+	public static int $executes         = 0;
+	public static string $next_version  = '1.0.0';
+
+	public static function theme_version( string $slug ): ?string {
+		return self::$disk_themes[ $slug ] ?? null;
+	}
+
+	public static function reset( string $theme_root, string $temp_dir ): void {
+		self::$filters      = array();
+		self::$actions      = array();
+		self::$disk_themes  = array();
+		WP_Theme::$themes   = array();
+		self::$stylesheet   = 'default-theme';
+		self::$template     = 'default-theme';
+		self::$theme_root   = $theme_root;
+		self::$temp_dir     = $temp_dir;
+		self::$multisite    = false;
+		self::$file_mods    = true;
+		self::$file_mod_ctx = null;
+		self::$cache_clears = 0;
+		self::$executes     = 0;
+		self::$next_version = '1.0.0';
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Lock double for theme entrypoint proof.
+final class RAN_WP_Branch_Updater_ThemeEntrypointLock extends WordPressUpdaterLock {
+	public int $calls = 0;
+	/** @param (Closure(): void)|null $on_lock */
+	public function __construct( private ?Throwable $failure = null, private ?Closure $on_lock = null ) {}
+	public function run( callable $operation ): mixed {
+		++$this->calls;
+		if ( null !== $this->on_lock ) {
+			( $this->on_lock )();
+		}
+		if ( null !== $this->failure ) {
+			throw $this->failure;
+		}
+		return $operation();
+	}
+}
+
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$filters[ $hook_name ] = $callback;
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool {
+	unset( RAN_WP_Branch_Updater_ThemeEntrypointState::$filters[ $hook_name ] );
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$actions[ $hook_name ] = $callback;
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool {
+	unset( RAN_WP_Branch_Updater_ThemeEntrypointState::$actions[ $hook_name ] );
+	return true;
+}
+/** @param callable|string|array<int,mixed>|false $callback */
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
+	return isset( RAN_WP_Branch_Updater_ThemeEntrypointState::$actions[ $hook_name ] ) ? 10 : false;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
+function is_multisite(): bool {
+	return RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
+function wp_is_file_mod_allowed( string $context ): bool {
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$file_mod_ctx = $context;
+	return RAN_WP_Branch_Updater_ThemeEntrypointState::$file_mods;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress temp-dir stub.
+function get_temp_dir(): string {
+	return RAN_WP_Branch_Updater_ThemeEntrypointState::$temp_dir;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress theme stubs.
+function wp_get_theme( string $stylesheet = '' ): WP_Theme {
+	return new WP_Theme( $stylesheet );
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress theme stubs.
+function get_stylesheet(): string {
+	return RAN_WP_Branch_Updater_ThemeEntrypointState::$stylesheet;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress theme stubs.
+function get_template(): string {
+	return RAN_WP_Branch_Updater_ThemeEntrypointState::$template;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found -- WordPress theme root stub.
+function get_theme_root( string $stylesheet_or_template = '' ): string {
+	return RAN_WP_Branch_Updater_ThemeEntrypointState::$theme_root;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress theme cache stub.
+function wp_clean_themes_cache( bool $clear_update_cache = true ): void {
+	if ( $clear_update_cache ) {
+		++RAN_WP_Branch_Updater_ThemeEntrypointState::$cache_clears;
+		WP_Theme::$themes = RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes;
+	}
+}
+
+$assert = static function ( bool $actual, string $message ): void {
+	if ( ! $actual ) {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML.
+		throw new RuntimeException( 'FAIL: ' . $message );
+	}
+};
+
+$root = __DIR__ . '/build/runner-entrypoints-theme-' . bin2hex( random_bytes( 4 ) );
+foreach ( array( '/tmp', '/themes/demo', '/themes-evil/demo' ) as $dir ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated test directories.
+	mkdir( $root . $dir, 0700, true );
+}
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_CONTENT_DIR for theme-root fallback.
+define( 'WP_CONTENT_DIR', $root );
+$make_zip       = static function ( string $name, string $contents ) use ( $root ): string {
+	$path = $root . '/' . $name . '.zip';
+	$zip  = new ZipArchive();
+	$zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+	$zip->addFromString( 'repository/demo/style.css', $contents );
+	$zip->close();
+	return $path;
+};
+$copy_zip       = static function ( string $source, ?string &$seen_dest = null ): Closure {
+	return static function ( string $dest, int $max ) use ( $source, &$seen_dest ): void {
+		unset( $max );
+		$seen_dest = $dest;
+		copy( $source, $dest );
+	};
+};
+$throws_invalid = static function ( callable $callback, string $label ) use ( $assert ): void {
+	$thrown = false;
+	try {
+		$callback();
+	} catch ( InvalidArgumentException ) {
+		$thrown = true;
+	}
+	$assert( $thrown, 'expected InvalidArgumentException: ' . $label );
+};
+
+try {
+	$zip_v1 = $make_zip( 't1', "/*\nTheme Name: Demo\nVersion: 1.0.0\n*/\n" );
+	$zip_v2 = $make_zip( 't2', "/*\nTheme Name: Demo\nVersion: 2.0.0\n*/\n" );
+	$runner = new BranchDeploymentRunner(
+		new WordPressCorePackageExecutor(
+			static function ( string $action, string $type, string $archive_path, ?object $offer ): mixed {
+				unset( $offer );
+				++RAN_WP_Branch_Updater_ThemeEntrypointState::$executes;
+				$extra = array(
+					'type'   => $type,
+					'action' => $action,
+				);
+				if ( 'update' === $action ) {
+					$extra['theme'] = 'demo';
+				}
+				$pre = RAN_WP_Branch_Updater_ThemeEntrypointState::$filters['upgrader_pre_download'] ?? null;
+				if ( is_callable( $pre ) ) {
+					$pre( false, $archive_path, null, $extra );
+				}
+				RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = RAN_WP_Branch_Updater_ThemeEntrypointState::$next_version;
+				$complete = RAN_WP_Branch_Updater_ThemeEntrypointState::$actions['upgrader_process_complete'] ?? null;
+				if ( is_callable( $complete ) ) {
+					$complete( new stdClass(), $extra );
+				}
+				return true;
+			}
+		),
+		$root . '/.maintenance',
+		static fn ( BranchTarget $target ): string => $root . '/themes/' . $target->slug
+	);
+
+	// 1. 3-arg theme() update with default staging dir + active parent template + style.css path inside theme root.
+	$seen = null;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp/' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '1.0.0';
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$template            = 'demo';
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$next_version        = '2.0.0';
+	$lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock();
+	$res  = $runner->theme( 'demo', 'ref-2', $copy_zip( $zip_v2, $seen ), subdirectory: 'demo', lock: $lock );
+	$assert(
+		Outcome::DEPLOYED === $res['outcome'] && null === $res['reason'] && ! $res['cleanup_failed']
+			&& '2.0.0' === RAN_WP_Branch_Updater_ThemeEntrypointState::theme_version( 'demo' ) && 1 === $lock->calls
+			&& is_string( $seen ) && str_starts_with( $seen, realpath( $root . '/tmp' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater' . DIRECTORY_SEPARATOR ),
+		'3-arg theme() update uses default staging dir, preserves parent active state, and deploys v2.0.0'
+	);
+
+	$style_css = $root . '/themes/demo/style.css';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create style.css fixture inside theme root.
+	file_put_contents( $style_css, "/* Theme Name: Demo */\n" );
+	$res = $runner->theme( $style_css, 'ref-style', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() );
+	$assert( Outcome::DEPLOYED === $res['outcome'], 'absolute style.css strictly inside theme root normalizes to slug' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$theme_root = '';
+	$res = $runner->theme( $style_css, 'ref-fallback', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() );
+	$assert( Outcome::DEPLOYED === $res['outcome'], 'absolute style.css falls back to WP_CONTENT_DIR/themes when get_theme_root() is empty' );
+
+	// 2. theme() install (stays inactive, preserves expected_identifier).
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	$res = $runner->theme( 'demo', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() );
+	$assert( Outcome::DEPLOYED === $res['outcome'] && 'default-theme' === get_stylesheet(), 'theme() install stays inactive' );
+
+	// 3. Stylesheet & input rejections (including L2 maximum_artifact_bytes=0 and empty staging_directory).
+	$noop = static function (): void {};
+	foreach ( array(
+		'outside theme root'  => static fn () => $runner->theme( '/tmp/demo/style.css', 'ref', $noop ),
+		'sibling prefix'      => static fn () => $runner->theme( $root . '/themes-evil/demo/style.css', 'ref', $noop ),
+		'non-style.css file'  => static fn () => $runner->theme( $root . '/themes/demo/index.php', 'ref', $noop ),
+		'nested style.css'    => static fn () => $runner->theme( $root . '/themes/demo/sub/style.css', 'ref', $noop ),
+		'dotdot traversal'    => static fn () => $runner->theme( $root . '/themes/demo/../demo/style.css', 'ref', $noop ),
+		'relative slash path' => static fn () => $runner->theme( 'demo/style.css', 'ref', $noop ),
+		'invalid operation'   => static fn () => $runner->theme( 'demo', 'ref', $noop, operation: 'remove' ),
+		'empty staging dir'   => static fn () => $runner->theme( 'demo', 'ref', $noop, staging_directory: '' ),
+		'L2 max bytes zero'   => static fn () => $runner->theme( 'demo', 'ref', $noop, maximum_artifact_bytes: 0 ),
+	) as $label => $call ) {
+		$throws_invalid( $call, $label );
+	}
+
+	// 4. S1: missing theme on update (pre_lock and disappearing before locked).
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	$dl   = false;
+	$lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock();
+	$res  = $runner->theme(
+		'demo',
+		'ref',
+		static function () use ( &$dl ): void {
+			$dl = true;
+		},
+		lock: $lock
+	);
+	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'S1 refuses missing theme update before download, lock, or Core' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '1.0.0';
+	$vanish_lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock(
+		null,
+		static function (): void {
+			RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes = array();
+		}
+	);
+	$res         = $runner->theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $vanish_lock );
+	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'S1 refuses theme update disappearing before locked phase' );
+
+	// 5. L1/Codex: stale pre-lock theme cache refreshed via wp_clean_themes_cache(true) before downgrade check.
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	WP_Theme::$themes = array( 'demo' => '1.0.0' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '9.0.0';
+	$lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock();
+	$res  = $runner->theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $lock );
+	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_ThemeEntrypointState::$cache_clears, 'L1 clears stale theme cache on pre_lock before downgrade check' );
+
+	// 6. Policy, empty download, host_outcome, ambiguous rethrow, and DISALLOW_FILE_MODS.
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite = true;
+	$assert( Outcome::POLICY_BLOCKED === $runner->theme( 'demo', 'ref', $noop )['outcome'], 'multisite refused' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$file_mods = false;
+	$assert( Outcome::POLICY_BLOCKED === $runner->theme( 'demo', 'ref', $noop )['outcome'] && 'ran_branch_updater' === RAN_WP_Branch_Updater_ThemeEntrypointState::$file_mod_ctx, 'file_mod_allowed refused' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	$res = $runner->theme( 'demo', 'ref', $noop, operation: 'install' );
+	$assert( Outcome::ARCHIVE_DOWNLOAD_FAILED === $res['outcome'] && FailureReason::ZIP_INVALID === $res['reason'], 'empty download returns ARCHIVE_DOWNLOAD_FAILED + ZIP_INVALID' );
+
+	$res = $runner->theme( 'demo', 'ref', static fn (): never => throw BranchFailure::host_outcome( 'provider_rate_limited' ), operation: 'install' );
+	$assert( 'provider_rate_limited' === $res['outcome'], 'host_outcome propagates cleanly' );
+
+	$caught = null;
+	try {
+		$runner->theme( 'demo', 'ref', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) );
+	} catch ( BranchFailure $err ) {
+		$caught = $err;
+	}
+	$assert( $caught instanceof BranchFailure && $caught->ambiguous && FailureReason::LOCK_STORAGE === $caught->reason, 'ambiguous BranchFailure escapes' );
+
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines DISALLOW_FILE_MODS.
+	define( 'DISALLOW_FILE_MODS', true );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->theme( 'demo', 'ref', $noop )['outcome'], 'DISALLOW_FILE_MODS refused' );
+} finally {
+	if ( is_dir( $root ) ) {
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean isolated fixture tree.
+			$entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean isolated fixture root.
+		rmdir( $root );
+	}
+}
+
+echo "PASS 1.0 runner theme() 3-arg entrypoint, containment, S1, L1, L2, and policy proofs\n";

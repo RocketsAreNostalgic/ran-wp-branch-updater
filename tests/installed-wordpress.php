@@ -803,27 +803,27 @@ final class InstalledWordPressProof {
 		};
 
 		foreach ( array(
-			'install' => array( '1.0.0', null, $identifier ),
-			'update'  => array( '2.0.0', $identifier, null ),
-		) as $phase => [$version, $installed_id, $expected_id] ) {
+			'install' => array( '1.0.0', 'install', $slug, $identifier ),
+			'update'  => array( '2.0.0', 'update', 'plugin' === $type ? WP_PLUGIN_DIR . '/' . $identifier : get_theme_root() . '/' . $slug . '/style.css', null ),
+		) as $phase => [$version, $operation, $entry, $expected_id] ) {
 			$source = $zip_for( $version );
 			try {
 				$result = 'plugin' === $type
 					? $runner->plugin(
-						slug: $slug,
-						resolved_ref: 'local-' . $phase,
-						download: $download_for( $source ),
+						$entry,
+						'local-' . $phase,
+						$download_for( $source ),
+						operation: $operation,
 						staging_directory: $staging,
-						installed_identifier: $installed_id,
 						subdirectory: 'packages/target',
 						expected_identifier: $expected_id
 					)
 					: $runner->theme(
-						slug: $slug,
-						resolved_ref: 'local-' . $phase,
-						download: $download_for( $source ),
+						$entry,
+						'local-' . $phase,
+						$download_for( $source ),
+						operation: $operation,
 						staging_directory: $staging,
-						installed_identifier: $installed_id,
 						subdirectory: 'packages/target',
 						expected_identifier: $expected_id
 					);
@@ -844,22 +844,20 @@ final class InstalledWordPressProof {
 		try {
 			$blocked = 'plugin' === $type
 				? $runner->plugin(
-					slug: $slug,
-					resolved_ref: 'local-blocked',
-					download: static function () use ( &$downloaded ): void {
+					$identifier,
+					'local-blocked',
+					static function () use ( &$downloaded ): void {
 						$downloaded = true;
 					},
-					staging_directory: $staging,
-					installed_identifier: $identifier
+					staging_directory: $staging
 				)
 				: $runner->theme(
-					slug: $slug,
-					resolved_ref: 'local-blocked',
-					download: static function () use ( &$downloaded ): void {
+					$slug,
+					'local-blocked',
+					static function () use ( &$downloaded ): void {
 						$downloaded = true;
 					},
-					staging_directory: $staging,
-					installed_identifier: $identifier
+					staging_directory: $staging
 				);
 			self::check( Outcome::POLICY_BLOCKED === $blocked['outcome'] && ! $downloaded, 'Runner ' . $type . '() must enforce wp_is_file_mod_allowed(ran_branch_updater).' );
 		} finally {

@@ -1,0 +1,344 @@
+<?php
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Standalone process-local variables never enter WordPress runtime; declarations remain checked.
+declare(strict_types=1);
+
+require dirname( __DIR__ ) . '/vendor/autoload.php';
+require_once __DIR__ . '/Support/WordPressErrorStub.php';
+
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Standalone plugin entrypoint state holder.
+final class RAN_WP_Branch_Updater_PluginEntrypointState {
+	/** @var array<string,callable> */
+	public static array $filters = array();
+	/** @var array<string,callable> */
+	public static array $actions = array();
+	/** @var array<string,array<string,string>> */
+	public static array $cached_plugins = array();
+	/** @var array<string,array<string,string>> */
+	public static array $disk_plugins = array();
+	/** @var list<string> */
+	public static array $active_plugins = array();
+	public static string $temp_dir      = '';
+	public static bool $multisite       = false;
+	public static bool $file_mods       = true;
+	public static ?string $file_mod_ctx = null;
+	public static int $cache_clears     = 0;
+	public static int $executes         = 0;
+	public static bool $activate        = false;
+	public static string $next_version  = '1.0.0';
+	public static string $next_file     = 'demo/demo.php';
+
+	public static function plugin_version( string $file ): ?string {
+		return self::$disk_plugins[ $file ]['Version'] ?? null;
+	}
+
+	public static function reset( string $temp_dir ): void {
+		self::$filters        = array();
+		self::$actions        = array();
+		self::$cached_plugins = array();
+		self::$disk_plugins   = array();
+		self::$active_plugins = array();
+		self::$temp_dir       = $temp_dir;
+		self::$multisite      = false;
+		self::$file_mods      = true;
+		self::$file_mod_ctx   = null;
+		self::$cache_clears   = 0;
+		self::$executes       = 0;
+		self::$activate       = false;
+		self::$next_version   = '1.0.0';
+		self::$next_file      = 'demo/demo.php';
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Lock double for plugin entrypoint proof.
+final class RAN_WP_Branch_Updater_PluginEntrypointLock extends WordPressUpdaterLock {
+	public int $calls = 0;
+	/** @param (Closure(): void)|null $on_lock */
+	public function __construct( private ?Throwable $failure = null, private ?Closure $on_lock = null ) {}
+	public function run( callable $operation ): mixed {
+		++$this->calls;
+		if ( null !== $this->on_lock ) {
+			( $this->on_lock )();
+		}
+		if ( null !== $this->failure ) {
+			throw $this->failure;
+		}
+		return $operation();
+	}
+}
+
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+	RAN_WP_Branch_Updater_PluginEntrypointState::$filters[ $hook_name ] = $callback;
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool {
+	unset( RAN_WP_Branch_Updater_PluginEntrypointState::$filters[ $hook_name ] );
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
+	RAN_WP_Branch_Updater_PluginEntrypointState::$actions[ $hook_name ] = $callback;
+	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool {
+	unset( RAN_WP_Branch_Updater_PluginEntrypointState::$actions[ $hook_name ] );
+	return true;
+}
+/** @param callable|string|array<int,mixed>|false $callback */
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
+function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
+	return isset( RAN_WP_Branch_Updater_PluginEntrypointState::$actions[ $hook_name ] ) ? 10 : false;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
+function is_multisite(): bool {
+	return RAN_WP_Branch_Updater_PluginEntrypointState::$multisite;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
+function wp_is_file_mod_allowed( string $context ): bool {
+	RAN_WP_Branch_Updater_PluginEntrypointState::$file_mod_ctx = $context;
+	return RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress temp-dir stub.
+function get_temp_dir(): string {
+	return RAN_WP_Branch_Updater_PluginEntrypointState::$temp_dir;
+}
+/** @return array<string,array<string,string>> */
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found -- WordPress plugin registry stub.
+function get_plugins( string $plugin_folder = '' ): array {
+	return RAN_WP_Branch_Updater_PluginEntrypointState::$cached_plugins;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress active-plugin stub.
+function is_plugin_active( string $plugin ): bool {
+	return in_array( $plugin, RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins, true );
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress plugin cache stub.
+function wp_clean_plugins_cache( bool $clear_update_cache = true ): void {
+	if ( ! $clear_update_cache ) {
+		++RAN_WP_Branch_Updater_PluginEntrypointState::$cache_clears;
+		RAN_WP_Branch_Updater_PluginEntrypointState::$cached_plugins = RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins;
+	}
+}
+
+$assert = static function ( bool $actual, string $message ): void {
+	if ( ! $actual ) {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML.
+		throw new RuntimeException( 'FAIL: ' . $message );
+	}
+};
+
+$root = __DIR__ . '/build/runner-entrypoints-plugin-' . bin2hex( random_bytes( 4 ) );
+foreach ( array( '/tmp', '/plugins/demo', '/plugins-evil/demo' ) as $dir ) {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated test directories.
+	mkdir( $root . $dir, 0700, true );
+}
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_PLUGIN_DIR.
+define( 'WP_PLUGIN_DIR', $root . '/plugins' );
+
+$make_zip       = static function ( string $name, string $entry, string $contents ) use ( $root ): string {
+	$path = $root . '/' . $name . '.zip';
+	$zip  = new ZipArchive();
+	$zip->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+	$zip->addFromString( $entry, $contents );
+	$zip->close();
+	return $path;
+};
+$copy_zip       = static function ( string $source, ?string &$seen_dest = null ): Closure {
+	return static function ( string $dest, int $max ) use ( $source, &$seen_dest ): void {
+		unset( $max );
+		$seen_dest = $dest;
+		copy( $source, $dest );
+	};
+};
+$throws_invalid = static function ( callable $callback, string $label ) use ( $assert ): void {
+	$thrown = false;
+	try {
+		$callback();
+	} catch ( InvalidArgumentException ) {
+		$thrown = true;
+	}
+	$assert( $thrown, 'expected InvalidArgumentException: ' . $label );
+};
+
+try {
+	$zip_v1 = $make_zip( 'p1', 'repository/demo/demo.php', "<?php\n/*\nPlugin Name: Demo\nVersion: 1.0.0\n*/\n" );
+	$zip_v2 = $make_zip( 'p2', 'repository/demo/demo.php', "<?php\n/*\nPlugin Name: Demo\nVersion: 2.0.0\n*/\n" );
+	$runner = new BranchDeploymentRunner(
+		new WordPressCorePackageExecutor(
+			static function ( string $action, string $type, string $archive_path, ?object $offer ): mixed {
+				unset( $offer );
+				++RAN_WP_Branch_Updater_PluginEntrypointState::$executes;
+				$extra = array(
+					'type'   => $type,
+					'action' => $action,
+				);
+				if ( 'update' === $action ) {
+					$extra['plugin'] = RAN_WP_Branch_Updater_PluginEntrypointState::$next_file;
+				}
+				$pre = RAN_WP_Branch_Updater_PluginEntrypointState::$filters['upgrader_pre_download'] ?? null;
+				if ( is_callable( $pre ) ) {
+					$pre( false, $archive_path, null, $extra );
+				}
+				RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins[ RAN_WP_Branch_Updater_PluginEntrypointState::$next_file ] = array( 'Version' => RAN_WP_Branch_Updater_PluginEntrypointState::$next_version );
+				if ( RAN_WP_Branch_Updater_PluginEntrypointState::$activate ) {
+					RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins[] = RAN_WP_Branch_Updater_PluginEntrypointState::$next_file;
+				}
+				$complete = RAN_WP_Branch_Updater_PluginEntrypointState::$actions['upgrader_process_complete'] ?? null;
+				if ( is_callable( $complete ) ) {
+					$complete( new stdClass(), $extra );
+				}
+				return true;
+			}
+		),
+		$root . '/.maintenance',
+		static fn ( BranchTarget $target ): string => $root . '/plugins/' . $target->slug
+	);
+
+	// 1. 3-arg plugin() update with default staging dir + active state preservation + absolute WP_PLUGIN_DIR path.
+	$seen = null;
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp/' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins                = array( 'demo/demo.php' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$next_version                  = '2.0.0';
+	$lock = new RAN_WP_Branch_Updater_PluginEntrypointLock();
+	$res  = $runner->plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2, $seen ), subdirectory: 'demo', lock: $lock );
+	$assert(
+		Outcome::DEPLOYED === $res['outcome'] && null === $res['reason'] && ! $res['cleanup_failed']
+			&& '2.0.0' === RAN_WP_Branch_Updater_PluginEntrypointState::plugin_version( 'demo/demo.php' )
+			&& is_plugin_active( 'demo/demo.php' ) && 1 === $lock->calls
+			&& is_string( $seen ) && str_starts_with( $seen, realpath( $root . '/tmp' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater' . DIRECTORY_SEPARATOR ),
+		'3-arg plugin() update uses default staging dir, preserves active state, and deploys v2.0.0'
+	);
+
+	$abs_file = $root . '/plugins/demo/demo.php';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create fixture file inside WP_PLUGIN_DIR.
+	file_put_contents( $abs_file, "<?php\n" );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$next_version = '2.0.0';
+	$res = $runner->plugin( $abs_file, 'ref-abs', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
+	$assert( Outcome::DEPLOYED === $res['outcome'], 'absolute WP_PLUGIN_DIR path normalizes cleanly on update' );
+
+	// 2. plugin() install: bare slug + slug/file.php deriving expected_identifier + stays inactive + unexpected activation.
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	$res = $runner->plugin( 'demo', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
+	$assert( Outcome::DEPLOYED === $res['outcome'] && ! is_plugin_active( 'demo/demo.php' ), 'install with bare slug stays inactive' );
+
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	$res = $runner->plugin( 'demo/wrong.php', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
+	$assert( Outcome::ARCHIVE_DOWNLOAD_FAILED === $res['outcome'] && FailureReason::IDENTITY_MISMATCH === $res['reason'], 'install with slug/file.php derives expected_identifier' );
+
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$activate = true;
+	$res = $runner->plugin( 'demo', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
+	$assert( Outcome::ACTIVATION_STATE_CHANGED === $res['outcome'], 'unexpected activation on install is caught' );
+
+	// 3. Input validation & containment rejections (including L2 maximum_artifact_bytes=0 and empty staging_directory).
+	$noop = static function (): void {};
+	foreach ( array(
+		'bare slug on update'   => static fn () => $runner->plugin( 'demo', 'ref', $noop ),
+		'outside WP_PLUGIN_DIR' => static fn () => $runner->plugin( '/tmp/demo/demo.php', 'ref', $noop ),
+		'sibling prefix spoof'  => static fn () => $runner->plugin( $root . '/plugins-evil/demo/demo.php', 'ref', $noop ),
+		'dotdot traversal abs'  => static fn () => $runner->plugin( $root . '/plugins/demo/../demo/demo.php', 'ref', $noop ),
+		'dotdot traversal rel'  => static fn () => $runner->plugin( '../demo/demo.php', 'ref', $noop ),
+		'nested plugin path'    => static fn () => $runner->plugin( 'a/b/c.php', 'ref', $noop ),
+		'invalid operation'     => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, operation: 'delete' ),
+		'empty staging dir'     => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, staging_directory: '   ' ),
+		'L2 max bytes zero'     => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, maximum_artifact_bytes: 0 ),
+	) as $label => $call ) {
+		$throws_invalid( $call, $label );
+	}
+
+	// 4. S1 + L1: missing plugin (even with stale pre-lock cache), wrong mainfile while demo/old.php 9.0.0 is active, and disappearance before lock.
+	foreach ( array(
+		'missing plugin'     => array(),
+		'different mainfile' => array( 'demo/old.php' => array( 'Version' => '9.0.0' ) ),
+	) as $label => $disk ) {
+		RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+		RAN_WP_Branch_Updater_PluginEntrypointState::$cached_plugins = array( 'demo/demo.php' => array( 'Version' => '1.0.0' ) );
+		RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins   = $disk;
+		RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins = array_keys( $disk );
+		$dl   = false;
+		$lock = new RAN_WP_Branch_Updater_PluginEntrypointLock();
+		$res  = $runner->plugin(
+			'demo/demo.php',
+			'ref',
+			static function () use ( &$dl ): void {
+				$dl = true;
+			},
+			lock: $lock
+		);
+		$assert(
+			Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason']
+				&& ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_PluginEntrypointState::$executes && 1 === RAN_WP_Branch_Updater_PluginEntrypointState::$cache_clears,
+			'S1 refuses update (' . $label . ') after L1 pre_lock cache refresh before download, lock, or Core'
+		);
+	}
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
+	$vanish_lock = new RAN_WP_Branch_Updater_PluginEntrypointLock(
+		null,
+		static function (): void {
+			RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins = array();
+		}
+	);
+	$res         = $runner->plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $vanish_lock );
+	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_PluginEntrypointState::$executes, 'S1 refuses update when plugin disappears before locked phase' );
+
+	// 5. L1/Codex: stale pre-lock cache refreshed before pre-lock downgrade check.
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$cached_plugins = array( 'demo/demo.php' => array( 'Version' => '1.0.0' ) );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins   = array( 'demo/demo.php' => array( 'Version' => '9.0.0' ) );
+	$lock = new RAN_WP_Branch_Updater_PluginEntrypointLock();
+	$res  = $runner->plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $lock );
+	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_PluginEntrypointState::$cache_clears, 'L1 clears stale plugin cache on pre_lock before downgrade check' );
+
+	// 6. Policy, empty download, host_outcome, ambiguous rethrow, and >1 plugin files on install.
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$multisite = true;
+	$assert( Outcome::POLICY_BLOCKED === $runner->plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'multisite refused' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods = false;
+	$assert( Outcome::POLICY_BLOCKED === $runner->plugin( 'demo/demo.php', 'ref', $noop )['outcome'] && 'ran_branch_updater' === RAN_WP_Branch_Updater_PluginEntrypointState::$file_mod_ctx, 'file_mod_allowed refused' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	$res = $runner->plugin( 'demo', 'ref', $noop, operation: 'install' );
+	$assert( Outcome::ARCHIVE_DOWNLOAD_FAILED === $res['outcome'] && FailureReason::ZIP_INVALID === $res['reason'], 'empty download returns ARCHIVE_DOWNLOAD_FAILED + ZIP_INVALID' );
+	$res = $runner->plugin( 'demo', 'ref', static fn (): never => throw BranchFailure::host_outcome( 'provider_rate_limited', null, 'http_429' ), operation: 'install' );
+	$assert( 'provider_rate_limited' === $res['outcome'] && 'http_429' === $res['detail'], 'host_outcome propagates cleanly' );
+	$caught = null;
+	try {
+		$runner->plugin( 'demo', 'ref', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) );
+	} catch ( BranchFailure $err ) {
+		$caught = $err;
+	}
+	$assert( $caught instanceof BranchFailure && $caught->ambiguous && FailureReason::LOCK_STORAGE === $caught->reason, 'ambiguous BranchFailure escapes' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins = array(
+		'demo/a.php' => array( 'Version' => '1.0.0' ),
+		'demo/b.php' => array( 'Version' => '1.0.0' ),
+	);
+	$res = $runner->plugin( 'demo', 'ref', $noop, operation: 'install', expected_identifier: 'demo/a.php' );
+	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::MULTIPLE_PLUGINS === $res['reason'], '>1 plugin files in target folder fail closed on install' );
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines DISALLOW_FILE_MODS.
+	define( 'DISALLOW_FILE_MODS', true );
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'DISALLOW_FILE_MODS refused' );
+} finally {
+	if ( is_dir( $root ) ) {
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean isolated fixture tree.
+			$entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean isolated fixture root.
+		rmdir( $root );
+	}
+}
+
+echo "PASS 1.0 runner plugin() 3-arg entrypoint, containment, S1, L1, L2, and policy proofs\n";

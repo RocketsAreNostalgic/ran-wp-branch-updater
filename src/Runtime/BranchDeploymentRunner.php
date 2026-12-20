@@ -6,7 +6,9 @@ namespace RAN\WPBranchUpdater\V1\Runtime;
 
 use Closure;
 use InvalidArgumentException;
+use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\PackageDirectory;
+use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Contract\BranchHost;
@@ -90,19 +92,24 @@ final class BranchDeploymentRunner {
 	/**
 	 * Deploy one plugin branch archive using the built-in WordPress host adapter.
 	 *
-	 * Infers 'update' when $installed_identifier is non-null and 'install' when null.
+	 * Accepts a relative `slug/file.php` identifier, an absolute file path strictly inside
+	 * `WP_PLUGIN_DIR`, or (for `'install'` only) a bare plugin folder slug.
+	 *
+	 * WordPress Core's temporary backup restore and cleanup run on PHP `shutdown` after
+	 * `WordPressUpdaterLock::run()` releases the lock; callers (such as long-running CLI
+	 * processes) must not retry in the same PHP process after an uncertain result.
 	 *
 	 * @param callable(string, int): void $download
 	 * @return DeploymentResult
-	 * @throws InvalidArgumentException When target arguments are invalid.
+	 * @throws InvalidArgumentException When target arguments, staging directory, or byte limits are invalid.
 	 * @throws BranchFailure            When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
 	public function plugin(
-		string $slug,
+		string $plugin_file,
 		string $resolved_ref,
 		callable $download,
-		string $staging_directory,
-		?string $installed_identifier = null,
+		string $operation = 'update',
+		?string $staging_directory = null,
 		?string $subdirectory = null,
 		?string $expected_identifier = null,
 		?string $selected_commit = null,
@@ -110,8 +117,12 @@ final class BranchDeploymentRunner {
 		int $maximum_artifact_bytes = PreparedArchive::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
 		?WordPressUpdaterLock $lock = null
 	): array {
+		if ( ! in_array( $operation, array( 'install', 'update' ), true ) ) {
+			throw new InvalidArgumentException( 'Invalid deployment operation.' );
+		}
+		$parsed = self::normalize_plugin_file( $plugin_file, $operation, $expected_identifier );
 		return $this->deploy_package(
-			new BranchTarget( 'plugin', $slug, null === $installed_identifier ? 'install' : 'update', $subdirectory, $installed_identifier, $expected_identifier, $selected_commit, $allow_downgrade ),
+			new BranchTarget( 'plugin', $parsed['slug'], $operation, $subdirectory, $parsed['installed_identifier'], $parsed['expected_identifier'], $selected_commit, $allow_downgrade ),
 			$resolved_ref,
 			$download,
 			$staging_directory,
@@ -123,19 +134,24 @@ final class BranchDeploymentRunner {
 	/**
 	 * Deploy one theme branch archive using the built-in WordPress host adapter.
 	 *
-	 * Infers 'update' when $installed_identifier is non-null and 'install' when null.
+	 * Accepts a bare stylesheet slug or an absolute `style.css` path strictly inside the
+	 * active WordPress theme root.
+	 *
+	 * WordPress Core's temporary backup restore and cleanup run on PHP `shutdown` after
+	 * `WordPressUpdaterLock::run()` releases the lock; callers (such as long-running CLI
+	 * processes) must not retry in the same PHP process after an uncertain result.
 	 *
 	 * @param callable(string, int): void $download
 	 * @return DeploymentResult
-	 * @throws InvalidArgumentException When target arguments are invalid.
+	 * @throws InvalidArgumentException When target arguments, staging directory, or byte limits are invalid.
 	 * @throws BranchFailure            When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
 	public function theme(
-		string $slug,
+		string $stylesheet,
 		string $resolved_ref,
 		callable $download,
-		string $staging_directory,
-		?string $installed_identifier = null,
+		string $operation = 'update',
+		?string $staging_directory = null,
 		?string $subdirectory = null,
 		?string $expected_identifier = null,
 		?string $selected_commit = null,
@@ -143,8 +159,12 @@ final class BranchDeploymentRunner {
 		int $maximum_artifact_bytes = PreparedArchive::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
 		?WordPressUpdaterLock $lock = null
 	): array {
+		if ( ! in_array( $operation, array( 'install', 'update' ), true ) ) {
+			throw new InvalidArgumentException( 'Invalid deployment operation.' );
+		}
+		$slug = self::normalize_stylesheet( $stylesheet );
 		return $this->deploy_package(
-			new BranchTarget( 'theme', $slug, null === $installed_identifier ? 'install' : 'update', $subdirectory, $installed_identifier, $expected_identifier, $selected_commit, $allow_downgrade ),
+			new BranchTarget( 'theme', $slug, $operation, $subdirectory, 'update' === $operation ? $slug : null, 'install' === $operation ? ( $expected_identifier ?? $slug ) : $expected_identifier, $selected_commit, $allow_downgrade ),
 			$resolved_ref,
 			$download,
 			$staging_directory,
@@ -156,16 +176,23 @@ final class BranchDeploymentRunner {
 	/**
 	 * @param callable(string, int): void $download
 	 * @return DeploymentResult
-	 * @throws BranchFailure When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
+	 * @throws InvalidArgumentException When staging directory or artifact byte limits are invalid.
+	 * @throws BranchFailure            When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
 	private function deploy_package(
 		BranchTarget $target,
 		string $resolved_ref,
 		callable $download,
-		string $staging_directory,
+		?string $staging_directory,
 		int $maximum_artifact_bytes,
 		?WordPressUpdaterLock $lock
 	): array {
+		ArchiveSafety::maximum_expanded_bytes( $maximum_artifact_bytes );
+		if ( null === $staging_directory ) {
+			$staging_directory = rtrim( function_exists( 'get_temp_dir' ) ? get_temp_dir() : sys_get_temp_dir(), '/\\' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater';
+		} elseif ( '' === trim( $staging_directory ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $staging_directory ) ) {
+			throw new InvalidArgumentException( 'Invalid staging directory.' );
+		}
 		$acquire = static fn (): PreparedArchive => PreparedArchive::download_and_validate( $resolved_ref, $download, $target, $staging_directory, $maximum_artifact_bytes );
 		$host    = new class( $target, $acquire, $lock ?? new WordPressUpdaterLock() ) implements BranchHost {
 			/** @var array{outcome:Outcome|string,reason:?FailureReason,detail:?string,cleanup_failed:bool} */
@@ -190,14 +217,13 @@ final class BranchDeploymentRunner {
 			public function verify_current_head(): void {}
 
 			public function read_target( string $phase ): ?array {
-				$refresh = 'pre_lock' !== $phase;
 				if ( 'plugin' === $this->target->package_type ) {
-					if ( $refresh && function_exists( 'wp_clean_plugins_cache' ) ) {
-						wp_clean_plugins_cache( false );
-					}
-					if ( ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) )
+					if ( ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) || ! function_exists( 'wp_clean_plugins_cache' ) )
 						&& defined( 'ABSPATH' ) && '' !== trim( ABSPATH ) && is_file( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
 						require_once ABSPATH . 'wp-admin/includes/plugin.php';
+					}
+					if ( function_exists( 'wp_clean_plugins_cache' ) ) {
+						wp_clean_plugins_cache( false );
 					}
 					if ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) ) {
 						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason; never rendered directly.
@@ -208,6 +234,10 @@ final class BranchDeploymentRunner {
 						$file   = $this->target->installed_identifier;
 						$header = $plugins[ $file ] ?? null;
 						if ( ! is_array( $header ) ) {
+							if ( 'update' === $this->target->operation && in_array( $phase, array( 'pre_lock', 'locked' ), true ) ) {
+								// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
+								throw new BranchFailure( 'Installed package was not found.', FailureReason::BASELINE_UNREADABLE, Outcome::POLICY_BLOCKED );
+							}
 							return null;
 						}
 					} else {
@@ -233,8 +263,8 @@ final class BranchDeploymentRunner {
 						'active'     => is_plugin_active( $file ),
 					);
 				}
-				if ( $refresh && function_exists( 'wp_clean_themes_cache' ) ) {
-					wp_clean_themes_cache( false );
+				if ( function_exists( 'wp_clean_themes_cache' ) ) {
+					wp_clean_themes_cache( true );
 				}
 				if ( ! function_exists( 'wp_get_theme' ) || ! function_exists( 'get_stylesheet' ) || ! function_exists( 'get_template' ) ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason; never rendered directly.
@@ -242,6 +272,10 @@ final class BranchDeploymentRunner {
 				}
 				$theme = wp_get_theme( $this->target->slug );
 				if ( ! $theme->exists() ) {
+					if ( 'update' === $this->target->operation && in_array( $phase, array( 'pre_lock', 'locked' ), true ) ) {
+						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
+						throw new BranchFailure( 'Installed package was not found.', FailureReason::BASELINE_UNREADABLE, Outcome::POLICY_BLOCKED );
+					}
 					return null;
 				}
 				$version = $theme->get( 'Version' );
@@ -287,6 +321,121 @@ final class BranchDeploymentRunner {
 		};
 		$this->run( $target, $host );
 		return $host->result;
+	}
+
+	/** @return array{slug:string,installed_identifier:?string,expected_identifier:?string} */
+	private static function normalize_plugin_file( string $plugin_file, string $operation, ?string $expected_identifier ): array {
+		if ( '' === $plugin_file || trim( $plugin_file ) !== $plugin_file || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $plugin_file ) ) {
+			throw new InvalidArgumentException( 'Invalid plugin file identifier.' );
+		}
+		if ( self::is_absolute_path( $plugin_file ) ) {
+			if ( ! defined( 'WP_PLUGIN_DIR' ) || '' === trim( WP_PLUGIN_DIR ) ) {
+				throw new InvalidArgumentException( 'WordPress plugin directory is unavailable.' );
+			}
+			$relative = self::strip_contained_root( $plugin_file, WP_PLUGIN_DIR );
+			if ( ! self::is_valid_plugin_identifier( $relative ) ) {
+				throw new InvalidArgumentException( 'Invalid plugin file identifier.' );
+			}
+			return array(
+				'slug'                 => dirname( $relative ),
+				'installed_identifier' => 'update' === $operation ? $relative : null,
+				'expected_identifier'  => 'install' === $operation ? ( $expected_identifier ?? $relative ) : $expected_identifier,
+			);
+		}
+		if ( str_contains( $plugin_file, '\\' ) || 1 === preg_match( '~(?:^|/)\.\.(?:$|/)~', $plugin_file ) ) {
+			throw new InvalidArgumentException( 'Invalid plugin file identifier.' );
+		}
+		if ( 'install' === $operation && ! str_contains( $plugin_file, '/' ) ) {
+			if ( ! PackageDirectory::is_valid_name( $plugin_file ) ) {
+				throw new InvalidArgumentException( 'Invalid plugin slug.' );
+			}
+			return array(
+				'slug'                 => $plugin_file,
+				'installed_identifier' => null,
+				'expected_identifier'  => $expected_identifier,
+			);
+		}
+		if ( ! self::is_valid_plugin_identifier( $plugin_file ) ) {
+			throw new InvalidArgumentException( 'Invalid plugin file identifier.' );
+		}
+		return array(
+			'slug'                 => dirname( $plugin_file ),
+			'installed_identifier' => 'update' === $operation ? $plugin_file : null,
+			'expected_identifier'  => 'install' === $operation ? ( $expected_identifier ?? $plugin_file ) : $expected_identifier,
+		);
+	}
+
+	private static function normalize_stylesheet( string $stylesheet ): string {
+		if ( '' === $stylesheet || trim( $stylesheet ) !== $stylesheet || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $stylesheet ) ) {
+			throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
+		}
+		if ( self::is_absolute_path( $stylesheet ) || str_contains( $stylesheet, '/' ) || str_contains( $stylesheet, '\\' ) ) {
+			if ( ! self::is_absolute_path( $stylesheet ) ) {
+				throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
+			}
+			$theme_root = function_exists( 'get_theme_root' ) ? get_theme_root() : '';
+			if ( '' === trim( $theme_root ) && defined( 'WP_CONTENT_DIR' ) && '' !== trim( WP_CONTENT_DIR ) ) {
+				$theme_root = rtrim( WP_CONTENT_DIR, '/\\' ) . '/themes';
+			}
+			if ( '' === trim( $theme_root ) ) {
+				throw new InvalidArgumentException( 'WordPress theme root is unavailable.' );
+			}
+			$relative = self::strip_contained_root( $stylesheet, $theme_root );
+			if ( 1 !== substr_count( $relative, '/' ) || 'style.css' !== basename( $relative ) ) {
+				throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
+			}
+			$slug = dirname( $relative );
+			if ( ! PackageDirectory::is_valid_name( $slug ) ) {
+				throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
+			}
+			return $slug;
+		}
+		if ( ! PackageDirectory::is_valid_name( $stylesheet ) ) {
+			throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
+		}
+		return $stylesheet;
+	}
+
+	private static function is_absolute_path( string $path ): bool {
+		return str_starts_with( $path, '/' ) || str_starts_with( $path, '\\' ) || 1 === preg_match( '/\A[A-Za-z]:[\/\\\\]/', $path );
+	}
+
+	private static function is_valid_plugin_identifier( string $identifier ): bool {
+		return strlen( $identifier ) <= 191
+			&& 1 === substr_count( $identifier, '/' )
+			&& str_ends_with( $identifier, '.php' )
+			&& PluginFileIdentifier::is_valid( $identifier )
+			&& PackageDirectory::is_valid_name( dirname( $identifier ) );
+	}
+
+	private static function strip_contained_root( string $path, string $root ): string {
+		if ( '' === trim( $root ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $root ) || 1 === preg_match( '~(?:^|[\\\\/])\.\.(?:$|[\\\\/])~', $path ) ) {
+			throw new InvalidArgumentException( 'Invalid package path.' );
+		}
+		$norm_path  = str_replace( '\\', '/', $path );
+		$norm_root  = rtrim( str_replace( '\\', '/', $root ), '/' );
+		$real_root  = realpath( $root );
+		$canon_root = false === $real_root ? '' : rtrim( str_replace( '\\', '/', $real_root ), '/' );
+		$real_path  = realpath( $path );
+		$candidates = array_values( array_unique( array_filter( array( $norm_root, $canon_root ), static fn ( string $prefix ): bool => '' !== $prefix ) ) );
+		foreach ( $candidates as $prefix ) {
+			if ( str_starts_with( $norm_path, $prefix . '/' ) ) {
+				if ( '' !== $canon_root ) {
+					$real_check = false !== $real_path ? $real_path : realpath( dirname( $path ) );
+					if ( false !== $real_check && ! str_starts_with( str_replace( '\\', '/', $real_check ), $canon_root . '/' ) ) {
+						throw new InvalidArgumentException( 'Package path is outside its WordPress root.' );
+					}
+				}
+				return substr( $norm_path, strlen( $prefix ) + 1 );
+			}
+		}
+		if ( '' !== $canon_root && false !== $real_path ) {
+			$canon_path = str_replace( '\\', '/', $real_path );
+			if ( str_starts_with( $canon_path, $canon_root . '/' ) ) {
+				return substr( $canon_path, strlen( $canon_root ) + 1 );
+			}
+		}
+		throw new InvalidArgumentException( 'Package path is outside its WordPress root.' );
 	}
 
 	/** @param RunState $state */
