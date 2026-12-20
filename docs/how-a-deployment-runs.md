@@ -26,7 +26,7 @@ The steps below are the ones Booster uses, through `run()`. [`plugin()` and `the
 | Step | What happens | If it fails |
 | --- | --- | --- |
 | 1 | Confirm this site can modify files. | `policy_blocked` or a Booster code |
-| 2 | Read what's installed now. Booster can refuse here if site policy blocks the run. | `policy_blocked` or a Booster code |
+| 2 | Read what's installed now. A new install stops if the package or a folder with its name is already there. Booster can refuse here if site policy blocks the run. | `policy_blocked` or a Booster code |
 | 3 | Download the ZIP and check that it's safe and valid. | `archive_download_failed`, `archive_integrity_failed`, or a Booster code |
 | 4 | If a specific commit was requested, confirm the ZIP came from it. | `provider_failed` |
 | 5 | Block older versions, unless a downgrade to a specific commit was allowed. | `downgrade_blocked` |
@@ -39,7 +39,7 @@ The steps below are the ones Booster uses, through `run()`. [`plugin()` and `the
 | Step | What happens | If it fails |
 | --- | --- | --- |
 | 9 | Take WordPress's update lock so no other update runs alongside this one. | `lock_unavailable`, a Booster code, or throws `BranchFailure` on a lock storage error |
-| 10 | Read what's installed again. Booster can refuse here if site policy blocks the run, such as a new install it already manages. | `policy_blocked` or a Booster code |
+| 10 | Read what's installed again, and repeat the check for a new install. Booster can refuse here if site policy blocks the run, such as a new install it already manages. | `policy_blocked` or a Booster code |
 | 11 | Repeat the downgrade check against the fresh installed version. | `downgrade_blocked` |
 | 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
 | 13 | Stop if WordPress is already in maintenance mode. | `deployment_maintenance_active` |

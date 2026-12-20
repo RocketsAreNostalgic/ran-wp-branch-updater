@@ -17,7 +17,7 @@ Checks that run before files can change may also return a custom outcome string 
 | Code (`Outcome` value) | What happened |
 | --- | --- |
 | `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` wasn't enabled with a `selected_commit`. |
-| `policy_blocked` | Target is a version-control checkout, the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `plugin()` and `theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs, or a plugin install folder that already holds multiple plugin files. |
+| `policy_blocked` | A new install's package or folder is already there, the target is a version-control checkout, the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `plugin()` and `theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs, or a plugin install folder that already holds multiple plugin files. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
 | `preflight_failed` | The ZIP wasn't ready for WordPress, such as when a child theme's parent isn't installed. |
 | `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
@@ -46,7 +46,7 @@ Never retry these outcomes automatically; inspect the site first.
 | `BranchFailure` (`$ambiguous` is `true`) | A lock database or release error (`lock_storage`, `lock_release`) or failed state save (`durability_uncertain`) left the run uncertain. Sets `$cleanup_failed` to `true` if ZIP cleanup also failed. | Maybe |
 | Any other `Throwable` | `BranchHost::finish()` threw while saving the final outcome (`run()` only). | Maybe |
 
-`BranchTarget`, `PreparedArchive::download_and_validate()`, `BranchDeploymentRunner::plugin()`, and `BranchDeploymentRunner::theme()` throw `InvalidArgumentException` for invalid arguments — such as a bad slug or path, an unknown operation, `expected_identifier` on an update, `allow_downgrade: true` without `selected_commit`, an invalid staging directory, or an out-of-range size limit.
+`BranchTarget`, `PreparedArchive::download_and_validate()`, `BranchDeploymentRunner::plugin()`, and `BranchDeploymentRunner::theme()` throw `InvalidArgumentException` for invalid arguments — such as a bad slug or path, an empty commit, an unknown operation, `expected_identifier` on an update, `allow_downgrade: true` without `selected_commit`, an invalid staging directory, or an out-of-range size limit.
 
 ## Every `FailureReason` value
 

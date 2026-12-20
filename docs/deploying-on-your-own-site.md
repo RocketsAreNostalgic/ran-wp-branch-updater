@@ -68,7 +68,7 @@ try {
 }
 
 if ( $result['cleanup_failed'] ) {
-	echo "The temporary ZIP couldn't be deleted.\n";
+	echo "The temporary files couldn't be deleted.\n";
 }
 
 if ( Outcome::DEPLOYED !== $result['outcome'] ) {
@@ -108,7 +108,7 @@ $result = $runner->plugin( 'example-plugin', $commit, $download, operation: 'ins
 $result = $runner->theme( 'example-theme', $commit, $download, operation: 'install' );
 ```
 
-For a plugin, you can pass the folder name, as here, or `example-plugin/example-plugin.php` to insist on that main file. If the package is already installed, update it instead: an install never replaces an existing folder.
+For a plugin, you can pass the folder name, as here, or `example-plugin/example-plugin.php` to insist on that main file. If the package, or any folder with its name, is already there, the install stops with `policy_blocked` before downloading anything. Update it instead.
 
 ## Arguments
 
@@ -117,7 +117,7 @@ The first three are required. Pass the others by name.
 | Argument | Default | What it does |
 | --- | --- | --- |
 | `$plugin_file` or `$stylesheet` | Required | The [plugin or theme](#naming-the-plugin-or-theme) to deploy. |
-| `$resolved_ref` | Required | The commit you're deploying. It's only compared with `$selected_commit`, if you pass one. It isn't checked against the ZIP or the Git host. |
+| `$resolved_ref` | Required | The commit you're deploying. It can't be empty. It's only compared with `$selected_commit`, if you pass one. It isn't checked against the ZIP or the Git host. |
 | `$download` | Required | Your download function. It receives the file to write to and the size limit in bytes. |
 | `$operation` | `'update'` | `'update'` or `'install'`. |
 | `$staging_directory` | A temporary folder | Where the ZIP is kept [while it's checked](#the-staging-folder). |
@@ -131,15 +131,15 @@ The first three are required. Pass the others by name.
 ### Naming the plugin or theme
 
 - **A plugin:** `folder/file.php`, or the full path to that file inside WordPress's plugins folder. For a new install, the folder name is enough. A plugin that's a single file with no folder isn't supported.
-- **A theme:** its folder name, or the full path to its `style.css` inside WordPress's main themes folder. For a theme in any other themes folder, use the folder name.
+- **A theme:** its folder name, or the full path to its `style.css`. For an update, the path must be where WordPress keeps that theme. For a new install, it must be in WordPress's main themes folder.
 
 If the plugin's or theme's folder is a symlink to somewhere else, don't use the full path.
 
 ### The staging folder
 
-By default, the ZIP goes in a `ran-branch-updater` folder inside WordPress's temporary folder. If WordPress can't write to the system's temporary folder, it uses `wp-content`, where the web server might serve the ZIP. If your code is private, pass a folder outside the web root.
+By default, each run creates a new folder with a random name inside WordPress's temporary folder, and deletes it afterward. To choose where that is, set `WP_TEMP_DIR` in `wp-config.php`. Without it, WordPress uses the system's temporary folder, or `wp-content` if it can't write there. The web server might serve a ZIP from `wp-content`, so if your code is private, set `WP_TEMP_DIR` to a folder outside the web root, or pass `$staging_directory`.
 
-The folder has to belong to the system user that runs the script. If the web server's user created it and you then run a script as yourself, the deployment stops with `archive_download_failed` (`archive_prepare_failed`). It's best to run the script as the user that owns WordPress's files. Otherwise, the new files can end up with an owner that stops WordPress updating them later.
+A folder you pass has to belong to the system user that runs the script. If the web server's user created it and you then run a script as yourself, the deployment stops with `archive_download_failed` (`archive_prepare_failed`). It's best to run the script as the user that owns WordPress's files. Otherwise, the new files can end up with an owner that stops WordPress updating them later.
 
 ## What comes back
 
@@ -150,7 +150,7 @@ The folder has to belong to the system user that runs the script. If the web ser
 | `outcome` | An `Outcome`. `Outcome::DEPLOYED` means it worked. It's a string only if your own code throws `BranchFailure::host_outcome()` with a custom code. |
 | `reason` | A `FailureReason` with more detail, or `null`. |
 | `detail` | A short piece of text, such as a version number, or `null`. Escape it before you show it. |
-| `cleanup_failed` | `true` if the temporary ZIP couldn't be deleted. |
+| `cleanup_failed` | `true` if the temporary ZIP, or the folder made for it, couldn't be deleted. |
 
 [Failure reasons](failure-reasons.md) explains every outcome and reason. Two you may meet first are both `policy_blocked`: with `baseline_unreadable`, the package you're updating isn't installed. With no reason, the site doesn't allow file changes, or it's a multisite.
 
@@ -170,7 +170,7 @@ Then check:
 1. **The site loads.** If it's stuck in maintenance mode, look for a `.maintenance` file in WordPress's root folder.
 2. **The plugin or theme is complete.** Check its files, its version, and whether it's active. If files are missing, look in `wp-content/upgrade-temp-backup/` for the old ones.
 3. **The update lock is free,** if the reason was `lock_storage` or `lock_release`. A lock that's left behind expires after an hour.
-4. **No ZIP is left behind,** if `cleanup_failed` is `true`. Look in the staging folder.
+4. **No temporary files are left behind,** if `cleanup_failed` is `true`. Look in the staging folder.
 
 ## What Booster adds
 
