@@ -15,7 +15,7 @@
 ## What it does
 
 - Checks the ZIP before WordPress touches any files: its paths, size, headers, version, and the PHP and WordPress versions it needs.
-- Checks the branch or commit again just before taking the update lock, and the ZIP again once it holds the lock, so nothing can change in between unnoticed.
+- Checks the branch or commit again just before taking the update lock, and the ZIP again right before WordPress unpacks it.
 - Refuses to install an older version from a branch. To go back on purpose, Booster explicitly allows a downgrade for one exact commit that an administrator confirmed.
 - Returns a fixed outcome code and reports any failure reason to Booster. It throws an error when it can't be sure what was recorded, or when a lock error leaves the run uncertain.
 

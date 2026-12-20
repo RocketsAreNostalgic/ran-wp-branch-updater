@@ -24,35 +24,35 @@ Several checks run before the lock and again after taking it, because the site o
 | 4 | If a specific commit was requested, confirm the ZIP came from it. | `provider_failed` |
 | 5 | Block older versions, unless a downgrade to a specific commit was allowed. | `downgrade_blocked` |
 | 6 | Check that the local ZIP is ready for WordPress, and that a child theme's parent is installed. | `preflight_failed` or `archive_integrity_failed` |
-| 7 | Save the resolved commit in Booster's attempt record. | Throws `BranchFailure` if saving is uncertain |
+| 7 | Save the resolved commit in Booster's attempt record. | `preflight_failed`, a Booster code, or throws `BranchFailure` if saving is uncertain |
 | 8 | Ask the Git host to confirm the branch head or commit is still valid. | `provider_failed` or a Booster code |
 
 ### Under the lock
 
 | Step | What happens | If it fails |
 | --- | --- | --- |
-| 9 | Take WordPress's update lock so no other update runs alongside this one. | `lock_unavailable` or throws a lock error |
+| 9 | Take WordPress's update lock so no other update runs alongside this one. | `lock_unavailable`, a Booster code, or throws `BranchFailure` on a lock storage error |
 | 10 | Read what's installed again. Booster can refuse here if site policy blocks the run, such as a new install it already manages. | `policy_blocked` or a Booster code |
 | 11 | Repeat the downgrade check against the fresh installed version. | `downgrade_blocked` |
 | 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
 | 13 | Stop if WordPress is already in maintenance mode. | `deployment_maintenance_active` |
-| 14 | Check again that the site can modify files, and repeat step 6. | `policy_blocked`, `preflight_failed`, or `archive_integrity_failed` |
-| 15 | Stop if the target folder directly contains `.git`, `.svn`, `.hg`, or `.bzr`. There is no override. | `policy_blocked` |
-| 16 | Record that file changes are about to begin. | `lock_unavailable` if the lock was lost, or throws `BranchFailure` if saving is uncertain |
-| 17 | Recheck the ZIP's SHA-256 hash, then hand the ZIP to WordPress to install or update the files. | Continues to step 18, or `interrupted` on an error |
+| 14 | Check again that the site can modify files, and repeat step 6. | `policy_blocked`, `preflight_failed`, `archive_integrity_failed`, or a Booster code |
+| 15 | Work out the target folder's path. Stop if that isn't possible, or if the folder directly contains `.git`, `.svn`, `.hg`, or `.bzr`. There is no override. | `policy_blocked` |
+| 16 | Record that file changes are about to begin. | `lock_unavailable` if the lock was lost, `policy_blocked` or another Booster code, or throws `BranchFailure` if saving is uncertain |
+| 17 | Hand the ZIP to WordPress to install or update the files. Its SHA-256 hash is checked again right before WordPress unpacks it. | Continues to step 18, or `interrupted` on an error |
 
 ### After WordPress runs
 
-An unexpected error in steps 18 or 19 ends as `interrupted`.
+An unexpected error in step 18 or 19 ends as `interrupted`. If step 20 can't read the installed package, the run ends as `restoration_uncertain`. At any step, a `BranchFailure` with `$ambiguous` set to `true` is thrown from `run()` instead of returning an outcome.
 
 | Step | What happens | If it fails |
 | --- | --- | --- |
 | 18 | Check that WordPress didn't leave maintenance mode turned on. | `maintenance_remaining` |
 | 19 | On success, verify the package, version, and active state, and adopt installs. | `installed_version_mismatch`, `activation_state_changed`, or `persistence_uncertain` |
-| 20 | On failure, confirm the previous package is intact or the install folder is still missing. | `upgrader_failed` if WordPress clearly failed and that's confirmed; otherwise `restoration_uncertain` |
+| 20 | On failure, check that the previous package still has the same identifier, version, and active state, or that a new install's folder is still missing. | `upgrader_failed` if WordPress reported a clear failure and this check passes; otherwise `restoration_uncertain` |
 | 21 | Delete the temporary ZIP, release the lock, and report the outcome through `finish()`. | Throws `BranchFailure` on a lock or durability error, or any error from `finish()` |
 
-If deleting the temporary ZIP fails in step 21, the runner passes `cleanup_failed: true` to `finish()` without replacing `deployed` or a primary failure reason. It reports `cleanup_also_failed` only when there was no other failure.
+If deleting the temporary ZIP fails in step 21, the runner passes `cleanup_failed: true` to `finish()` without replacing `deployed` or a primary failure reason. It reports `cleanup_also_failed` only when there's no other failure reason to report.
 
 ## How the lock works
 

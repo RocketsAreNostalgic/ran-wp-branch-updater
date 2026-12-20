@@ -17,7 +17,7 @@ Checks that run before files can change may also return a Booster-specific outco
 | Code (`Outcome` value) | What happened |
 | --- | --- |
 | `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` wasn't enabled with a `selected_commit`. |
-| `policy_blocked` | Target is a version-control checkout, its folder couldn't be found, or a host policy check failed without a specific code. |
+| `policy_blocked` | Target is a version-control checkout, the path to its folder couldn't be worked out, or a host policy check failed without a specific code. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
 | `preflight_failed` | The ZIP wasn't ready for WordPress, such as when a child theme's parent isn't installed. |
 | `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
@@ -145,7 +145,13 @@ Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePack
 
 `BranchHost::finish()` receives the outcome, failure reason, screened detail, and `$cleanup_failed` flag directly. If deleting the temporary ZIP fails, `$cleanup_failed` is `true` without replacing `deployed` or a primary failure.
 
-When catching errors from `PreparedArchive::download_and_validate()` or `BranchDeploymentRunner::run()`, call `BranchFailure::find()` to pull the `BranchFailure` out of an exception chain. If deleting a rejected ZIP failed too, it still returns the original reason; if an error in the chain has `$ambiguous` set to `true`, it returns the outermost uncertain error first.
+When catching errors from `PreparedArchive::download_and_validate()` or `BranchDeploymentRunner::run()`, call `BranchFailure::find()` to get the most useful `BranchFailure` from the first eight exceptions in the chain:
+
+- If any of them has `$ambiguous` set to `true`, it returns the outermost one.
+- Otherwise, it returns the outermost one with a reason, and prefers any other reason to `cleanup_also_failed`.
+- If there's neither, it returns `null`.
+
+If deleting a rejected ZIP failed too, the failure you get back may still have `$cleanup_failed` set to `false`. To find out, check the other exceptions in the chain.
 
 Every detail string passes through `BranchFailure::screen_detail()`, which keeps only ASCII letters, digits, spaces, dots, underscores, and hyphens. It then runs updater support's `FailureText::strict()` with a 64-byte limit, dropping anything unsafe to `null`; see [updater support's failure-text rules](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md). Escape `detail` on output, and never copy raw exception or `WP_Error` messages into UI text.
 
