@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "c138fd127bd6f30725f3df2e7cc2f288",
+    "content-hash": "0633ccb6031a3d1cd8ade4278487f315",
     "packages": [
         {
             "name": "rocketsarenostalgic/updater-support",
@@ -1018,14 +1018,14 @@
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {
-        "php": "^8.2",
+        "php": "^8.3",
         "ext-hash": "*",
         "ext-json": "*",
         "ext-zip": "*"
     },
     "platform-dev": {},
     "platform-overrides": {
-        "php": "8.2.0"
+        "php": "8.3.0"
     },
     "plugin-api-version": "2.9.0"
 }

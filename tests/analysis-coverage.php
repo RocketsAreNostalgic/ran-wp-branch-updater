@@ -19,7 +19,7 @@ if ( 8 !== ( $config['parameters']['level'] ?? null )
 	|| array( 'vendor/szepeviktor/phpstan-wordpress/extension.neon' ) !== ( $config['includes'] ?? null )
 	|| isset( $config['parameters']['fileExtensions'] )
 	|| isset( $config['parameters']['ignoreErrors'] )
-	|| 80200 !== ( $config['parameters']['phpVersion'] ?? null ) ) {
+	|| 80300 !== ( $config['parameters']['phpVersion'] ?? null ) ) {
 	throw new RuntimeException( 'Review inclusive analysis scope and its explicit role exemptions.' );
 }
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the local canonical command, never runtime or remote state.

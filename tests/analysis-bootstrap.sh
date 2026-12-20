@@ -46,8 +46,8 @@ php -r '
 $path = $argv[1];
 $source = file_get_contents($path);
 $source = str_replace(
-    "final class BranchUpdater {",
-    "final class BranchUpdater { public function analysis_probe(): void { ran_branch_analysis_probe_missing(); }",
+    "final class BranchDeploymentRunner {",
+    "final class BranchDeploymentRunner { public function analysis_probe(): void { ran_branch_analysis_probe_missing(); }",
     $source,
     $count
 );
@@ -55,7 +55,7 @@ if ($count !== 1 || file_put_contents($path, $source) === false) {
     fwrite(STDERR, "Cannot prepare production source analysis probe.\n");
     exit(1);
 }
-' "$fixture/src/Runtime/BranchUpdater.php"
+' "$fixture/src/Runtime/BranchDeploymentRunner.php"
 
 status=0
 analyze > "$fixture/invalid.json" 2> "$fixture/invalid.log" || status=$?
@@ -79,12 +79,12 @@ foreach ($report["files"][$path]["messages"] ?? [] as $message) {
 }
 fwrite(STDERR, "Missing expected production source analysis diagnostic.\n");
 exit(1);
-' "$fixture/invalid.json" "$fixture/src/Runtime/BranchUpdater.php"
+' "$fixture/invalid.json" "$fixture/src/Runtime/BranchDeploymentRunner.php"
 
 echo 'Production source analysis positive/negative contract passed.'
 
 # Root-inclusive selection must pick up new files without editing a named file list.
-cp "$root/src/Runtime/BranchUpdater.php" "$fixture/src/Runtime/BranchUpdater.php"
+cp "$root/src/Runtime/BranchDeploymentRunner.php" "$fixture/src/Runtime/BranchDeploymentRunner.php"
 mkdir -p "$fixture/new product/contracts" "$fixture/src/tests"
 for path in root-contract.php 'new product/contracts/split.php' src/tests/runtime-contract.php; do
     printf '<?php\nran_branch_new_contract_missing();\n' > "$fixture/$path"
@@ -169,13 +169,13 @@ if php "$root/tests/analysis-coverage.php" "$fixture" > "$fixture/guard.log" 2>&
 grep -q 'PHP outside lowercase .php' "$fixture/guard.log"
 rm "$fixture/example.sh"
 
-# Raising the target hides a real PHP 8.3 function from PHPStan; the independent guard must reject it.
-printf '<?php\nfunction ran_branch_floor_probe(string $json): bool { return json_validate($json); }\n' > "$fixture/floor-probe.php"
+# Raising the target hides a real PHP 8.4 function from PHPStan; the independent guard must reject it.
+printf '<?php\nfunction ran_branch_floor_probe(string $value): string { return mb_trim($value); }\n' > "$fixture/floor-probe.php"
 for profile in phpstan.neon phpstan-maintained.neon; do
     [[ "$profile" == phpstan.neon ]] && analysis_command=analyze:production || analysis_command=analyze:maintained
     if analyze > "$fixture/floor.json" 2> "$fixture/floor.log"; then exit 1; fi
     grep -q 'function.notFound' "$fixture/floor.json"
-    sed_in_place 's/phpVersion: 80200/phpVersion: 80300/' "$fixture/$profile"
+    sed_in_place 's/phpVersion: 80300/phpVersion: 80400/' "$fixture/$profile"
     analyze > "$fixture/floor-raised.json" 2> "$fixture/floor-raised.log"
     args=(); [[ "$profile" == phpstan-maintained.neon ]] && args=(--maintained)
     if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
@@ -189,7 +189,7 @@ mkdir "$fixture/tests" "$fixture/scripts"
 printf '<?php\n' > "$fixture/tests/development.php"
 printf '<?php\n' > "$fixture/scripts/development.php"
 php "$root/tests/analysis-coverage.php" "$fixture"
-printf '\tstubFiles:\n\t\t- src/Runtime/BranchUpdater.php\n' >> "$fixture/phpstan.neon"
+printf '\tstubFiles:\n\t\t- src/Runtime/BranchDeploymentRunner.php\n' >> "$fixture/phpstan.neon"
 if php "$root/tests/analysis-coverage.php" "$fixture" > "$fixture/guard.log" 2>&1; then
     echo 'Production source reclassified as stub escaped effective selection.' >&2; exit 1
 fi

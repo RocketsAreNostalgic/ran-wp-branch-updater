@@ -19,7 +19,7 @@ jobs:
   baseline:
     uses: RocketsAreNostalgic/.github/.github/workflows/quality-php-library-v2.yml@87e0b380092e0780861a5d9f6690a07f9d3dd0ac
     with:
-      php-floor: '8.2'
+      php-floor: '8.3'
       php-current: '8.5'
       php-extensions: zip
       node-version: '24.21.0'
@@ -89,7 +89,7 @@ jobs:
       - name: Set up PHP floor
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
-          php-version: '8.2'
+          php-version: '8.3'
           coverage: none
           extensions: zip
           tools: composer:v2
@@ -106,7 +106,7 @@ jobs:
           BRANCH_UPDATER_CONSUMER_ROOT="$consumer" php tests/consumer-install.php
 
   installed-wordpress:
-    name: Branch adapters / WordPress ${{ matrix.wordpress }} / PHP 8.2
+    name: Branch adapters / WordPress ${{ matrix.wordpress }} / PHP 8.3
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -133,7 +133,7 @@ jobs:
       - name: Set up PHP and WordPress CLI
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
-          php-version: '8.2'
+          php-version: '8.3'
           coverage: none
           extensions: mysqli, zip
           tools: composer:v2, wp-cli:2.12.0

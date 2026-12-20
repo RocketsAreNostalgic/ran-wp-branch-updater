@@ -4,136 +4,83 @@
 
 ---
 
-This page explains what Booster passes into the branch updater for a deployment, what each part must do, and which classes Booster also uses on their own.
+This page explains what Booster passes into the branch updater for a deployment, what `BranchHost` must do, and which classes Booster also uses on their own.
 
-Booster has two adapters: `AdmittedBranchHostAdapter` for ordinary manual and webhook deployments, and `ReturnToBranchHostAdapter` for Return to Branch (switching a release-tracked package back to a branch).
+Booster implements `BranchHost` for ordinary manual/webhook deployments and for Return to Branch (switching a release-tracked package back to a branch).
 
 ## The call Booster makes
 
-Booster builds a declaration, passes its adapter into `BranchUpdater::for_admitted_attempt()`, and calls `deploy()`:
+Booster builds a `BranchTarget`, passes it with a `BranchHost` into `BranchDeploymentRunner::run()`, and receives an `Outcome` (or a validated host pre-fence string):
 
 ```php
 <?php
 
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 
-$declaration = new BranchDeploymentDeclaration(
-	attempt_id: '42',
+$target = new BranchTarget(
 	package_type: 'plugin',
 	slug: 'example-plugin',
-	repository: 'acme/example-plugin',
-	repository_id: '123456789',
-	branch: 'main',
-	expected_head: null,
 	operation: 'update',
 	subdirectory: null,
 	installed_identifier: 'example-plugin/example-plugin.php',
 );
 
-// $host is one of the two adapters above. It supplies all five parts.
-$deployment = BranchUpdater::for_admitted_attempt( $declaration, $host, $host, $host, $host, $host );
-$outcome    = $deployment->deploy();
+$runner  = new BranchDeploymentRunner();
+$outcome = $runner->run( $target, $host );
 ```
 
-The declaration says everything about the run, so `deploy()` takes no arguments.
+`BranchDeploymentRunner` is stateless per call and invokes `WordPressCorePackageExecutor` directly. Optional constructor parameters allow overriding the executor, `.maintenance` path, or target-directory resolver for tests (`WP_PLUGIN_DIR` and `get_theme_root()` are used by default).
 
-Booster also checks `BranchUpdater::ADMITTED_API_VERSION`, now `5`, and refuses some deployments if it doesn't recognize the number. Raise it when a change here means Booster has to change too, not when you only add something, such as a new failure reason.
+## The `BranchHost` contract
 
-## The five parts Booster implements
-
-Both adapters implement all five interfaces from `RAN\WPBranchUpdater\V1\Contract`. Step numbers match [How a deployment runs](how-a-deployment-runs.md).
-
-### Record the attempt
-
-`AdmittedAttemptJournal` saves attempt progress; Booster's main adapter writes to the database, while Return to Branch tracks it in memory.
+`RAN\WPBranchUpdater\V1\Contract\BranchHost` is the single host interface (9 methods). Step numbers match [How a deployment runs](how-a-deployment-runs.md).
 
 | Method | Step | What it must do |
 | --- | --- | --- |
-| `record_resolved_ref()` | 7 | Save the resolved commit SHA. |
-| `mark_mutation_started()` | 16 | Record that file changes are starting. |
-| `finish()` | 21 | Save the final outcome code. |
-| `finish_with_reason()` | 21 | Optional subtype (`AdmittedAttemptReasonJournal`) called when a failure reason exists. |
+| `assert_mutation_allowed(): void` | 1, 14 | Throw `BranchFailure::host_outcome()` (or a `BranchFailure`) if the site can't modify files. |
+| `read_target( string $phase ): ?array` | 2, 10, 19, 20 | Read fresh package facts (`identifier`, `version`, `active`), or `null` when absent. `$phase` is `'pre_lock'`, `'locked'`, `'installed'`, or `'restored'`. Throw `BranchFailure::host_outcome()` in `'pre_lock'`/`'locked'` (or return `null` / throw in `'installed'`) if target ownership or presence violates host policy. |
+| `acquire_archive(): PreparedArchive` | 3 | Download and validate the ZIP via `PreparedArchive::download_and_validate()` and return that exact `PreparedArchive` (never clone it). |
+| `record_resolved_ref( string $ref ): void` | 7 | Persist the resolved commit SHA before verifying current head; throw `BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN )` if recording fails. |
+| `verify_current_head(): void` | 8 | Confirm on the Git host that the branch head or commit is still valid. |
+| `with_lock( callable $operation ): mixed` | 9–21 | Hold `auto_updater.lock` around `$operation` (typically via `WordPressUpdaterLock::run()`) and release it in `finally`. |
+| `mark_mutation_started(): void` | 16 | Record the mutation fence before WordPress writes files. Throw `BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN )` on persistence failure. |
+| `adopt_managed( string $identifier ): bool` | 19 | Save Booster's management record for a newly installed package; return `false` to fail with `Outcome::PERSISTENCE_UNCERTAIN` (`FailureReason::ADOPT_FAILED`). |
+| `finish( Outcome\|string $outcome, ?FailureReason $reason, ?string $detail, bool $cleanup_failed ): void` | 21 | Record the terminal outcome, structured failure reason, screened detail, and cleanup status. |
 
-### Get the ZIP
+Pre-fence host checks (`assert_mutation_allowed()`, `read_target('pre_lock'|'locked')`, `acquire_archive()`, `verify_current_head()`) may throw `BranchFailure::host_outcome( $code, $reason, $detail, $previous )` to report a Booster-specific pre-fence outcome code (matching `/\A[a-z][a-z0-9_]{0,63}\z/`). Runner-owned codes are normalized back to the closed `Outcome` enum.
 
-`AdmittedArchiveSource` downloads and checks the ZIP; both adapters delegate this to `BranchArchiveTransfer`.
+## `BranchTarget` fields
 
-| Method | Step | What it must do |
-| --- | --- | --- |
-| `prepare()` | 3 | Download the ZIP within `maximum_artifact_bytes`, validate it, and return that `PreparedArchive`. |
-| `verify_current_head()` | 8 | Confirm on the Git host that the branch head or commit is still valid. |
-
-Reuse the exact `PreparedArchive` from `prepare()` in steps 6, 14, and 17. Don't clone it, or cleaning one copy breaks checks on the other.
-
-### Describe the site
-
-`AdmittedTargetFacts` gives the runner fresh site and package state from both adapters.
-
-| Method | Step | What it must do |
-| --- | --- | --- |
-| `assert_mutation_allowed()` | 1, 14 | Throw if the site can't change files. |
-| `frozen_target()` | 2, 10 | Return installed identifier, version, and active state, or `null` on installs. |
-| `maintenance_active()` | 13, 18 | Report whether `.maintenance` exists. |
-| `target_directory()` | 15, 20 | Return the exact target folder, even when absent. |
-| `recheck_managed()` | 19 | Confirm an updated package still matches Booster's record. |
-| `installed()` | 19 | Read identifier, version, and active state after WordPress succeeds. |
-| `adopt()` | 19 | Save Booster's management record for a new install. |
-| `baseline_now()` | 20 | Re-read the package after a failed update to check if it's intact. |
-
-### Install the files
-
-`AdmittedPackageExecutor` runs WordPress; both adapters delegate to `WordPressCorePackageExecutor`.
-
-| Method | Step | What it must do |
-| --- | --- | --- |
-| `preflight()` | 6, 14 | Confirm the local ZIP hasn't changed, and a child theme's parent is installed. |
-| `execute()` | 17 | Run WordPress and return `CorePackageExecutionResult`. |
-
-### Hold the lock
-
-`MutationLock` holds the update lock; Booster's main adapter wraps `WordPressUpdaterLock` (delaying unlock until shutdown on a pending backup restore), while Return to Branch verifies an existing lock.
-
-| Method | Step | What it must do |
-| --- | --- | --- |
-| `run()` | 9–21 | Hold `auto_updater.lock` around the callback and release it in `finally`. |
-
-## Declaration fields
-
-`BranchDeploymentDeclaration` throws `RuntimeException` if any field breaks these rules:
+`BranchTarget` validates every field on construction and throws `InvalidArgumentException` if any invariant fails:
 
 | Field | Default | Rule |
 | --- | --- | --- |
-| `attempt_id` | Required | Non-empty attempt key for Booster's log. |
 | `package_type` | Required | `'plugin'` or `'theme'`. |
-| `slug` | Required | Folder name up to 191 bytes: starts with an ASCII letter or digit, uses letters, digits, dots, underscores, or hyphens, no trailing dot or Windows reserved name; case kept. |
-| `repository` | Required | Non-empty repository locator, such as `owner/repo`. |
-| `repository_id` | Required | Non-empty stable provider repository ID. |
-| `branch` | Required | Non-empty tracking branch name. |
-| `expected_head` | Required | Expected webhook commit, or `null`; must be `null` with `selected_commit`. |
+| `slug` | Required | Folder name up to 191 bytes: starts with an ASCII letter or digit, uses ASCII letters, digits, dots, underscores, or hyphens, no trailing dot or Windows reserved name; case kept. |
 | `operation` | `'update'` | `'update'` or `'install'`. New installs stay inactive. |
 | `subdirectory` | `null` | Optional safe relative subfolder inside the repository. |
-| `installed_identifier` | `null` | Existing plugin `folder/file.php` or theme folder; required on updates. The folder must match `slug`. |
-| `selected_commit` | `null` | Lowercase 40- or 64-character hex commit for a confirmed rollback. |
-| `expected_identifier` | `null` | Exact plugin `folder/file.php` or theme folder up to 191 bytes; installs only. |
-| `allow_working_copy` | `false` | Set `true` to allow overwriting a version-controlled folder. |
+| `installed_identifier` | `null` | Existing plugin `folder/file.php` (single `/`, lowercase `.php`, `<= 191` bytes, folder matching `slug`) or theme folder matching `slug`; required on updates; optional and unused by archive identity on installs. |
+| `expected_identifier` | `null` | Exact plugin `folder/file.php` or theme folder (same identifier guards); installs only. |
+| `selected_commit` | `null` | Lowercase 40- or 64-character hex commit SHA for pinning or rollback. |
+| `allow_downgrade` | `false` | Allows an older version only when `selected_commit` is also set (`allow_downgrade: true` with `selected_commit: null` throws `InvalidArgumentException`). |
 
 ## Going back to one exact commit
 
-Ordinary runs refuse older versions with `downgrade_blocked`, even with `expected_head` set. For an intentional rollback, set `selected_commit` to a 40- or 64-character lowercase hex commit and pass `expected_head: null`.
+Ordinary runs refuse older versions with `Outcome::DOWNGRADE_BLOCKED`, even when `selected_commit` is set. For an intentional rollback, set both `selected_commit` (lowercase 40- or 64-character hex) and `allow_downgrade: true`.
 
-The runner skips the downgrade check and requires the ZIP to match that commit. Booster handles administrator confirmation, leaves it unset on automatic runs, and keeps tracking `branch` afterward. Database rollbacks are separate.
+The runner skips the version-downgrade check and requires the downloaded ZIP's `resolved_ref` to match `selected_commit`. Booster handles administrator confirmation, leaves `allow_downgrade` false on automatic runs, and keeps tracking the configured branch afterward. Database rollbacks are separate.
 
-## Allowing a working copy
+## Protecting version-controlled checkouts
 
-The runner stops with `policy_blocked` if the target folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, symlink, or broken link). Parent folders and Composer files don't trigger it. Set `allow_working_copy` to `true` to override it for one run.
+The runner unconditionally stops with `Outcome::POLICY_BLOCKED` (`FailureReason::TARGET_IS_WORKING_COPY`) if the target folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, symlink, or broken link). Parent folders and Composer files don't trigger it. There is no override flag.
 
 ## Classes Booster uses by themselves
 
 - `WordPressCorePackageExecutor` (with `PreparedPackageArtifact`): installs Booster extensions, and installs or connects packages from published releases.
-- `WordPressUpdaterLock`: extended by Booster to record which operation holds `auto_updater.lock` during deployments, removals, release switches, and extension installs.
-- `PreparedArchive` (with `ArchiveOffer`): downloads and checks a branch ZIP to preview Return to Branch without changing installed files.
-- `FailureReason` and `AdmittedFailureReason`: classifies and stores why a deployment or preview failed in Booster's activity log, error logs, and support reports.
+- `WordPressUpdaterLock`: extended by Booster to record which operation holds `auto_updater.lock` during deployments, removals, release switches, and extension installs (using `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`).
+- `PreparedArchive`: downloads and checks a branch ZIP to preview Return to Branch without changing installed files.
+- `Outcome`, `BranchFailure`, and `FailureReason`: classifies and stores why a deployment or preview failed in Booster's activity log, error logs, and support reports.
 
 ## Where next
 

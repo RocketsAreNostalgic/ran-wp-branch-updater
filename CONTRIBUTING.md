@@ -42,7 +42,7 @@ Read the shared page first. This one adds what's particular to this project.
 Set up the project on your computer, then run its checks to make sure your change hasn't
 broken anything.
 
-You need PHP 8.2 or newer, Composer, Node.js 24.21.0, and Python 3. The tests use Python
+You need PHP 8.3 or newer, Composer, Node.js 24.21.0, and Python 3. The tests use Python
 to clean up after themselves.
 
 ```sh

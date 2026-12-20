@@ -4,23 +4,23 @@
 
 ---
 
-This page lists every outcome a deployment can return, the errors it can throw, every failure reason code, and how to display details safely.
+This page lists every `Outcome` a deployment can return, the errors `run()` can throw, every `FailureReason` value, and how to display details safely.
 
-## Outcome codes `deploy()` can return
+## Outcome codes `run()` can return
 
-When a deployment succeeds and passes every check afterward, `deploy()` returns `deployed`.
+When a deployment succeeds and passes every postcondition check, `BranchDeploymentRunner::run()` returns `Outcome::DEPLOYED` (`'deployed'`).
 
-Booster's own adapters can return extra pre-install codes through `AdmittedBranchStageFailure`. Those codes live in Booster's `DeploymentOutcome` class, with a few extra switch codes in `ReturnToBranchHostAdapter`.
+Pre-fence host checks can also return extra Booster-owned outcome strings by throwing `BranchFailure::host_outcome()` with a validated snake_case code matching `/\A[a-z][a-z0-9_]{0,63}\z/`. Any code matching a runner-owned `Outcome` case is normalized to that `Outcome` enum case.
 
 ### Nothing changed
 
-| Code | What happened |
+| Code (`Outcome` value) | What happened |
 | --- | --- |
-| `downgrade_blocked` | The ZIP's version is older than installed, and no `selected_commit` was set. |
-| `policy_blocked` | Target is a version-control checkout, or a policy check failed without a specific code. |
+| `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` was not enabled with a `selected_commit`. |
+| `policy_blocked` | Target is a version-control checkout, target state disagrees with install/update, or a host policy check failed without a specific code. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
 | `preflight_failed` | The ZIP wasn't ready for WordPress, such as when a child theme's parent isn't installed. |
-| `provider_failed` | The ZIP's commit didn't match `selected_commit`, or the pre-lock commit check threw. |
+| `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
 | `lock_unavailable` | The runner couldn't take WordPress's update lock. |
 | `archive_integrity_failed` | The local ZIP changed on disk before WordPress could use it. |
 | `deployment_maintenance_active` | WordPress's `.maintenance` file already existed before the run. |
@@ -30,31 +30,27 @@ Booster's own adapters can return extra pre-install codes through `AdmittedBranc
 
 Never retry these outcomes automatically; inspect the site first.
 
-| Code | What happened |
+| Code (`Outcome` value) | What happened |
 | --- | --- |
 | `interrupted` | An unexpected error happened after file writes began. |
 | `restoration_uncertain` | WordPress returned an uncertain result, or it failed and prior state couldn't be confirmed. |
 | `maintenance_remaining` | WordPress left its `.maintenance` file in place after the run. |
 | `installed_version_mismatch` | WordPress succeeded, but the installed `Version` header disagrees with the ZIP. |
 | `activation_state_changed` | An update changed active state, or a fresh install ended up active. |
-| `persistence_uncertain` | The installed identifier didn't match what was expected, or Booster couldn't save its management record. |
+| `persistence_uncertain` | The installed package couldn't be read, its identifier didn't match `expected_identifier`, or `adopt_managed()` returned `false`. |
 
-## Errors `deploy()` can throw
+## Errors `run()` can throw
 
 | Exception | When it's thrown | Files may have changed? |
 | --- | --- | --- |
-| `RuntimeException` | `deploy()` was called a second time on the same runner. | No |
-| `AdmittedBranchDurabilityFailure` | Booster's attempt record couldn't be saved (`durability_uncertain`). | Maybe |
-| `BranchDeploymentJournalFailure` | The attempt record's saved state is unknown (`journal_uncertain`). | Maybe |
-| `BranchDeploymentLockReleaseFailure` | The update lock couldn't be released (`lock_release`). | Maybe |
-| `BranchDeploymentLockStorageFailure` | A lock database query failed (`lock_storage`). | Maybe |
-| Any other `Throwable` | Booster's journal threw while writing the final outcome. | Maybe |
+| `BranchFailure` (`$ambiguous === true`) | Lock storage/release failed (`lock_storage`, `lock_release`), or host persistence threw an ambiguous durability failure (`durability_uncertain`). Carries `$cleanup_failed` if temporary ZIP cleanup also failed. | Maybe |
+| Any other `Throwable` | `BranchHost::finish()` itself threw while recording the terminal outcome. | Maybe |
 
-Those four journal and lock exceptions expose `reason()` and `as_reason()` without reading exception text. The runner also sets `last_reason()` before they escape.
+`BranchTarget::__construct()` and `PreparedArchive::download_and_validate()` throw `InvalidArgumentException` for invalid caller arguments (such as invalid slugs, `allow_downgrade: true` without `selected_commit`, or out-of-range artifact byte ceilings).
 
 ## Every `FailureReason` value
 
-A failure reason refines an outcome code; it never replaces it.
+A `FailureReason` refines an outcome; it never replaces it.
 
 ### The ZIP file
 
@@ -87,9 +83,9 @@ Rule names come from updater support's `ArchiveSafety`:
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
-| `identity_mismatch` | Installed folder or main plugin filename disagrees with the declaration. | None |
+| `identity_mismatch` | Installed folder or main plugin filename disagrees with the target. | None |
 | `header_missing` | `style.css` is missing `Theme Name`. | `Theme Name` |
-| `header_unreadable` | Name header is unreadable, repeated, or invalid. | `Plugin Name` or `Theme Name` |
+| `header_unreadable` | Name or `Template` header is unreadable, repeated, over 500 bytes, or contains control characters. | `Plugin Name`, `Theme Name`, or `Template` |
 | `version_missing` | `Version` is missing or empty. | `Version` |
 | `version_invalid` | `Version` is repeated, malformed, or over 500 bytes. | `Version` |
 | `compat_invalid` | Compatibility header is invalid, or site version can't be read. | `Requires PHP` or `Requires at least` |
@@ -134,28 +130,27 @@ Request and theme causes for `core_invalid_request`: `input_invalid`, `identifie
 
 Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePackageExecutor::UPGRADER_ERROR_CODES`, plus `source_invalid`, `subdirectory_missing`, `destination_exists`, and `move_failed`.
 
-### After the install, attempt record, and cleanup
+### After the install, durability, and cleanup
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
 | `baseline_unreadable` | Previous package couldn't be read after WordPress failed. | Keeps the WordPress detail |
 | `baseline_changed` | Package no longer matched prior state after WordPress failed. | Keeps the WordPress detail |
 | `identifier_mismatch` | Installed identifier didn't match `expected_identifier`. | None |
-| `adopt_failed` | Booster's `adopt()` returned `false` on an install. | None |
-| `durability_uncertain` | Saving Booster's attempt record failed. | None |
-| `journal_uncertain` | The attempt record's saved state is unknown. | None |
+| `adopt_failed` | Booster's `adopt_managed()` returned `false` on an install. | None |
+| `durability_uncertain` | Saving Booster's attempt record or mutation fence failed. | None |
 | `cleanup_also_failed` | Deleting the temporary ZIP failed, and there's no other reason to report. | None |
 
 ## Reading and showing reasons safely
 
-Call `last_reason()` after `deploy()` to read the failure reason. A journal can also implement `finish_with_reason()` to receive it when saving the outcome. When catching errors from `PreparedArchive::download_and_validate()`, call `ReasonedFailure::find()` to pull the reason out of the exception chain. If deleting the rejected ZIP failed too, it still returns the original reason.
+`BranchHost::finish( $outcome, $reason, $detail, $cleanup_failed )` receives the structured failure directly. If deleting the temporary ZIP fails, `$cleanup_failed` is `true` without replacing `Outcome::DEPLOYED` or a primary failure.
 
-Each `AdmittedFailureReason` holds the reason, an optional detail string, and a `cleanup_failed` flag. If deleting the temporary ZIP fails, that flag turns on without replacing `deployed` or the primary failure.
+When catching errors from `PreparedArchive::download_and_validate()` or `BranchDeploymentRunner::run()`, inspect `BranchFailure` directly or call `BranchFailure::find( $throwable )` to pull the structured failure out of an exception chain (skipping `CLEANUP_ALSO_FAILED` wrappers when an inner reason exists, while keeping an ambiguous outer failure's own reason).
 
-Every detail string passes through `screen_detail()`, which keeps only ASCII letters, digits, spaces, dots, underscores, and hyphens. It then runs updater support's `FailureText::strict()` with a 64-byte limit, dropping anything unsafe to `null`; see [updater support's failure-text rules](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md). Escape `detail` on output, and never copy raw exception or `WP_Error` messages into UI text.
+Every detail string passes through `BranchFailure::screen_detail()`, which keeps only ASCII letters, digits, spaces, dots, underscores, and hyphens (`/\A[A-Za-z0-9 ._-]+\z/D`), then runs updater support's `FailureText::strict()` with a 64-byte limit, dropping anything unsafe to `null`; see [updater support's failure-text rules](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md). Escape `detail` on output, and never copy raw exception or `WP_Error` messages into UI text.
 
 ## Where next
 
 - [How a deployment runs](how-a-deployment-runs.md): which step produces each outcome and when files can change.
 - [ZIP checks](zip-checks.md): the exact limits behind the ZIP validation reasons.
-- [What Booster supplies](what-booster-supplies.md): how Booster connects its adapters to `deploy()`.
+- [What Booster supplies](what-booster-supplies.md): how Booster connects `BranchHost` to `BranchDeploymentRunner::run()`.

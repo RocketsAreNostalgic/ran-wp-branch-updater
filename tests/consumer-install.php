@@ -4,15 +4,15 @@
 declare(strict_types=1);
 
 use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedArchiveSource;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedAttemptJournal;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedBranchArtifact;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedPackageExecutor;
-use RAN\WPBranchUpdater\V1\Contract\AdmittedTargetFacts;
-use RAN\WPBranchUpdater\V1\Contract\MutationLock;
-use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentDeclaration;
-use RAN\WPBranchUpdater\V1\Runtime\BranchUpdater;
-use RAN\WPBranchUpdater\V1\Runtime\CorePackageExecutionResult;
+use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
+use RAN\WPBranchUpdater\V1\Contract\BranchHost;
+use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
+use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
+use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
+use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Runtime\Outcome;
+use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 
 $consumer = getenv( 'BRANCH_UPDATER_CONSUMER_ROOT' );
 if ( ! is_string( $consumer ) || '' === $consumer || ! is_file( $consumer . '/vendor/autoload.php' ) ) {
@@ -25,7 +25,12 @@ if ( false === $consumer ) {
 require $consumer . '/vendor/autoload.php';
 
 foreach ( array(
-	BranchUpdater::class,
+	BranchDeploymentRunner::class,
+	BranchTarget::class,
+	BranchFailure::class,
+	Outcome::class,
+	FailureReason::class,
+	CorePackageExecutionResult::class,
 	RAN\UpdaterSupport\V1\ArchiveSafety::class,
 	RAN\UpdaterSupport\V1\TargetWorkingCopy::class,
 	RAN\UpdaterSupport\V1\PackageDirectory::class,
@@ -40,13 +45,38 @@ foreach ( array(
 		throw new RuntimeException( 'Composer did not load an installed regular package file.' );
 	}
 }
-foreach ( array( 'Contract\\BranchProvider', 'Contract\\PackageExecutor', 'Persistence\\FileAttemptStore', 'Persistence\\FileAttemptJournal', 'Persistence\\FileMutationLock', 'Runtime\\StandaloneBranchRunner', 'Runtime\\StandalonePackageExecutor', 'Runtime\\StandaloneTargetFacts', 'Runtime\\ProviderArchiveSource', 'WordPress\\WordPressPackageExecutor', 'Archive\\PreparedArchiveArtifact', 'GitHubFixtureProvider', 'BitbucketFixtureProvider', 'RecordingExecutor', 'HeaderFormattingFixtures' ) as $retired ) {
+foreach ( array(
+	'Archive\\ArchiveOffer',
+	'Contract\\AdmittedArchiveSource',
+	'Contract\\AdmittedAttemptJournal',
+	'Contract\\AdmittedAttemptReasonJournal',
+	'Contract\\AdmittedBranchArtifact',
+	'Contract\\AdmittedPackageExecutor',
+	'Contract\\AdmittedTargetFacts',
+	'Contract\\MutationLock',
+	'Persistence\\BranchDeploymentJournalFailure',
+	'Runtime\\AdmittedBranchDurabilityFailure',
+	'Runtime\\AdmittedBranchRunner',
+	'Runtime\\AdmittedBranchStageFailure',
+	'Runtime\\AdmittedFailureReason',
+	'Runtime\\BranchDeployment',
+	'Runtime\\BranchDeploymentDeclaration',
+	'Runtime\\BranchDeploymentLockReleaseFailure',
+	'Runtime\\BranchDeploymentLockStorageFailure',
+	'Runtime\\BranchUpdater',
+	'Runtime\\CorePackageExecutionFailure',
+	'Runtime\\CorePackageExecutionResult',
+	'Runtime\\ReasonedFailure',
+	'WordPress\\InstalledPackageIdentifier',
+	'GitHubFixtureProvider',
+	'HeaderFormattingFixtures',
+) as $retired ) {
 	$name = 'RAN\\WPBranchUpdater\\V1\\' . $retired;
-	if ( class_exists( $name ) || interface_exists( $name ) ) {
+	if ( class_exists( $name ) || interface_exists( $name ) || enum_exists( $name ) ) {
 		throw new RuntimeException( 'Installed package contains a retired or development-only declaration.' );
 	}
 }
-if ( in_array( 'for_standalone', array_map( static fn( ReflectionMethod $method ): string => $method->getName(), ( new ReflectionClass( BranchUpdater::class ) )->getMethods() ), true ) || is_file( $consumer . '/vendor/rocketsarenostalgic/wp-branch-updater/bootstrap.php' ) || class_exists( 'PHPUnit\\Framework\\TestCase' ) ) {
+if ( is_file( $consumer . '/vendor/rocketsarenostalgic/wp-branch-updater/bootstrap.php' ) || class_exists( 'PHPUnit\\Framework\\TestCase' ) ) {
 	throw new RuntimeException( 'Installed package contains retired or development-only code.' );
 }
 foreach ( array( 'phpcompatibility/php-compatibility', 'phpcompatibility/phpcompatibility-paragonie', 'phpcompatibility/phpcompatibility-wp', 'phpstan/phpstan', 'ran/coding-standards', 'szepeviktor/phpstan-wordpress' ) as $dev_package ) {
@@ -54,9 +84,9 @@ foreach ( array( 'phpcompatibility/php-compatibility', 'phpcompatibility/phpcomp
 		throw new RuntimeException( 'Consumer installation includes a development dependency.' );
 	}
 }
-$archive_contract = new ReflectionClass( RAN\WPBranchUpdater\V1\Archive\PreparedArchive::class );
-if ( ! $archive_contract->implementsInterface( AdmittedBranchArtifact::class ) || ! $archive_contract->implementsInterface( RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact::class ) ) {
-	throw new RuntimeException( 'Installed prepared archive must implement both archive contracts.' );
+$archive_contract = new ReflectionClass( PreparedArchive::class );
+if ( array( PreparedPackageArtifact::class ) !== $archive_contract->getInterfaceNames() ) {
+	throw new RuntimeException( 'Installed prepared archive must implement only PreparedPackageArtifact.' );
 }
 
 // Parse the installed package's headers without WordPress or its development stubs.
@@ -70,8 +100,8 @@ foreach ( array( 'plugin', 'theme' ) as $package_type ) {
 	$zip->addFromString( 'repository/demo/' . ( 'plugin' === $package_type ? 'demo.php' : 'style.css' ), '<?php /* ' . $label . ": Demo */\r/* Version: 1.2.3 ?> ignored" );
 	$zip->close();
 	try {
-		$declaration = new BranchDeploymentDeclaration( 'consumer-header-' . $package_type, $package_type, 'demo', 'synthetic/demo', 'fixture', 'main', null, 'install', 'demo' );
-		$inspection  = ( new ArchiveValidator() )->validate( $header_path, $declaration, null, 1048576, 4194304, '6.5' );
+		$target     = new BranchTarget( $package_type, 'demo', 'install', 'demo' );
+		$inspection = ( new ArchiveValidator() )->validate( $header_path, $target, 1048576, 4194304, '6.5' );
 		if ( '1.2.3' !== $inspection['expected_version'] ) {
 			throw new RuntimeException( 'Installed package did not apply WordPress header formatting.' );
 		}
@@ -81,62 +111,46 @@ foreach ( array( 'plugin', 'theme' ) as $package_type ) {
 	}
 }
 
-$journal     = new class() implements AdmittedAttemptJournal {
-	public string $outcome = '';
-	public function record_resolved_ref( string $ref ): void {}
-	public function mark_mutation_started(): void {}
-	public function finish( string $code ): void {
-		$this->outcome = $code; }
-};
-$archives    = new class() implements AdmittedArchiveSource {
-	public function prepare( BranchDeploymentDeclaration $deployment ): AdmittedBranchArtifact {
-		unset( $deployment );
-		throw new RuntimeException( 'Unexpected archive access.' ); }
+$host    = new class() implements BranchHost {
+	public int $policy_checks       = 0;
+	public Outcome|string|null $out = null;
+	public function acquire_archive(): PreparedArchive {
+		throw new RuntimeException( 'Unexpected archive access.' );
+	}
 	public function verify_current_head(): void {
-		throw new RuntimeException( 'Unexpected archive access.' ); }
-};
-$target      = new class() implements AdmittedTargetFacts {
-	public int $policy_checks = 0;
-	public function target_directory( BranchDeploymentDeclaration $deployment ): string {
-		unset( $deployment );
-		throw new RuntimeException( 'Unexpected target access.' ); }
+		throw new RuntimeException( 'Unexpected head access.' );
+	}
+	public function read_target( string $phase ): ?array {
+		unset( $phase );
+		throw new RuntimeException( 'Unexpected target access.' );
+	}
 	public function assert_mutation_allowed(): void {
 		++$this->policy_checks;
-		throw new RuntimeException( 'Synthetic policy rejection.' ); }
-	public function frozen_target( BranchDeploymentDeclaration $deployment, bool $defer_existing ): ?array {
-		unset( $deployment, $defer_existing );
-		throw new RuntimeException( 'Unexpected target access.' ); }
-	public function maintenance_active(): bool {
-		throw new RuntimeException( 'Unexpected target access.' ); }
-	public function recheck_managed( BranchDeploymentDeclaration $deployment ): void {
-		unset( $deployment );
-		throw new RuntimeException( 'Unexpected target access.' ); }
-	public function installed( BranchDeploymentDeclaration $deployment ): array {
-		unset( $deployment );
-		throw new RuntimeException( 'Unexpected target access.' ); }
-	public function baseline_now( BranchDeploymentDeclaration $deployment, array $baseline ): ?array {
-		unset( $deployment, $baseline );
-		throw new RuntimeException( 'Unexpected target access.' ); }
-	public function adopt( BranchDeploymentDeclaration $deployment ): bool {
-		unset( $deployment );
-		throw new RuntimeException( 'Unexpected target access.' ); }
-};
-$executor    = new class() implements AdmittedPackageExecutor {
-	public function preflight( BranchDeploymentDeclaration $deployment, AdmittedBranchArtifact $artifact ): void {
-		unset( $deployment, $artifact );
-		throw new RuntimeException( 'Unexpected executor access.' ); }
-	public function execute( BranchDeploymentDeclaration $deployment, ?array $baseline, AdmittedBranchArtifact $artifact ): CorePackageExecutionResult {
-		unset( $deployment, $baseline, $artifact );
-		throw new RuntimeException( 'Unexpected executor access.' ); }
-};
-$lock        = new class() implements MutationLock {
-	public function run( callable $operation ): mixed {
+		throw new RuntimeException( 'Synthetic policy rejection.' );
+	}
+	public function adopt_managed( string $identifier ): bool {
+		unset( $identifier );
+		throw new RuntimeException( 'Unexpected adopt access.' );
+	}
+	public function with_lock( callable $operation ): mixed {
 		unset( $operation );
-		throw new RuntimeException( 'Unexpected lock access.' ); }
+		throw new RuntimeException( 'Unexpected lock access.' );
+	}
+	public function record_resolved_ref( string $ref ): void {
+		unset( $ref );
+		throw new RuntimeException( 'Unexpected ref access.' );
+	}
+	public function mark_mutation_started(): void {
+		throw new RuntimeException( 'Unexpected fence access.' );
+	}
+	public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+		unset( $reason, $detail, $cleanup_failed );
+		$this->out = $outcome;
+	}
 };
-$declaration = new BranchDeploymentDeclaration( 'consumer-attempt', 'plugin', 'demo', 'acme/demo', 'repository-id', 'main', null, 'update', null, 'demo/demo.php' );
-$deployment  = BranchUpdater::for_admitted_attempt( $declaration, $journal, $archives, $target, $executor, $lock );
-if ( 'consumer-attempt' !== $deployment->attempt_id() || 'policy_blocked' !== $deployment->deploy() || 'policy_blocked' !== $journal->outcome || 1 !== $target->policy_checks ) {
-	throw new RuntimeException( 'Installed admitted API did not journal its terminal policy outcome.' );
+$target  = new BranchTarget( 'plugin', 'demo', 'update', installed_identifier: 'demo/demo.php' );
+$outcome = ( new BranchDeploymentRunner() )->run( $target, $host );
+if ( Outcome::POLICY_BLOCKED !== $outcome || Outcome::POLICY_BLOCKED !== $host->out || 1 !== $host->policy_checks ) {
+	throw new RuntimeException( 'Installed 1.0 API did not journal its terminal policy outcome.' );
 }
-echo "PASS installed Composer consumer admitted API and header parsing\n";
+echo "PASS installed Composer consumer 1.0 API and header parsing\n";
