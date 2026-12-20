@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/Support/WordPressErrorStub.php';
+require_once __DIR__ . '/Support/WordPressThemeStub.php';
 
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Contract\BranchHost;
@@ -50,17 +51,6 @@ function remove_action( string $hook_name, callable $callback, int $priority = 1
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
 function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
 	return isset( RAN_WP_Branch_Updater_RunnerHooks::$actions[ $hook_name ] ) ? 10 : false;
-}
-// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound -- Test-only stand-in for WP_Theme used by standalone runner proof.
-class WP_Theme {
-	public function __construct( private readonly string $stylesheet ) {}
-	public function exists(): bool {
-		return 'installed-parent' === $this->stylesheet;
-	}
-	public function cache_delete(): void {}
-	public function get( string $header ): string|false {
-		return 'Version' === $header ? '1.0.0' : false;
-	}
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stub wp_get_theme() for pre-lock child-theme preflight unit proof.
 function wp_get_theme( string $stylesheet = '' ): WP_Theme {

@@ -153,4 +153,10 @@ $outcome = ( new BranchDeploymentRunner() )->run( $target, $host );
 if ( Outcome::POLICY_BLOCKED !== $outcome || Outcome::POLICY_BLOCKED !== $host->out || 1 !== $host->policy_checks ) {
 	throw new RuntimeException( 'Installed 1.0 API did not journal its terminal policy outcome.' );
 }
+$plugin_res = ( new BranchDeploymentRunner() )->plugin( 'demo/demo.php', 'local', static function (): void {}, staging_directory: $consumer . '/staging' );
+$theme_res  = ( new BranchDeploymentRunner() )->theme( 'demo', 'local', static function (): void {}, staging_directory: $consumer . '/staging' );
+if ( Outcome::POLICY_BLOCKED !== $plugin_res['outcome'] || FailureReason::BASELINE_UNREADABLE !== $plugin_res['reason']
+	|| Outcome::POLICY_BLOCKED !== $theme_res['outcome'] || FailureReason::BASELINE_UNREADABLE !== $theme_res['reason'] ) {
+	throw new RuntimeException( 'Installed plugin()/theme() entrypoints must fail closed when WordPress APIs are absent.' );
+}
 echo "PASS installed Composer consumer 1.0 API and header parsing\n";

@@ -45,6 +45,7 @@ final class InstalledWordPressProof {
 			$this->package( $type, true );
 			$this->initial_identity( $type, false );
 			$this->initial_identity( $type, true );
+			$this->runner_entrypoint( $type );
 		}
 	}
 
@@ -775,6 +776,94 @@ final class InstalledWordPressProof {
 		self::check( ( Outcome::DEPLOYED === $expected ? 1 : 0 ) === $host->fences, 'Update must fence only when mutating.' );
 		self::check( false === get_option( 'auto_updater.lock' ) && ! file_exists( ABSPATH . '.maintenance' ) && array() === glob( get_temp_dir() . 'ran-branch-proof-custody/*' ), 'Updates must release lock, maintenance, and custody.' );
 		return $host->reason;
+	}
+
+	private function runner_entrypoint( string $type ): void {
+		$slug         = 'ran-entrypoint-' . $type;
+		$identifier   = 'plugin' === $type ? $slug . '/' . $slug . '.php' : $slug;
+		$staging      = get_temp_dir() . 'ran-branch-proof-custody';
+		$runner       = new BranchDeploymentRunner();
+		$zip_for      = static function ( string $version ) use ( $type, $slug ): string {
+			$source = wp_tempnam( 'branch-entrypoint.zip' );
+			$zip    = new ZipArchive();
+			self::check( true === $zip->open( $source, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Entrypoint fixture ZIP must open.' );
+			if ( 'plugin' === $type ) {
+				$zip->addFromString( 'repository/packages/target/' . $slug . '.php', "<?php\n/*\nPlugin Name: Entrypoint proof\nVersion: " . $version . "\n*/\n" );
+			} else {
+				$zip->addFromString( 'repository/packages/target/style.css', "/*\nTheme Name: Entrypoint proof\nVersion: " . $version . "\n*/\n" );
+				$zip->addFromString( 'repository/packages/target/index.php', '<?php // Entrypoint fixture.' );
+			}
+			$zip->close();
+			return $source;
+		};
+		$download_for = static function ( string $source ): \Closure {
+			return static function ( string $destination, int $maximum_bytes ) use ( $source ): void {
+				self::check( filesize( $source ) <= $maximum_bytes && copy( $source, $destination ), 'Copy entrypoint fixture into production custody.' );
+			};
+		};
+
+		foreach ( array(
+			'install' => array( '1.0.0', 'install', $slug, $identifier ),
+			'update'  => array( '2.0.0', 'update', 'plugin' === $type ? WP_PLUGIN_DIR . '/' . $identifier : get_theme_root() . '/' . $slug . '/style.css', null ),
+		) as $phase => [$version, $operation, $entry, $expected_id] ) {
+			$source = $zip_for( $version );
+			try {
+				$result = 'plugin' === $type
+					? $runner->plugin(
+						$entry,
+						'local-' . $phase,
+						$download_for( $source ),
+						operation: $operation,
+						staging_directory: $staging,
+						subdirectory: 'packages/target',
+						expected_identifier: $expected_id
+					)
+					: $runner->theme(
+						$entry,
+						'local-' . $phase,
+						$download_for( $source ),
+						operation: $operation,
+						staging_directory: $staging,
+						subdirectory: 'packages/target',
+						expected_identifier: $expected_id
+					);
+				self::check(
+					Outcome::DEPLOYED === $result['outcome'] && null === $result['reason'] && null === $result['detail'] && ! $result['cleanup_failed'],
+					'Runner ' . $type . '() ' . $phase . ' must deploy cleanly on WordPress.'
+				);
+			} finally {
+				wp_delete_file( $source );
+			}
+			$facts = ( new InstalledProofExecutor() )->installed_facts( new BranchTarget( $type, $slug, 'update', 'packages/target', $identifier ) );
+			self::check( $identifier === $facts['identifier'] && $version === $facts['version'] && ! $facts['active'], 'Runner ' . $type . '() ' . $phase . ' must leave exact inactive version ' . $version );
+		}
+
+		$downloaded = false;
+		$block_mods = static fn ( bool $allowed, string $context ): bool => 'ran_branch_updater' === $context ? false : $allowed;
+		add_filter( 'file_mod_allowed', $block_mods, 10, 2 );
+		try {
+			$blocked = 'plugin' === $type
+				? $runner->plugin(
+					$identifier,
+					'local-blocked',
+					static function () use ( &$downloaded ): void {
+						$downloaded = true;
+					},
+					staging_directory: $staging
+				)
+				: $runner->theme(
+					$slug,
+					'local-blocked',
+					static function () use ( &$downloaded ): void {
+						$downloaded = true;
+					},
+					staging_directory: $staging
+				);
+			self::check( Outcome::POLICY_BLOCKED === $blocked['outcome'] && ! $downloaded, 'Runner ' . $type . '() must enforce wp_is_file_mod_allowed(ran_branch_updater).' );
+		} finally {
+			remove_filter( 'file_mod_allowed', $block_mods, 10 );
+		}
+		self::check( false === get_option( 'auto_updater.lock' ) && ! file_exists( ABSPATH . '.maintenance' ) && array() === glob( $staging . '/*' ), 'Runner ' . $type . '() must release lock, maintenance, and custody.' );
 	}
 
 	private function failures( string $type ): void {
