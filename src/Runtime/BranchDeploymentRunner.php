@@ -103,7 +103,7 @@ final class BranchDeploymentRunner {
 	 *
 	 * @param callable(string, int): void $download
 	 * @return DeploymentResult
-	 * @throws InvalidArgumentException When target arguments, staging directory, or byte limits are invalid.
+	 * @throws InvalidArgumentException When target arguments, resolved ref, staging directory, or byte limits are invalid.
 	 * @throws BranchFailure            When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
 	public function plugin(
@@ -145,7 +145,7 @@ final class BranchDeploymentRunner {
 	 *
 	 * @param callable(string, int): void $download
 	 * @return DeploymentResult
-	 * @throws InvalidArgumentException When target arguments, staging directory, or byte limits are invalid.
+	 * @throws InvalidArgumentException When target arguments, resolved ref, staging directory, or byte limits are invalid.
 	 * @throws BranchFailure            When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
 	public function theme(
@@ -164,7 +164,7 @@ final class BranchDeploymentRunner {
 		if ( ! in_array( $operation, array( 'install', 'update' ), true ) ) {
 			throw new InvalidArgumentException( 'Invalid deployment operation.' );
 		}
-		$slug = self::normalize_stylesheet( $stylesheet );
+		$slug = self::normalize_stylesheet( $stylesheet, $operation );
 		return $this->deploy_package(
 			new BranchTarget( 'theme', $slug, $operation, $subdirectory, 'update' === $operation ? $slug : null, 'install' === $operation ? ( $expected_identifier ?? $slug ) : $expected_identifier, $selected_commit, $allow_downgrade ),
 			$resolved_ref,
@@ -209,8 +209,8 @@ final class BranchDeploymentRunner {
 		} elseif ( '' === trim( $staging_directory ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $staging_directory ) ) {
 			throw new InvalidArgumentException( 'Invalid staging directory.' );
 		}
-		$acquire  = static fn (): PreparedArchive => PreparedArchive::download_and_validate( $resolved_ref, $download, $target, $staging_directory, $maximum_artifact_bytes );
-		$host     = new class( $target, $acquire, $lock ?? new WordPressUpdaterLock() ) implements BranchHost {
+		$acquire = static fn (): PreparedArchive => PreparedArchive::download_and_validate( $resolved_ref, $download, $target, $staging_directory, $maximum_artifact_bytes );
+		$host    = new class( $target, $acquire, $lock ?? new WordPressUpdaterLock() ) implements BranchHost {
 			/** @var array{outcome:Outcome|string,reason:?FailureReason,detail:?string,cleanup_failed:bool} */
 			public array $result = array(
 				'outcome'        => Outcome::POLICY_BLOCKED,
@@ -335,25 +335,34 @@ final class BranchDeploymentRunner {
 				);
 			}
 		};
-		$returned = false;
 		try {
 			$this->run( $target, $host );
-			$returned = true;
+		} catch ( BranchFailure $failure ) {
+			$dir_failed = self::remove_owned_staging_directory( $owned_dir );
+			$owned_dir  = null;
+			throw $dir_failed && ! $failure->cleanup_failed ? $failure->with_cleanup_failed() : $failure;
 		} finally {
-			if ( null !== $owned_dir ) {
-				clearstatcache( true, $owned_dir );
-				if ( is_dir( $owned_dir ) && ! is_link( $owned_dir ) ) {
-					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the per-run default staging directory after archive cleanup; failure is surfaced through cleanup_failed.
-					@rmdir( $owned_dir );
-					clearstatcache( true, $owned_dir );
-					if ( $returned && is_dir( $owned_dir ) ) {
-						$host->result['cleanup_failed'] = true;
-						$host->result['reason']       ??= FailureReason::CLEANUP_ALSO_FAILED;
-					}
-				}
+			if ( self::remove_owned_staging_directory( $owned_dir ) ) {
+				$host->result['cleanup_failed'] = true;
+				$host->result['reason']       ??= FailureReason::CLEANUP_ALSO_FAILED;
 			}
 		}
 		return $host->result;
+	}
+
+	/** Attempt to remove a runner-owned default staging directory; returns true when it still exists afterward. */
+	private static function remove_owned_staging_directory( ?string $directory ): bool {
+		if ( null === $directory ) {
+			return false;
+		}
+		clearstatcache( true, $directory );
+		if ( ! is_dir( $directory ) || is_link( $directory ) ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove the per-run default staging directory after archive cleanup; failure is surfaced through cleanup_failed.
+		@rmdir( $directory );
+		clearstatcache( true, $directory );
+		return is_dir( $directory );
 	}
 
 	/** @return array{slug:string,installed_identifier:?string,expected_identifier:?string} */
@@ -398,7 +407,7 @@ final class BranchDeploymentRunner {
 		);
 	}
 
-	private static function normalize_stylesheet( string $stylesheet ): string {
+	private static function normalize_stylesheet( string $stylesheet, string $operation ): string {
 		if ( '' === $stylesheet || trim( $stylesheet ) !== $stylesheet || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $stylesheet ) ) {
 			throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
 		}
@@ -410,24 +419,33 @@ final class BranchDeploymentRunner {
 			if ( array() === $roots ) {
 				throw new InvalidArgumentException( 'WordPress theme root is unavailable.' );
 			}
-			$relative = null;
+			$relative     = null;
+			$matched_root = null;
 			foreach ( $roots as $theme_root ) {
 				try {
-					$relative = self::strip_contained_root( $stylesheet, $theme_root );
-					break;
+					$candidate = self::strip_contained_root( $stylesheet, $theme_root );
 				} catch ( InvalidArgumentException ) {
 					continue;
 				}
+				if ( 1 === substr_count( $candidate, '/' ) && 'style.css' === basename( $candidate ) ) {
+					$relative     = $candidate;
+					$matched_root = $theme_root;
+					break;
+				}
 			}
-			if ( null === $relative ) {
-				throw new InvalidArgumentException( 'Package path is outside its WordPress root.' );
-			}
-			if ( 1 !== substr_count( $relative, '/' ) || 'style.css' !== basename( $relative ) ) {
+			if ( null === $relative || null === $matched_root ) {
 				throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
 			}
 			$slug = dirname( $relative );
 			if ( ! PackageDirectory::is_valid_name( $slug ) ) {
 				throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
+			}
+			$expected_root = function_exists( 'get_theme_root' ) ? ( 'install' === $operation ? get_theme_root() : get_theme_root( $slug ) ) : '';
+			if ( '' === trim( $expected_root ) && defined( 'WP_CONTENT_DIR' ) && '' !== trim( WP_CONTENT_DIR ) ) {
+				$expected_root = rtrim( WP_CONTENT_DIR, '/\\' ) . '/themes';
+			}
+			if ( '' === trim( $expected_root ) || self::canonical_path( $matched_root ) !== self::canonical_path( $expected_root ) ) {
+				throw new InvalidArgumentException( 'Package path is outside its WordPress root.' );
 			}
 			return $slug;
 		}
@@ -435,6 +453,11 @@ final class BranchDeploymentRunner {
 			throw new InvalidArgumentException( 'Invalid theme stylesheet.' );
 		}
 		return $stylesheet;
+	}
+
+	private static function canonical_path( string $path ): string {
+		$real = realpath( $path );
+		return rtrim( str_replace( '\\', '/', false !== $real ? $real : $path ), '/' );
 	}
 
 	/** @return list<string> */
@@ -574,10 +597,15 @@ final class BranchDeploymentRunner {
 			return;
 		}
 		$target_directory = $this->resolve_target_directory( $target );
-		if ( null !== $baseline || ( null !== $target_directory && true === self::inspect_target_presence( $target_directory ) ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed Outcome; never rendered directly.
-			throw new BranchFailure( 'Install target already exists.', null, Outcome::POLICY_BLOCKED );
+		$present          = null !== $target_directory && true === self::inspect_target_presence( $target_directory );
+		if ( null === $baseline && ! $present ) {
+			return;
 		}
+		$reason = null !== $target_directory && TargetWorkingCopy::is_working_copy( $target_directory )
+			? FailureReason::TARGET_IS_WORKING_COPY
+			: null;
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
+		throw new BranchFailure( 'Install target already exists.', $reason, Outcome::POLICY_BLOCKED );
 	}
 
 	/** @param TargetSnapshot|null $baseline */

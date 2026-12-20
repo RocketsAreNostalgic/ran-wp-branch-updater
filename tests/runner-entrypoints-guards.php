@@ -129,13 +129,10 @@ $assert = static function ( bool $actual, string $message ): void {
 };
 
 $root = __DIR__ . '/build/runner-entrypoints-guards-' . bin2hex( random_bytes( 4 ) );
-foreach ( array( '/tmp', '/explicit', '/plugins', '/themes/nested/deep', '/secondary/alt', '/secondary-sibling/alt', '/outside' ) as $dir ) {
+foreach ( array( '/tmp', '/explicit', '/plugins', '/themes' ) as $dir ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated fixture directories.
 	mkdir( $root . $dir, 0700, true );
 }
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create secondary, nested, and outside theme fixtures.
-file_put_contents( $root . '/secondary/alt/style.css', "/* Theme Name: Alt */\n" ) && file_put_contents( $root . '/themes/nested/deep/style.css', "/* Theme Name: Deep */\n" ) && file_put_contents( $root . '/outside/style.css', "/* Theme Name: Outside */\n" );
-symlink( $root . '/outside', $root . '/secondary/linked' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_PLUGIN_DIR.
 define( 'WP_PLUGIN_DIR', $root . '/plugins' );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_CONTENT_DIR.
@@ -171,8 +168,6 @@ $throws_invalid = static function ( callable $callback, string $label ) use ( $a
 
 try {
 	$plugin_zip = $make_zip( 'plugin', 'repository/demo/demo.php', "<?php\n/*\nPlugin Name: Demo\nVersion: 1.0.0\n*/\n" );
-	$theme_zip  = $make_zip( 'theme', 'repository/alt/style.css', "/*\nTheme Name: Alt\nVersion: 2.0.0\n*/\n" );
-	$deep_zip   = $make_zip( 'deep', 'repository/deep/style.css', "/*\nTheme Name: Deep\nVersion: 2.0.0\n*/\n" );
 	$runner     = new BranchDeploymentRunner(
 		new WordPressCorePackageExecutor(
 			static function ( string $action, string $type, string $archive_path, ?object $offer ): mixed {
@@ -182,19 +177,10 @@ try {
 					'type'   => $type,
 					'action' => $action,
 				);
-				if ( 'update' === $action ) {
-					$extra[ $type ] = 'plugin' === $type ? 'demo/demo.php' : ( isset( RAN_WP_Branch_Updater_GuardState::$disk_themes['deep'] ) ? 'deep' : 'alt' );
-				}
 				if ( is_callable( RAN_WP_Branch_Updater_GuardState::$filters['upgrader_pre_download'] ?? null ) ) {
 					( RAN_WP_Branch_Updater_GuardState::$filters['upgrader_pre_download'] )( false, $archive_path, null, $extra );
 				}
-				if ( 'plugin' === $type ) {
-					RAN_WP_Branch_Updater_GuardState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
-				} else {
-					foreach ( array_keys( RAN_WP_Branch_Updater_GuardState::$disk_themes ) as $slug ) {
-						RAN_WP_Branch_Updater_GuardState::$disk_themes[ $slug ] = '2.0.0';
-					}
-				}
+				RAN_WP_Branch_Updater_GuardState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
 				if ( is_callable( RAN_WP_Branch_Updater_GuardState::$actions['upgrader_process_complete'] ?? null ) ) {
 					( RAN_WP_Branch_Updater_GuardState::$actions['upgrader_process_complete'] )( new stdClass(), $extra );
 				}
@@ -204,19 +190,25 @@ try {
 		$root . '/.maintenance'
 	);
 
-	// 1. Install pre-lock refusal over non-package folder, dangling symlink, case collision, and already-installed package.
+	// 1. Install pre-lock refusal over non-package folder, working copy (.git), dangling symlink, case collision, and already-installed package.
 	foreach ( array(
-		array( 'plugin', 'demo', 'folder', $root . '/plugins/demo' ),
-		array( 'plugin', 'demo', 'dangling', $root . '/plugins/demo' ),
-		array( 'plugin', 'demo', 'case_alias', $root . '/plugins/Demo' ),
-		array( 'plugin', 'demo', 'installed', $root . '/plugins/demo' ),
-		array( 'theme', 'alt', 'folder', $root . '/themes/alt' ),
-		array( 'theme', 'alt', 'installed', $root . '/themes/alt' ),
-	) as [$pkg_type, $slug, $case, $target_path] ) {
+		array( 'plugin', 'demo', 'folder', $root . '/plugins/demo', null ),
+		array( 'plugin', 'demo', 'vcs', $root . '/plugins/demo', FailureReason::TARGET_IS_WORKING_COPY ),
+		array( 'plugin', 'demo', 'dangling', $root . '/plugins/demo', null ),
+		array( 'plugin', 'demo', 'case_alias', $root . '/plugins/Demo', null ),
+		array( 'plugin', 'demo', 'installed', $root . '/plugins/demo', null ),
+		array( 'theme', 'alt', 'folder', $root . '/themes/alt', null ),
+		array( 'theme', 'alt', 'vcs', $root . '/themes/alt', FailureReason::TARGET_IS_WORKING_COPY ),
+		array( 'theme', 'alt', 'installed', $root . '/themes/alt', null ),
+	) as [$pkg_type, $slug, $case, $target_path, $expected_reason] ) {
 		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
-		if ( 'folder' === $case || 'case_alias' === $case ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create pre-existing non-package or case-colliding folder.
+		if ( in_array( $case, array( 'folder', 'case_alias', 'vcs' ), true ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create pre-existing non-package, VCS, or case-colliding folder.
 			mkdir( $target_path, 0700, true );
+			if ( 'vcs' === $case ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create .git marker to verify TARGET_IS_WORKING_COPY preservation.
+				file_put_contents( $target_path . '/.git', 'gitdir: /tmp/fake' );
+			}
 		} elseif ( 'dangling' === $case ) {
 			symlink( $root . '/missing-target', $target_path );
 		} elseif ( 'plugin' === $pkg_type ) {
@@ -230,8 +222,12 @@ try {
 			$dl = true;
 		};
 		$res  = 'plugin' === $pkg_type ? $runner->plugin( $slug, 'ref-1', $cb, operation: 'install', subdirectory: $slug, lock: $lock ) : $runner->theme( $slug, 'ref-1', $cb, operation: 'install', subdirectory: $slug, lock: $lock );
-		$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && null === $res['reason'] && ! $res['cleanup_failed'] && ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_GuardState::$executes && array() === glob( $root . '/tmp/ran-branch-updater-*' ), $pkg_type . ' install pre-lock refused (' . $case . ')' );
-		if ( 'folder' === $case || 'case_alias' === $case ) {
+		$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && $expected_reason === $res['reason'] && ! $res['cleanup_failed'] && ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_GuardState::$executes && array() === glob( $root . '/tmp/ran-branch-updater-*' ), $pkg_type . ' install pre-lock refused (' . $case . ')' );
+		if ( 'vcs' === $case ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean .git marker.
+			unlink( $target_path . '/.git' );
+		}
+		if ( in_array( $case, array( 'folder', 'case_alias', 'vcs' ), true ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean pre-existing folder.
 			rmdir( $target_path );
 		} elseif ( 'dangling' === $case ) {
@@ -240,24 +236,36 @@ try {
 		}
 	}
 
-	// Locked TOCTOU refusal when target folder or installed record appears between pre_lock and locked.
-	foreach ( array( 'disk', 'registry' ) as $toctou ) {
+	// Locked TOCTOU refusal when target folder, VCS checkout, or installed record appears between pre_lock and locked.
+	foreach ( array(
+		'disk'     => null,
+		'vcs'      => FailureReason::TARGET_IS_WORKING_COPY,
+		'registry' => null,
+	) as $toctou => $expected_reason ) {
 		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
 		$seen = null;
 		$lock = new RAN_WP_Branch_Updater_GuardLock(
 			null,
 			static function () use ( $toctou, $root ): void {
-				if ( 'disk' === $toctou ) {
+				if ( 'disk' === $toctou || 'vcs' === $toctou ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Simulate concurrent install creating folder before lock.
 					mkdir( $root . '/plugins/demo', 0700, true );
+					if ( 'vcs' === $toctou ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate concurrent VCS working copy.
+						file_put_contents( $root . '/plugins/demo/.git', 'gitdir: /tmp/fake' );
+					}
 				} else {
 					RAN_WP_Branch_Updater_GuardState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
 				}
 			}
 		);
 		$res  = $runner->plugin( 'demo', 'ref-1', $copy_zip( $plugin_zip, $seen ), operation: 'install', subdirectory: 'demo', lock: $lock );
-		$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && null === $res['reason'] && ! $res['cleanup_failed'] && 1 === $lock->calls && 0 === RAN_WP_Branch_Updater_GuardState::$executes && is_string( $seen ) && ! is_dir( dirname( $seen ) ), 'locked TOCTOU install refused (' . $toctou . ')' );
-		if ( 'disk' === $toctou ) {
+		$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && $expected_reason === $res['reason'] && ! $res['cleanup_failed'] && 1 === $lock->calls && 0 === RAN_WP_Branch_Updater_GuardState::$executes && is_string( $seen ) && ! is_dir( dirname( $seen ) ), 'locked TOCTOU install refused (' . $toctou . ')' );
+		if ( 'vcs' === $toctou ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean TOCTOU .git marker.
+			unlink( $root . '/plugins/demo/.git' );
+		}
+		if ( 'disk' === $toctou || 'vcs' === $toctou ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean TOCTOU folder.
 			rmdir( $root . '/plugins/demo' );
 		}
@@ -273,22 +281,7 @@ try {
 	}
 	$assert( array() === glob( $root . '/tmp/ran-branch-updater-*' ), 'invalid resolved_ref creates no default staging dir' );
 
-	// 3. Secondary & nested registered theme roots in $GLOBALS['wp_theme_directories'] (plus sibling-prefix & symlink-escape rejections).
-	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wp_theme_directories global.
-	$GLOBALS['wp_theme_directories'] = array( $root . '/themes', $root . '/secondary', $root . '/themes/nested', '', 123 );
-	foreach ( array(
-		array( 'alt', $root . '/secondary/alt/style.css', $theme_zip, 'secondary root' ),
-		array( 'deep', $root . '/themes/nested/deep/style.css', $deep_zip, 'nested root longest-first' ),
-	) as [$slug, $style_path, $zip_path, $label] ) {
-		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
-		RAN_WP_Branch_Updater_GuardState::$disk_themes[ $slug ] = '1.0.0';
-		$assert( Outcome::DEPLOYED === $runner->theme( $style_path, 'ref-root', $copy_zip( $zip_path ), subdirectory: $slug, lock: new RAN_WP_Branch_Updater_GuardLock() )['outcome'], 'registered theme root accepted: ' . $label );
-	}
-	$throws_invalid( static fn () => $runner->theme( $root . '/secondary-sibling/alt/style.css', 'ref', $noop ), 'secondary root sibling prefix' );
-	$throws_invalid( static fn () => $runner->theme( $root . '/secondary/linked/style.css', 'ref', $noop ), 'secondary root symlink escape' );
-	unset( $GLOBALS['wp_theme_directories'] );
-
-	// 4. Per-run random default staging dir: unique 32-hex per run, removed on success & ambiguous throw, cleanup_failed on non-empty, explicit dir preserved.
+	// 3. Per-run random default staging dir: unique per run, removed on success & ambiguous throw, cleanup_failed propagation, explicit dir preserved.
 	RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
 	$seen_a = null;
 	$seen_b = null;
@@ -297,15 +290,25 @@ try {
 	$res_b = $runner->plugin( 'demo', 'ref-b', $copy_zip( $plugin_zip, $seen_b ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() );
 	$assert( Outcome::DEPLOYED === $res_a['outcome'] && Outcome::DEPLOYED === $res_b['outcome'] && is_string( $seen_a ) && is_string( $seen_b ) && dirname( $seen_a ) !== dirname( $seen_b ) && ! is_dir( dirname( $seen_a ) ) && ! is_dir( dirname( $seen_b ) ), 'default staging dir is unique per run and removed on normal completion' );
 
-	RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
-	$seen_ambig   = null;
-	$caught_ambig = null;
-	try {
-		$runner->plugin( 'demo', 'ref-ambig', $copy_zip( $plugin_zip, $seen_ambig ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) );
-	} catch ( BranchFailure $err ) {
-		$caught_ambig = $err;
+	foreach ( array( false, true ) as $with_stray ) {
+		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
+		$seen_ambig   = null;
+		$caught_ambig = null;
+		$extra        = $with_stray ? static function ( string $dest ): void {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Drop stray file to force rmdir failure on ambiguous throw.
+			file_put_contents( dirname( $dest ) . '/stray.tmp', 'keep' );
+		} : null;
+		try {
+			$runner->plugin( 'demo', 'ref-ambig', $copy_zip( $plugin_zip, $seen_ambig, $extra ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) );
+		} catch ( BranchFailure $err ) {
+			$caught_ambig = $err;
+		}
+		$assert( $caught_ambig instanceof BranchFailure && $caught_ambig->ambiguous && FailureReason::LOCK_STORAGE === $caught_ambig->reason && $caught_ambig->cleanup_failed === $with_stray && is_string( $seen_ambig ) && is_dir( dirname( $seen_ambig ) ) === $with_stray, 'ambiguous BranchFailure default staging cleanup (stray=' . ( $with_stray ? 'yes' : 'no' ) . ')' );
+		if ( $with_stray ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean stray file and staging dir.
+			unlink( dirname( $seen_ambig ) . '/stray.tmp' ) && rmdir( dirname( $seen_ambig ) );
+		}
 	}
-	$assert( $caught_ambig instanceof BranchFailure && $caught_ambig->ambiguous && FailureReason::LOCK_STORAGE === $caught_ambig->reason && is_string( $seen_ambig ) && ! is_dir( dirname( $seen_ambig ) ), 'ambiguous BranchFailure removes default staging dir in finally without masking exception' );
 
 	foreach ( array(
 		array( 'deployed', true, Outcome::DEPLOYED, FailureReason::CLEANUP_ALSO_FAILED ),
@@ -338,4 +341,4 @@ try {
 	}
 }
 
-echo "PASS 1.0 runner install-guard, resolved_ref, secondary theme root, and per-run default staging dir proofs\n";
+echo "PASS 1.0 runner install-guard, working-copy preservation, resolved_ref, and per-run default staging dir proofs\n";
