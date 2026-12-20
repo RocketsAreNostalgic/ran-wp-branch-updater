@@ -151,7 +151,7 @@ When catching errors from `PreparedArchive::download_and_validate()` or `BranchD
 - Otherwise, it returns the outermost one with a reason or outcome, preferring either to `cleanup_also_failed`.
 - If there's none, it returns `null`.
 
-If deleting a rejected ZIP failed too, the failure you get back may still have `$cleanup_failed` set to `false`. To find out, check the other exceptions in the chain.
+When `BranchFailure::find()` matches a `BranchFailure::host_outcome()` failure with `$reason` set to `null`, an earlier exception in `$failure->getPrevious()` may still carry the underlying `FailureReason`; inspect earlier exceptions if you need the reason. If deleting a rejected ZIP failed too, the failure you get back may still have `$cleanup_failed` set to `false`. To find out, check the other exceptions in the chain.
 
 Every detail string passes through `BranchFailure::screen_detail()`, which keeps only ASCII letters, digits, spaces, dots, underscores, and hyphens. It then runs updater support's `FailureText::strict()` with a 64-byte limit, dropping anything unsafe to `null`; see [updater support's failure-text rules](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md). Escape `detail` on output, and never copy raw exception or `WP_Error` messages into UI text.
 

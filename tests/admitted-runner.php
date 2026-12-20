@@ -597,9 +597,76 @@ $outer_inner_out  = $runner->run( $plugin_target, $outer_inner_host );
 $assert(
 	'outer_code' === $outer_inner_out
 		&& 'outer_code' === $outer_inner_host->outcome
-		&& null === $outer_inner_host->reason
+		&& FailureReason::ZIP_INVALID === $outer_inner_host->reason
 		&& 1 === $outer_inner_host->finish_calls,
-	'outer non-ambiguous host_outcome preserves outer-over-inner precedence'
+	'outer non-ambiguous host_outcome preserves outer-over-inner outcome precedence and wrapped inner reason'
+);
+
+foreach ( array(
+	'cleanup -> host_outcome -> inner' => new BranchFailure(
+		'cleanup failed',
+		FailureReason::CLEANUP_ALSO_FAILED,
+		null,
+		null,
+		false,
+		true,
+		BranchFailure::host_outcome(
+			'outer_code',
+			null,
+			null,
+			new BranchFailure( 'bad header', FailureReason::HEADER_UNREADABLE, null, 'Plugin Name' )
+		)
+	),
+	'host_outcome -> cleanup -> inner' => BranchFailure::host_outcome(
+		'outer_code',
+		null,
+		null,
+		new BranchFailure(
+			'cleanup failed',
+			FailureReason::CLEANUP_ALSO_FAILED,
+			null,
+			null,
+			false,
+			true,
+			new BranchFailure( 'bad header', FailureReason::HEADER_UNREADABLE, null, 'Plugin Name' )
+		)
+	),
+) as $chain_label => $chained_failure ) {
+	$chain_host = new RAN_WP_Branch_Updater_RunnerHost(
+		$acquire_zip( $plugin_zip, $plugin_target ),
+		array( 'acquire_failure' => $chained_failure )
+	);
+	$chain_out  = $runner->run( $plugin_target, $chain_host );
+	$assert(
+		'outer_code' === $chain_out
+			&& 'outer_code' === $chain_host->outcome
+			&& FailureReason::HEADER_UNREADABLE === $chain_host->reason
+			&& 'Plugin Name' === $chain_host->detail
+			&& $chain_host->cleanup_failed
+			&& 1 === $chain_host->finish_calls,
+		'reason-less host_outcome preserves outer outcome, inner reason/detail, and cleanup_failed: ' . $chain_label
+	);
+}
+
+$detail_only_host = new RAN_WP_Branch_Updater_RunnerHost(
+	$acquire_zip( $plugin_zip, $plugin_target ),
+	array(
+		'policy_failure' => BranchFailure::host_outcome(
+			'outer_code',
+			null,
+			'http_429',
+			BranchFailure::host_outcome( 'inner_code' )
+		),
+	)
+);
+$detail_only_out  = $runner->run( $plugin_target, $detail_only_host );
+$assert(
+	'outer_code' === $detail_only_out
+		&& 'outer_code' === $detail_only_host->outcome
+		&& null === $detail_only_host->reason
+		&& 'http_429' === $detail_only_host->detail
+		&& 1 === $detail_only_host->finish_calls,
+	'reason-less host_outcome without an inner reason preserves its own detail'
 );
 
 $reasonless_ambig_host = new RAN_WP_Branch_Updater_RunnerHost(
