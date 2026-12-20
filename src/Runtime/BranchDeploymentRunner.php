@@ -313,8 +313,8 @@ final class BranchDeploymentRunner {
 		if ( $state['fenced'] ) {
 			return Outcome::INTERRUPTED;
 		}
-		if ( $failure instanceof BranchFailure && null !== $failure->outcome ) {
-			return $failure->outcome;
+		if ( null !== $found && null !== $found->outcome ) {
+			return $found->outcome;
 		}
 		if ( FailureReason::ARCHIVE_CUSTODY_CHANGED === $found?->reason ) {
 			return Outcome::ARCHIVE_INTEGRITY_FAILED;

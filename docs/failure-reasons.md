@@ -148,8 +148,8 @@ Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePack
 When catching errors from `PreparedArchive::download_and_validate()` or `BranchDeploymentRunner::run()`, call `BranchFailure::find()` to get the most useful `BranchFailure` from the first eight exceptions in the chain:
 
 - If any of them has `$ambiguous` set to `true`, it returns the outermost one.
-- Otherwise, it returns the outermost one with a reason, and prefers any other reason to `cleanup_also_failed`.
-- If there's neither, it returns `null`.
+- Otherwise, it returns the outermost one with a reason or outcome, preferring either to `cleanup_also_failed`.
+- If there's none, it returns `null`.
 
 If deleting a rejected ZIP failed too, the failure you get back may still have `$cleanup_failed` set to `false`. To find out, check the other exceptions in the chain.
 
