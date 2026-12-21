@@ -6,6 +6,7 @@ require dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/Support/WordPressErrorStub.php';
 require_once __DIR__ . '/Support/WordPressThemeStub.php';
 
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentOptions;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
@@ -141,7 +142,8 @@ $assert = static function ( bool $actual, string $message ): void {
 	}
 };
 
-$root = __DIR__ . '/build/runner-entrypoints-theme-' . bin2hex( random_bytes( 4 ) );
+$tmp  = realpath( sys_get_temp_dir() );
+$root = ( is_string( $tmp ) ? $tmp : sys_get_temp_dir() ) . '/ran-branch-entrypoints-theme-' . bin2hex( random_bytes( 4 ) );
 foreach ( array( '/tmp', '/themes/demo', '/themes-demo', '/outside' ) as $dir ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated test directories.
 	mkdir( $root . $dir, 0700, true );
@@ -207,51 +209,51 @@ try {
 		static fn ( BranchTarget $target ): string => $root . '/themes/' . $target->slug
 	);
 
-	// 1. 3-arg theme() update with default staging dir + active parent template + style.css path inside theme root.
+	// 1. 3-arg deploy_theme() update with default staging dir + active parent template + style.css path inside theme root.
 	$seen = null;
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp/' );
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '1.0.0';
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$template            = 'demo';
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$next_version        = '2.0.0';
 	$lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock();
-	$res  = $runner->theme( 'demo', 'ref-2', $copy_zip( $zip_v2, $seen ), subdirectory: 'demo', lock: $lock );
+	$res  = $runner->deploy_theme( 'demo', 'ref-2', $copy_zip( $zip_v2, $seen ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $lock ) );
 	$assert(
 		Outcome::DEPLOYED === $res['outcome'] && null === $res['reason'] && ! $res['cleanup_failed']
 			&& '2.0.0' === RAN_WP_Branch_Updater_ThemeEntrypointState::theme_version( 'demo' ) && 1 === $lock->calls
 			&& is_string( $seen ) && 1 === preg_match( '/\A' . preg_quote( realpath( $root . '/tmp' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater-', '/' ) . '[0-9a-f]{32}' . preg_quote( DIRECTORY_SEPARATOR, '/' ) . '/', $seen ) && ! is_dir( dirname( $seen ) ),
-		'3-arg theme() update uses default staging dir, preserves parent active state, and deploys v2.0.0'
+		'3-arg deploy_theme() update uses default staging dir, preserves parent active state, and deploys v2.0.0'
 	);
 
 	$style_css = $root . '/themes/demo/style.css';
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create style.css fixture inside theme root.
 	file_put_contents( $style_css, "/* Theme Name: Demo */\n" );
-	$res = $runner->theme( $style_css, 'ref-style', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() );
+	$res = $runner->deploy_theme( $style_css, 'ref-style', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() ) );
 	$assert( Outcome::DEPLOYED === $res['outcome'], 'absolute style.css strictly inside theme root normalizes to slug' );
 
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$theme_root = '';
-	$res = $runner->theme( $style_css, 'ref-fallback', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() );
+	$res = $runner->deploy_theme( $style_css, 'ref-fallback', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() ) );
 	$assert( Outcome::DEPLOYED === $res['outcome'], 'absolute style.css falls back to WP_CONTENT_DIR/themes when get_theme_root() is empty' );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove installed theme fixture before fresh install proofs.
 	unlink( $style_css ) && rmdir( $root . '/themes/demo' );
 
-	// 2. theme() install (stays inactive, preserves expected_identifier).
+	// 2. deploy_theme() install (stays inactive, preserves expected_identifier).
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
-	$res = $runner->theme( 'demo', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() );
-	$assert( Outcome::DEPLOYED === $res['outcome'] && 'default-theme' === get_stylesheet(), 'theme() install stays inactive' );
+	$res = $runner->deploy_theme( 'demo', 'ref-1', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() ) );
+	$assert( Outcome::DEPLOYED === $res['outcome'] && 'default-theme' === get_stylesheet(), 'deploy_theme() install stays inactive' );
 
 	// 3. Stylesheet & input rejections (including zero byte limit and empty staging directory).
 	$noop = static function (): void {};
 	foreach ( array(
-		'outside theme root'      => static fn () => $runner->theme( '/tmp/demo/style.css', 'ref', $noop ),
-		'sibling prefix boundary' => static fn () => $runner->theme( $root . '/themes-demo/style.css', 'ref', $noop ),
-		'symlink escape'          => static fn () => $runner->theme( $root . '/themes/linked/style.css', 'ref', $noop ),
-		'non-style.css file'      => static fn () => $runner->theme( $root . '/themes/demo/index.php', 'ref', $noop ),
-		'nested style.css'        => static fn () => $runner->theme( $root . '/themes/demo/sub/style.css', 'ref', $noop ),
-		'dotdot traversal'        => static fn () => $runner->theme( $root . '/themes/demo/../demo/style.css', 'ref', $noop ),
-		'relative slash path'     => static fn () => $runner->theme( 'demo/style.css', 'ref', $noop ),
-		'invalid operation'       => static fn () => $runner->theme( 'demo', 'ref', $noop, operation: 'remove' ),
-		'empty staging dir'       => static fn () => $runner->theme( 'demo', 'ref', $noop, staging_directory: '' ),
-		'max bytes zero'          => static fn () => $runner->theme( 'demo', 'ref', $noop, maximum_artifact_bytes: 0 ),
+		'outside theme root'      => static fn () => $runner->deploy_theme( '/tmp/demo/style.css', 'ref', $noop ),
+		'sibling prefix boundary' => static fn () => $runner->deploy_theme( $root . '/themes-demo/style.css', 'ref', $noop ),
+		'symlink escape'          => static fn () => $runner->deploy_theme( $root . '/themes/linked/style.css', 'ref', $noop ),
+		'non-style.css file'      => static fn () => $runner->deploy_theme( $root . '/themes/demo/index.php', 'ref', $noop ),
+		'nested style.css'        => static fn () => $runner->deploy_theme( $root . '/themes/demo/sub/style.css', 'ref', $noop ),
+		'dotdot traversal'        => static fn () => $runner->deploy_theme( $root . '/themes/demo/../demo/style.css', 'ref', $noop ),
+		'relative slash path'     => static fn () => $runner->deploy_theme( 'demo/style.css', 'ref', $noop ),
+		'invalid operation'       => static fn () => $runner->deploy_theme( 'demo', 'ref', $noop, new BranchDeploymentOptions( operation: 'remove' ) ),
+		'empty staging dir'       => static fn () => $runner->deploy_theme( 'demo', 'ref', $noop, new BranchDeploymentOptions( staging_directory: '' ) ),
+		'max bytes zero'          => static fn () => $runner->deploy_theme( 'demo', 'ref', $noop, new BranchDeploymentOptions( maximum_artifact_bytes: 0 ) ),
 	) as $label => $call ) {
 		$throws_invalid( $call, $label );
 	}
@@ -260,13 +262,13 @@ try {
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
 	$dl   = false;
 	$lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock();
-	$res  = $runner->theme(
+	$res  = $runner->deploy_theme(
 		'demo',
 		'ref',
 		static function () use ( &$dl ): void {
 			$dl = true;
 		},
-		lock: $lock
+		new BranchDeploymentOptions( lock: $lock )
 	);
 	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'missing theme update refused before download, lock, or Core' );
 
@@ -277,7 +279,7 @@ try {
 			RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes = array();
 		}
 	);
-	$res         = $runner->theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $vanish_lock );
+	$res         = $runner->deploy_theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $vanish_lock ) );
 	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'theme update refused when disappearing before locked phase' );
 
 	// 5. Stale pre-lock theme cache is refreshed with clear_update_cache=false before downgrade check.
@@ -285,28 +287,28 @@ try {
 	WP_Theme::$themes = array( 'demo' => '1.0.0' );
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '9.0.0';
 	$lock = new RAN_WP_Branch_Updater_ThemeEntrypointLock();
-	$res  = $runner->theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $lock );
+	$res  = $runner->deploy_theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $lock ) );
 	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_ThemeEntrypointState::$cache_clears, 'stale pre-lock theme cache is refreshed before downgrade check' );
 
 	// 6. Policy, empty download, host_outcome, ambiguous rethrow, and DISALLOW_FILE_MODS.
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite = true;
-	$assert( Outcome::POLICY_BLOCKED === $runner->theme( 'demo', 'ref', $noop )['outcome'], 'multisite refused' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_theme( 'demo', 'ref', $noop )['outcome'], 'multisite refused' );
 
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$file_mods = false;
-	$assert( Outcome::POLICY_BLOCKED === $runner->theme( 'demo', 'ref', $noop )['outcome'] && 'ran_branch_updater' === RAN_WP_Branch_Updater_ThemeEntrypointState::$file_mod_ctx, 'file_mod_allowed refused' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_theme( 'demo', 'ref', $noop )['outcome'] && 'ran_branch_updater' === RAN_WP_Branch_Updater_ThemeEntrypointState::$file_mod_ctx, 'file_mod_allowed refused' );
 
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
-	$res = $runner->theme( 'demo', 'ref', $noop, operation: 'install' );
+	$res = $runner->deploy_theme( 'demo', 'ref', $noop, new BranchDeploymentOptions( operation: 'install' ) );
 	$assert( Outcome::ARCHIVE_DOWNLOAD_FAILED === $res['outcome'] && FailureReason::ZIP_INVALID === $res['reason'], 'empty download returns ARCHIVE_DOWNLOAD_FAILED + ZIP_INVALID' );
 
-	$res = $runner->theme( 'demo', 'ref', static fn (): never => throw BranchFailure::host_outcome( 'provider_rate_limited' ), operation: 'install' );
+	$res = $runner->deploy_theme( 'demo', 'ref', static fn (): never => throw BranchFailure::host_outcome( 'provider_rate_limited' ), new BranchDeploymentOptions( operation: 'install' ) );
 	$assert( 'provider_rate_limited' === $res['outcome'], 'host_outcome propagates cleanly' );
 
 	$caught = null;
 	try {
-		$runner->theme( 'demo', 'ref', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) );
+		$runner->deploy_theme( 'demo', 'ref', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) ) );
 	} catch ( BranchFailure $err ) {
 		$caught = $err;
 	}
@@ -315,7 +317,7 @@ try {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines DISALLOW_FILE_MODS.
 	define( 'DISALLOW_FILE_MODS', true );
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
-	$assert( Outcome::POLICY_BLOCKED === $runner->theme( 'demo', 'ref', $noop )['outcome'], 'DISALLOW_FILE_MODS refused' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_theme( 'demo', 'ref', $noop )['outcome'], 'DISALLOW_FILE_MODS refused' );
 } finally {
 	if ( is_dir( $root ) ) {
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
@@ -327,4 +329,4 @@ try {
 	}
 }
 
-echo "PASS 1.0 runner theme() 3-arg entrypoint, containment, cache refresh, missing-target, and policy proofs\n";
+echo "PASS 1.0 runner deploy_theme() entrypoint, containment, cache refresh, missing-target, and policy proofs\n";

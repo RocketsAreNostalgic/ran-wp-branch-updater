@@ -458,6 +458,122 @@ try {
 }
 $assert( $caught, 'storage failure during release must escape' );
 
+// 5. Step 3 hardening: pre_download/pre_unzip hijack refusal, pre_unzip digest check, transient detach, scoped auto-update, and opt-in VCS filter.
+[, $harden_art] = $prepared( 'plugin', $plugin_zip, 'update' );
+$harden_path    = $harden_art->get_path();
+try {
+	// Foreign non-false upgrader_pre_download reply -> unverified_pre_download_result.
+	$hijack_dl_exec = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ): mixed {
+			$pre = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			return is_callable( $pre ) ? $pre(
+				'/tmp/foreign.zip',
+				$archive_path,
+				null,
+				array(
+					'type'   => $type,
+					'action' => $action,
+					'plugin' => 'demo/demo.php',
+				)
+			) : null;
+		}
+	);
+	$hijack_dl_res  = $hijack_dl_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( FailureReason::CORE_INVALID_REQUEST === $hijack_dl_res->get_failure() && 'unverified_pre_download_result' === $hijack_dl_res->get_detail(), 'foreign pre_download reply fails with unverified_pre_download_result' );
+
+	// Foreign non-null pre_unzip_file reply -> unverified_pre_unzip_result.
+	$hijack_uz_exec = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ): mixed {
+			unset( $action, $type );
+			$uz = RAN_WP_Branch_Updater_WordPressState::$filters['pre_unzip_file'] ?? null;
+			return is_callable( $uz ) ? $uz( true, $archive_path ) : null;
+		}
+	);
+	$hijack_uz_res  = $hijack_uz_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( FailureReason::CORE_INVALID_REQUEST === $hijack_uz_res->get_failure() && 'unverified_pre_unzip_result' === $hijack_uz_res->get_detail(), 'foreign pre_unzip_file bypass fails with unverified_pre_unzip_result' );
+
+	// Transient filter clones without mutating cached transient, detaches on pre_download handoff; auto-update is scoped to exact offer; vcs_filter only attaches with opt-in.
+	$transient_observed = false;
+	$transient_detached = false;
+	$auto_scoped        = false;
+	$vcs_attached_off   = false;
+	$scope_exec         = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path, ?object $offer ) use ( &$transient_observed, &$transient_detached, &$auto_scoped, &$vcs_attached_off ): mixed {
+			$vcs_attached_off = isset( RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updates_is_vcs_checkout'] );
+			$tf               = RAN_WP_Branch_Updater_WordPressState::$filters['site_transient_update_plugins'] ?? null;
+			if ( is_callable( $tf ) ) {
+				$cached             = (object) array( 'response' => array( 'other/other.php' => (object) array( 'new_version' => '9.0.0' ) ) );
+				$filtered           = $tf( $cached );
+				$transient_observed = $filtered !== $cached && isset( $filtered->response['demo/demo.php'], $filtered->response['other/other.php'] ) && ! isset( $cached->response['demo/demo.php'] );
+			}
+			$auto_disabled = RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updater_disabled'] ?? null;
+			$auto_plugin   = RAN_WP_Branch_Updater_WordPressState::$filters['auto_update_plugin'] ?? null;
+			if ( is_callable( $auto_disabled ) && is_callable( $auto_plugin ) && null !== $offer ) {
+				$auto_scoped = false === $auto_disabled()
+					&& true === $auto_plugin( false, $offer )
+					&& false === $auto_plugin( false, (object) array( 'slug' => 'other' ) );
+			}
+			$pre = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre(
+					false,
+					$archive_path,
+					null,
+					array(
+						'type'   => $type,
+						'action' => $action,
+						'plugin' => 'demo/demo.php',
+					)
+				);
+			}
+			$transient_detached = ! isset( RAN_WP_Branch_Updater_WordPressState::$filters['site_transient_update_plugins'] );
+			return false;
+		}
+	);
+	$scope_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( $transient_observed && $transient_detached && $auto_scoped && ! $vcs_attached_off, 'transient clones & detaches on handoff, auto_update scopes to exact offer, and vcs_filter stays off by default' );
+
+	$vcs_attached_on = false;
+	$vcs_exec        = new WordPressCorePackageExecutor(
+		static function () use ( &$vcs_attached_on ): mixed {
+			$vcs_attached_on = isset( RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updates_is_vcs_checkout'] );
+			return false;
+		}
+	);
+	$vcs_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php', true );
+	$assert( $vcs_attached_on, 'vcs_filter attaches when allow_parent_vcs_checkout is true' );
+
+	// Tamper in place between upgrader_pre_download and pre_unzip_file -> caught at pre_unzip_file as archive_changed_digest.
+	$uz_tamper_exec = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $harden_path ): mixed {
+			$pre = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre(
+					false,
+					$archive_path,
+					null,
+					array(
+						'type'   => $type,
+						'action' => $action,
+						'plugin' => 'demo/demo.php',
+					)
+				);
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper archive bytes in place between download and unzip.
+			file_put_contents( $harden_path, str_repeat( 'z', (int) filesize( $harden_path ) ) );
+			$uz = RAN_WP_Branch_Updater_WordPressState::$filters['pre_unzip_file'] ?? null;
+			return is_callable( $uz ) ? $uz( null, $archive_path ) : null;
+		}
+	);
+	$uz_tamper_res  = $uz_tamper_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( FailureReason::CORE_INVALID_REQUEST === $uz_tamper_res->get_failure() && 'archive_changed_digest' === $uz_tamper_res->get_detail(), 'in-place tamper between pre_download and pre_unzip_file is caught as archive_changed_digest' );
+} finally {
+	if ( is_file( $harden_path ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean tampered hardening fixture archive.
+		unlink( $harden_path );
+	}
+}
+
 // Remove temporary fixture tree.
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
 	if ( $entry->isDir() ) {

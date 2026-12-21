@@ -67,14 +67,14 @@ Headers are read from the first 8 KiB like WordPress's `get_file_data()`. A ZIP 
 `PreparedArchive` saves each downloaded ZIP in a private folder owned by the current process, refuses symbolic links, creates the file exclusively, and sets `0700`/`0600` permissions where supported.
 
 - **During download:** keeps the file open, and checks afterward that the path still leads to the same file and that it isn't empty. It then records its file identity (device, inode, size, permissions, and link count, plus owner and timestamps when inodes aren't available) and SHA-256 hash.
-- **Before WordPress unpacks:** rechecks the file identity before and under the lock, then rechecks both identity and SHA-256 hash right before WordPress unpacks it.
+- **Before WordPress unpacks:** rechecks the file identity before and under the lock, then rechecks both identity and SHA-256 hash when handing the ZIP to WordPress and again right before WordPress unpacks it.
 - **During `cleanup()`:** verifies the file identity (and SHA-256 hash when inodes aren't available) before deleting the file, so it won't delete a file something else put there.
 
 What these checks can't catch:
 
 - **Changes after the handoff to WordPress.** Once the path is returned to WordPress to unpack, another process with write access to the folder could still alter the file before WordPress finishes reading it.
 - **Same-size edits before step 17.** Earlier checks look at the file's details, not its contents, so an in-place rewrite of exactly the same size can go unnoticed until the SHA-256 check right before WordPress unpacks.
-- **Weak folder permissions or transport tampering.** `0700`/`0600` is best-effort (Windows, ACLs, and setgid folders can ignore Unix modes, and owner checks need POSIX), and hashing starts only after download. The caller (Booster, or your script when using `plugin()` or `theme()`) must keep the staging folder private and verify downloads over HTTPS.
+- **Weak folder permissions or transport tampering.** `0700`/`0600` is best-effort (Windows, ACLs, and setgid folders can ignore Unix modes, and owner checks need POSIX), and hashing starts only after download. The caller (Booster, or your script when using `deploy_plugin()` or `deploy_theme()`) must keep the staging folder private and verify downloads over HTTPS.
 
 ## Subfolder packages
 

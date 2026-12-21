@@ -6,7 +6,6 @@ namespace RAN\WPBranchUpdater\V1\Runtime;
 
 use Closure;
 use InvalidArgumentException;
-use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
@@ -97,39 +96,34 @@ final class BranchDeploymentRunner {
 	 * plugins resolving outside `WP_PLUGIN_DIR` should pass the relative `slug/file.php`
 	 * identifier.
 	 *
-	 * WordPress Core's temporary backup restore and cleanup run on PHP `shutdown` after
-	 * `WordPressUpdaterLock::run()` releases the lock; callers (such as long-running CLI
-	 * processes) must not retry in the same PHP process after an uncertain result.
-	 *
 	 * @param callable(string, int): void $download
 	 * @return DeploymentResult
-	 * @throws InvalidArgumentException When target arguments, resolved ref, staging directory, or byte limits are invalid.
+	 * @throws InvalidArgumentException When target arguments, resolved ref, or deployment options are invalid.
 	 * @throws BranchFailure            When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
-	public function plugin(
+	public function deploy_plugin(
 		string $plugin_file,
 		string $resolved_ref,
 		callable $download,
-		string $operation = 'update',
-		?string $staging_directory = null,
-		?string $subdirectory = null,
-		?string $expected_identifier = null,
-		?string $selected_commit = null,
-		bool $allow_downgrade = false,
-		int $maximum_artifact_bytes = PreparedArchive::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
-		?WordPressUpdaterLock $lock = null
+		?BranchDeploymentOptions $options = null
 	): array {
-		if ( ! in_array( $operation, array( 'install', 'update' ), true ) ) {
-			throw new InvalidArgumentException( 'Invalid deployment operation.' );
-		}
-		$parsed = self::normalize_plugin_file( $plugin_file, $operation, $expected_identifier );
+		$options ??= new BranchDeploymentOptions();
+		$parsed    = self::normalize_plugin_file( $plugin_file, $options->operation, $options->expected_identifier );
 		return $this->deploy_package(
-			new BranchTarget( 'plugin', $parsed['slug'], $operation, $subdirectory, $parsed['installed_identifier'], $parsed['expected_identifier'], $selected_commit, $allow_downgrade ),
+			new BranchTarget(
+				'plugin',
+				$parsed['slug'],
+				$options->operation,
+				$options->subdirectory,
+				$parsed['installed_identifier'],
+				$parsed['expected_identifier'],
+				$options->selected_commit,
+				$options->allow_downgrade,
+				$options->allow_parent_vcs_checkout
+			),
 			$resolved_ref,
 			$download,
-			$staging_directory,
-			$maximum_artifact_bytes,
-			$lock
+			$options
 		);
 	}
 
@@ -139,61 +133,54 @@ final class BranchDeploymentRunner {
 	 * Accepts a bare stylesheet slug or an absolute `style.css` path strictly inside a
 	 * registered WordPress theme root.
 	 *
-	 * WordPress Core's temporary backup restore and cleanup run on PHP `shutdown` after
-	 * `WordPressUpdaterLock::run()` releases the lock; callers (such as long-running CLI
-	 * processes) must not retry in the same PHP process after an uncertain result.
-	 *
 	 * @param callable(string, int): void $download
 	 * @return DeploymentResult
-	 * @throws InvalidArgumentException When target arguments, resolved ref, staging directory, or byte limits are invalid.
+	 * @throws InvalidArgumentException When target arguments, resolved ref, or deployment options are invalid.
 	 * @throws BranchFailure            When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
-	public function theme(
+	public function deploy_theme(
 		string $stylesheet,
 		string $resolved_ref,
 		callable $download,
-		string $operation = 'update',
-		?string $staging_directory = null,
-		?string $subdirectory = null,
-		?string $expected_identifier = null,
-		?string $selected_commit = null,
-		bool $allow_downgrade = false,
-		int $maximum_artifact_bytes = PreparedArchive::DEFAULT_MAXIMUM_ARTIFACT_BYTES,
-		?WordPressUpdaterLock $lock = null
+		?BranchDeploymentOptions $options = null
 	): array {
-		if ( ! in_array( $operation, array( 'install', 'update' ), true ) ) {
-			throw new InvalidArgumentException( 'Invalid deployment operation.' );
-		}
-		$slug = self::normalize_stylesheet( $stylesheet, $operation );
+		$options ??= new BranchDeploymentOptions();
+		$slug      = self::normalize_stylesheet( $stylesheet, $options->operation );
 		return $this->deploy_package(
-			new BranchTarget( 'theme', $slug, $operation, $subdirectory, 'update' === $operation ? $slug : null, 'install' === $operation ? ( $expected_identifier ?? $slug ) : $expected_identifier, $selected_commit, $allow_downgrade ),
+			new BranchTarget(
+				'theme',
+				$slug,
+				$options->operation,
+				$options->subdirectory,
+				'update' === $options->operation ? $slug : null,
+				'install' === $options->operation ? ( $options->expected_identifier ?? $slug ) : $options->expected_identifier,
+				$options->selected_commit,
+				$options->allow_downgrade,
+				$options->allow_parent_vcs_checkout
+			),
 			$resolved_ref,
 			$download,
-			$staging_directory,
-			$maximum_artifact_bytes,
-			$lock
+			$options
 		);
 	}
 
 	/**
 	 * @param callable(string, int): void $download
 	 * @return DeploymentResult
-	 * @throws InvalidArgumentException When resolved ref, staging directory, or artifact byte limits are invalid.
+	 * @throws InvalidArgumentException When resolved ref is invalid.
 	 * @throws BranchFailure            When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
 	private function deploy_package(
 		BranchTarget $target,
 		string $resolved_ref,
 		callable $download,
-		?string $staging_directory,
-		int $maximum_artifact_bytes,
-		?WordPressUpdaterLock $lock
+		BranchDeploymentOptions $options
 	): array {
 		if ( '' === trim( $resolved_ref ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $resolved_ref ) ) {
 			throw new InvalidArgumentException( 'Invalid resolved reference.' );
 		}
-		ArchiveSafety::maximum_expanded_bytes( $maximum_artifact_bytes );
-		$owned_dir = null;
+		$staging_directory = $options->staging_directory;
+		$owned_dir         = null;
 		if ( null === $staging_directory ) {
 			try {
 				$staging_directory = rtrim( function_exists( 'get_temp_dir' ) ? get_temp_dir() : sys_get_temp_dir(), '/\\' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater-' . bin2hex( random_bytes( 16 ) );
@@ -206,135 +193,10 @@ final class BranchDeploymentRunner {
 				);
 			}
 			$owned_dir = $staging_directory;
-		} elseif ( '' === trim( $staging_directory ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $staging_directory ) ) {
-			throw new InvalidArgumentException( 'Invalid staging directory.' );
 		}
-		$acquire = static fn (): PreparedArchive => PreparedArchive::download_and_validate( $resolved_ref, $download, $target, $staging_directory, $maximum_artifact_bytes );
-		$host    = new class( $target, $acquire, $lock ?? new WordPressUpdaterLock() ) implements BranchHost {
-			/** @var array{outcome:Outcome|string,reason:?FailureReason,detail:?string,cleanup_failed:bool} */
-			public array $result = array(
-				'outcome'        => Outcome::POLICY_BLOCKED,
-				'reason'         => null,
-				'detail'         => null,
-				'cleanup_failed' => false,
-			);
-
-			/** @param Closure(): PreparedArchive $acquire */
-			public function __construct(
-				private readonly BranchTarget $target,
-				private readonly Closure $acquire,
-				private readonly WordPressUpdaterLock $lock
-			) {}
-
-			public function acquire_archive(): PreparedArchive {
-				return ( $this->acquire )();
-			}
-
-			public function verify_current_head(): void {}
-
-			public function read_target( string $phase ): ?array {
-				if ( 'plugin' === $this->target->package_type ) {
-					if ( ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) || ! function_exists( 'wp_clean_plugins_cache' ) )
-						&& defined( 'ABSPATH' ) && '' !== trim( ABSPATH ) && is_file( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
-						require_once ABSPATH . 'wp-admin/includes/plugin.php';
-					}
-					if ( function_exists( 'wp_clean_plugins_cache' ) ) {
-						wp_clean_plugins_cache( false );
-					}
-					if ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) ) {
-						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason; never rendered directly.
-						throw new BranchFailure( 'WordPress plugin APIs are unavailable.', FailureReason::BASELINE_UNREADABLE );
-					}
-					$plugins = get_plugins();
-					if ( null !== $this->target->installed_identifier ) {
-						$file   = $this->target->installed_identifier;
-						$header = $plugins[ $file ] ?? null;
-						if ( ! is_array( $header ) ) {
-							if ( 'update' === $this->target->operation && in_array( $phase, array( 'pre_lock', 'locked' ), true ) ) {
-								// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
-								throw new BranchFailure( 'Installed package was not found.', FailureReason::BASELINE_UNREADABLE, Outcome::POLICY_BLOCKED );
-							}
-							return null;
-						}
-					} else {
-						$matches = array();
-						foreach ( $plugins as $candidate => $data ) {
-							if ( is_string( $candidate ) && 1 === substr_count( $candidate, '/' ) && dirname( $candidate ) === $this->target->slug && is_array( $data ) ) {
-								$matches[ $candidate ] = $data;
-							}
-						}
-						if ( array() === $matches ) {
-							return null;
-						}
-						if ( 1 < count( $matches ) ) {
-							// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
-							throw new BranchFailure( 'Multiple plugin files exist in the target directory.', FailureReason::MULTIPLE_PLUGINS, Outcome::POLICY_BLOCKED );
-						}
-						$file   = (string) array_key_first( $matches );
-						$header = $matches[ $file ];
-					}
-					return array(
-						'identifier' => $file,
-						'version'    => is_string( $header['Version'] ?? null ) ? $header['Version'] : '',
-						'active'     => is_plugin_active( $file ),
-					);
-				}
-				if ( function_exists( 'wp_clean_themes_cache' ) ) {
-					wp_clean_themes_cache( false );
-				}
-				if ( ! function_exists( 'wp_get_theme' ) || ! function_exists( 'get_stylesheet' ) || ! function_exists( 'get_template' ) ) {
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason; never rendered directly.
-					throw new BranchFailure( 'WordPress theme APIs are unavailable.', FailureReason::BASELINE_UNREADABLE );
-				}
-				$theme = wp_get_theme( $this->target->slug );
-				if ( ! $theme->exists() ) {
-					if ( 'update' === $this->target->operation && in_array( $phase, array( 'pre_lock', 'locked' ), true ) ) {
-						// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
-						throw new BranchFailure( 'Installed package was not found.', FailureReason::BASELINE_UNREADABLE, Outcome::POLICY_BLOCKED );
-					}
-					return null;
-				}
-				$version = $theme->get( 'Version' );
-				return array(
-					'identifier' => $this->target->slug,
-					'version'    => is_string( $version ) ? $version : '',
-					'active'     => get_stylesheet() === $this->target->slug || get_template() === $this->target->slug,
-				);
-			}
-
-			public function assert_mutation_allowed(): void {
-				if ( ( function_exists( 'is_multisite' ) && is_multisite() )
-					|| ( defined( 'DISALLOW_FILE_MODS' ) && (bool) constant( 'DISALLOW_FILE_MODS' ) )
-					|| ( function_exists( 'wp_is_file_mod_allowed' ) && ! wp_is_file_mod_allowed( 'ran_branch_updater' ) ) ) {
-					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed Outcome; never rendered directly.
-					throw new BranchFailure( 'WordPress file modifications are not allowed.', null, Outcome::POLICY_BLOCKED );
-				}
-			}
-
-			public function adopt_managed( string $identifier ): bool {
-				unset( $identifier );
-				return true;
-			}
-
-			public function with_lock( callable $operation ): mixed {
-				return $this->lock->run( $operation );
-			}
-
-			public function record_resolved_ref( string $ref ): void {
-				unset( $ref );
-			}
-
-			public function mark_mutation_started(): void {}
-
-			public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
-				$this->result = array(
-					'outcome'        => $outcome,
-					'reason'         => $reason,
-					'detail'         => $detail,
-					'cleanup_failed' => $cleanup_failed,
-				);
-			}
-		};
+		$maximum_artifact_bytes = $options->maximum_artifact_bytes;
+		$acquire                = static fn (): PreparedArchive => PreparedArchive::download_and_validate( $resolved_ref, $download, $target, $staging_directory, $maximum_artifact_bytes );
+		$host                   = new StandaloneWordPressHost( $target, $acquire, $options->lock ?? new WordPressUpdaterLock() );
 		try {
 			$this->run( $target, $host );
 		} catch ( BranchFailure $failure ) {
@@ -571,13 +433,17 @@ final class BranchDeploymentRunner {
 			$state['reason'] = FailureReason::TARGET_IS_WORKING_COPY;
 			return Outcome::POLICY_BLOCKED;
 		}
+		if ( ! $target->allow_parent_vcs_checkout && self::has_parent_vcs_checkout( $target_directory ) ) {
+			$state['reason'] = FailureReason::PARENT_VCS_CHECKOUT;
+			return Outcome::POLICY_BLOCKED;
+		}
 		$host->mark_mutation_started();
 		$state['fenced'] = true;
 		$result          = match ( array( $target->operation, $target->package_type ) ) {
 			array( 'install', 'plugin' ) => $this->executor->install_plugin( $artifact, $target->slug, $target->subdirectory ),
 			array( 'install', 'theme' )  => $this->executor->install_theme( $artifact, $target->slug, $target->subdirectory ),
-			array( 'update', 'plugin' )  => $this->executor->update_plugin( $artifact, $target->slug, $target->subdirectory, (string) $target->installed_identifier ),
-			default                      => $this->executor->update_theme( $artifact, $target->slug, $target->subdirectory, (string) $target->installed_identifier ),
+			array( 'update', 'plugin' )  => $this->executor->update_plugin( $artifact, $target->slug, $target->subdirectory, (string) $target->installed_identifier, $target->allow_parent_vcs_checkout ),
+			default                      => $this->executor->update_theme( $artifact, $target->slug, $target->subdirectory, (string) $target->installed_identifier, $target->allow_parent_vcs_checkout ),
 		};
 		if ( $this->is_maintenance_active() ) {
 			return Outcome::MAINTENANCE_REMAINING;
@@ -713,6 +579,71 @@ final class BranchDeploymentRunner {
 		}
 		$root = get_theme_root( $target->installed_identifier ?? $target->slug );
 		return '' === trim( $root ) ? null : rtrim( $root, '/\\' ) . '/' . $target->slug;
+	}
+
+	/**
+	 * Detect a VCS checkout in any ancestor directory above the target folder (or ABSPATH and its ancestors).
+	 *
+	 * @phpstan-impure
+	 */
+	private static function has_parent_vcs_checkout( string $raw_target_directory ): bool {
+		$target = rtrim( $raw_target_directory, '/\\' );
+		if ( '' === $target ) {
+			return false;
+		}
+		$starts = array();
+		$parent = dirname( $target );
+		if ( '' !== $parent && $parent !== $target ) {
+			$starts[]    = $parent;
+			$real_parent = realpath( $parent );
+			if ( false !== $real_parent && $real_parent !== $parent ) {
+				$starts[] = $real_parent;
+			}
+		}
+		if ( defined( 'ABSPATH' ) && '' !== trim( ABSPATH ) ) {
+			$abspath = rtrim( ABSPATH, '/\\' );
+			if ( '' !== $abspath && $abspath !== $target ) {
+				$starts[] = $abspath;
+				$real_abs = realpath( $abspath );
+				if ( false !== $real_abs && $real_abs !== $abspath && $real_abs !== $target ) {
+					$starts[] = $real_abs;
+				}
+			}
+		}
+		$visited = array();
+		foreach ( $starts as $start ) {
+			$current = $start;
+			while ( '' !== $current && ! isset( $visited[ $current ] ) ) {
+				$visited[ $current ] = true;
+				if ( self::is_open_basedir_allowed( $current ) && TargetWorkingCopy::is_working_copy( $current ) ) {
+					return true;
+				}
+				$next = dirname( $current );
+				if ( $next === $current ) {
+					break;
+				}
+				$current = $next;
+			}
+		}
+		return false;
+	}
+
+	private static function is_open_basedir_allowed( string $directory ): bool {
+		$open_basedir = ini_get( 'open_basedir' );
+		if ( ! is_string( $open_basedir ) || '' === trim( $open_basedir ) ) {
+			return true;
+		}
+		$normalized_dir = rtrim( str_replace( '\\', '/', $directory ), '/' );
+		foreach ( explode( PATH_SEPARATOR, $open_basedir ) as $base ) {
+			$trimmed = rtrim( str_replace( '\\', '/', trim( $base ) ), '/' );
+			if ( '' === $trimmed ) {
+				continue;
+			}
+			if ( $normalized_dir === $trimmed || str_starts_with( $normalized_dir . '/', $trimmed . '/' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

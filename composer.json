@@ -2,13 +2,29 @@
   "name": "rocketsarenostalgic/wp-branch-updater",
   "description": "Explicit branch ZIP deployment for WordPress plugins and themes.",
   "type": "library",
+  "homepage": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater",
+  "keywords": [
+    "wordpress",
+    "plugin",
+    "theme",
+    "updater",
+    "git",
+    "branch",
+    "deployment"
+  ],
+  "authors": [
+    {
+      "name": "Rockets Are Nostalgic",
+      "homepage": "https://github.com/RocketsAreNostalgic"
+    }
+  ],
   "license": "GPL-2.0-or-later",
   "require": {
     "php": "^8.3",
     "ext-hash": "*",
     "ext-json": "*",
     "ext-zip": "*",
-    "rocketsarenostalgic/updater-support": "^1.0.0-beta.17"
+    "rocketsarenostalgic/updater-support": "^1.0.0-beta.19"
   },
   "require-dev": {
     "phpcompatibility/php-compatibility": "10.0.0-alpha2",

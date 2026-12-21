@@ -21,8 +21,8 @@ final class InstalledProofExecutor {
 		return match ( array( $target->operation, $target->package_type ) ) {
 			array( 'install', 'plugin' ) => $core->install_plugin( $archive, $target->slug, $target->subdirectory ),
 			array( 'install', 'theme' )  => $core->install_theme( $archive, $target->slug, $target->subdirectory ),
-			array( 'update', 'plugin' )  => $core->update_plugin( $archive, $target->slug, $target->subdirectory, $target->installed_identifier ?? $target->slug . '/' . $target->slug . '.php' ),
-			array( 'update', 'theme' )   => $core->update_theme( $archive, $target->slug, $target->subdirectory, $target->installed_identifier ?? $target->slug ),
+			array( 'update', 'plugin' )  => $core->update_plugin( $archive, $target->slug, $target->subdirectory, $target->installed_identifier ?? $target->slug . '/' . $target->slug . '.php', $target->allow_parent_vcs_checkout ),
+			array( 'update', 'theme' )   => $core->update_theme( $archive, $target->slug, $target->subdirectory, $target->installed_identifier ?? $target->slug, $target->allow_parent_vcs_checkout ),
 			default                      => throw new RuntimeException( 'Unsupported fixture operation.' ),
 		};
 	}

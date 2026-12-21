@@ -44,6 +44,7 @@ enum FailureReason: string {
 	case PREFLIGHT_MAINTENANCE_ACTIVE = 'preflight_maintenance_active';
 	// Target policy.
 	case TARGET_IS_WORKING_COPY = 'target_is_working_copy';
+	case PARENT_VCS_CHECKOUT    = 'parent_vcs_checkout';
 	// Mutation lock.
 	case LOCK_HELD                = 'lock_held';
 	case LOCK_TOKEN_INVALID       = 'lock_token_invalid';

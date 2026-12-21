@@ -7,6 +7,7 @@ use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Contract\BranchHost;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentOptions;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
@@ -25,6 +26,7 @@ if ( false === $consumer ) {
 require $consumer . '/vendor/autoload.php';
 
 foreach ( array(
+	BranchDeploymentOptions::class,
 	BranchDeploymentRunner::class,
 	BranchTarget::class,
 	BranchFailure::class,
@@ -153,10 +155,11 @@ $outcome = ( new BranchDeploymentRunner() )->run( $target, $host );
 if ( Outcome::POLICY_BLOCKED !== $outcome || Outcome::POLICY_BLOCKED !== $host->out || 1 !== $host->policy_checks ) {
 	throw new RuntimeException( 'Installed 1.0 API did not journal its terminal policy outcome.' );
 }
-$plugin_res = ( new BranchDeploymentRunner() )->plugin( 'demo/demo.php', 'local', static function (): void {}, staging_directory: $consumer . '/staging' );
-$theme_res  = ( new BranchDeploymentRunner() )->theme( 'demo', 'local', static function (): void {}, staging_directory: $consumer . '/staging' );
+$options    = new BranchDeploymentOptions( staging_directory: $consumer . '/staging' );
+$plugin_res = ( new BranchDeploymentRunner() )->deploy_plugin( 'demo/demo.php', 'local', static function (): void {}, $options );
+$theme_res  = ( new BranchDeploymentRunner() )->deploy_theme( 'demo', 'local', static function (): void {}, $options );
 if ( Outcome::POLICY_BLOCKED !== $plugin_res['outcome'] || FailureReason::BASELINE_UNREADABLE !== $plugin_res['reason']
 	|| Outcome::POLICY_BLOCKED !== $theme_res['outcome'] || FailureReason::BASELINE_UNREADABLE !== $theme_res['reason'] ) {
-	throw new RuntimeException( 'Installed plugin()/theme() entrypoints must fail closed when WordPress APIs are absent.' );
+	throw new RuntimeException( 'Installed deploy_plugin()/deploy_theme() entrypoints must fail closed when WordPress APIs are absent.' );
 }
 echo "PASS installed Composer consumer 1.0 API and header parsing\n";

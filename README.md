@@ -21,7 +21,7 @@
 
 ## How Booster uses it
 
-Booster includes this package through Composer, at an exact version. It needs PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions, and a single-site WordPress. Multisite is not supported at this time.
+Booster includes this package through Composer, at an exact version. It needs PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions, and a single-site WordPress 6.5 or newer. Multisite is not supported at this time.
 
 For each deployment, Booster passes a `BranchTarget` and a `BranchHost` to `BranchDeploymentRunner::run()`. Booster provides the parts that know about the site: where to get the ZIP, what's installed now, and where to record the attempt. This package provides the installer, `WordPressCorePackageExecutor`, and the lock, `WordPressUpdaterLock`, which Booster extends to record who holds it.
 
@@ -33,16 +33,16 @@ You can also deploy a branch from your own script, for example from the command 
 
 ```php
 $runner = new BranchDeploymentRunner();
-$result = $runner->plugin( 'example-plugin/example-plugin.php', $commit, $download );
+$result = $runner->deploy_plugin( 'example-plugin/example-plugin.php', $commit, $download );
 ```
 
-`$download` is your function that fetches the ZIP, and `theme()` does the same for a theme. These calls don't check who is running them, and they don't confirm the commit with the Git host. [Deploying on your own site](docs/deploying-on-your-own-site.md) has a complete example, and what to do when a deployment fails.
+`$download` is your function that fetches the ZIP, and `deploy_theme()` does the same for a theme. These calls don't check who is running them, and they don't confirm the commit with the Git host. [Deploying on your own site](docs/deploying-on-your-own-site.md) has a complete example, and what to do when a deployment fails.
 
 ## Rules to keep when you change it
 
 - **New installs stay inactive.** The package never activates a plugin or theme, so an administrator can look at new code before it runs.
 - **Don't retry automatically when the result is uncertain.** If a deployment throws an error, or ends with a code such as `interrupted` or `restoration_uncertain`, files may already have changed. Trying again could hide the damage.
-- **Protect Git checkouts.** If the target folder itself contains `.git`, `.svn`, `.hg`, or `.bzr`, the deployment always stops so it can't wipe out local work. See [Protecting version-controlled checkouts](docs/what-booster-supplies.md#protecting-version-controlled-checkouts).
+- **Protect Git checkouts.** If the target folder itself contains `.git`, `.svn`, `.hg`, or `.bzr`, the deployment always stops so it can't wipe out local work. Checkouts in parent folders also stop by default unless opted in. See [Protecting version-controlled checkouts](docs/what-booster-supplies.md#protecting-version-controlled-checkouts).
 - **Keep ZIPs and attempt records private.** Store them where the web server can't serve them, so nobody can read private code or records.
 
 ## Where next

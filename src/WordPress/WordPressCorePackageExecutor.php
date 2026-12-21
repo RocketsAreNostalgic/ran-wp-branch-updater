@@ -118,12 +118,12 @@ class WordPressCorePackageExecutor {
 		return $this->execute_operation( 'install', 'theme', $artifact, $package_slug, $subdirectory, null );
 	}
 
-	public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {
-		return $this->execute_operation( 'update', 'plugin', $artifact, $package_slug, $subdirectory, $plugin_file );
+	public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file, bool $allow_parent_vcs_checkout = false ): CorePackageExecutionResult {
+		return $this->execute_operation( 'update', 'plugin', $artifact, $package_slug, $subdirectory, $plugin_file, $allow_parent_vcs_checkout );
 	}
 
-	public function update_theme( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $stylesheet ): CorePackageExecutionResult {
-		return $this->execute_operation( 'update', 'theme', $artifact, $package_slug, $subdirectory, $stylesheet );
+	public function update_theme( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $stylesheet, bool $allow_parent_vcs_checkout = false ): CorePackageExecutionResult {
+		return $this->execute_operation( 'update', 'theme', $artifact, $package_slug, $subdirectory, $stylesheet, $allow_parent_vcs_checkout );
 	}
 
 	private function execute_operation(
@@ -132,7 +132,8 @@ class WordPressCorePackageExecutor {
 		PreparedPackageArtifact $artifact,
 		string $package_slug,
 		?string $subdirectory,
-		?string $installed_identifier
+		?string $installed_identifier,
+		bool $allow_parent_vcs_checkout = false
 	): CorePackageExecutionResult {
 		$inputs = $this->validate_inputs( $artifact, $package_slug, $subdirectory, $installed_identifier ?? '' );
 		if ( $inputs instanceof CorePackageExecutionResult ) {
@@ -151,12 +152,15 @@ class WordPressCorePackageExecutor {
 		if ( null !== $parent_failure ) {
 			return CorePackageExecutionResult::failed( FailureReason::CORE_INVALID_REQUEST, $parent_failure );
 		}
-		$offer            = null;
-		$transient_hook   = null;
-		$transient_filter = null;
-		$vcs_filter       = null;
-		$cron_filter      = null;
-		$core_auto_update = false;
+		$offer                = null;
+		$auto_disabled_filter = null;
+		$auto_type_hook       = null;
+		$auto_type_filter     = null;
+		$vcs_filter           = null;
+		$cron_filter          = null;
+		$early_complete       = null;
+		$core_auto_update     = false;
+		$detach_transient     = static function (): void {};
 		if ( 'update' === $action && null !== $identifier ) {
 			try {
 				$offer = $this->update_offer( $type, $artifact, $inputs['slug'], $identifier, $inputs['subdirectory'] );
@@ -167,41 +171,97 @@ class WordPressCorePackageExecutor {
 			if ( false !== $core_auto_update && ! remove_action( 'wp_maybe_auto_update', 'wp_maybe_auto_update', $core_auto_update ) ) {
 				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, 'hook_removal_failed' );
 			}
-			$transient_hook   = 'pre_site_transient_update_' . ( 'plugin' === $type ? 'plugins' : 'themes' );
-			$transient_filter = $this->transient_filter( $type, $offer, $identifier );
-			$vcs_filter       = $this->vcs_filter( $type, $identifier );
-			$cron_filter      = static fn (): bool => true;
-			add_filter( $transient_hook, $transient_filter, 10, 1 );
-			add_filter( 'automatic_updates_is_vcs_checkout', $vcs_filter, 10, 2 );
+			$transient_hook       = 'site_transient_update_' . ( 'plugin' === $type ? 'plugins' : 'themes' );
+			$transient_filter     = $this->transient_filter( $type, $offer, $identifier );
+			$transient_attached   = true;
+			$detach_transient     = static function () use ( &$transient_attached, $transient_hook, $transient_filter ): void {
+				if ( $transient_attached ) {
+					remove_filter( $transient_hook, $transient_filter, PHP_INT_MAX );
+					$transient_attached = false;
+				}
+			};
+			$auto_disabled_filter = static fn (): bool => false;
+			$auto_type_hook       = 'auto_update_' . $type;
+			$auto_type_filter     = static fn ( mixed $update, mixed $item = null ): mixed => $item === $offer ? true : $update;
+			$vcs_filter           = $allow_parent_vcs_checkout ? $this->vcs_filter( $type, $identifier ) : null;
+			$cron_filter          = static fn (): bool => true;
+			$early_complete       = static function () use ( $detach_transient ): void {
+				$detach_transient();
+			};
+			add_filter( $transient_hook, $transient_filter, PHP_INT_MAX, 1 );
+			add_filter( 'automatic_updater_disabled', $auto_disabled_filter, PHP_INT_MAX, 0 );
+			add_filter( $auto_type_hook, $auto_type_filter, PHP_INT_MAX, 2 );
+			if ( null !== $vcs_filter ) {
+				add_filter( 'automatic_updates_is_vcs_checkout', $vcs_filter, PHP_INT_MAX, 2 );
+			}
 			add_filter( 'wp_doing_cron', $cron_filter, PHP_INT_MAX, 1 );
+			add_action( 'upgrader_process_complete', $early_complete, PHP_INT_MIN, 0 );
 		}
-		$custody_failure = null;
-		$pre_download    = $this->pre_download_filter( $type, $action, $artifact, $identifier, $custody_failure );
-		$source_filter   = $this->source_selection_filter( $inputs['slug'], $inputs['subdirectory'], $type, $action, $identifier );
-		$completions     = array();
-		$complete        = $this->completion_collector( $completions );
-		add_filter( 'upgrader_pre_download', $pre_download, 10, 4 );
+		$captured_upgrader      = null;
+		$source_admitted        = false;
+		$install_package_error  = null;
+		$custody_failure        = null;
+		$custody_refusal_detail = null;
+		$temp_backup_finalized  = false;
+		$pre_download           = $this->pre_download_filter( $type, $action, $artifact, $identifier, $custody_failure, $custody_refusal_detail, $captured_upgrader, $detach_transient );
+		$pre_unzip              = $this->pre_unzip_filter( $artifact, $custody_failure, $custody_refusal_detail );
+		$source_filter          = $this->source_selection_filter( $inputs['slug'], $inputs['subdirectory'], $type, $action, $identifier, $captured_upgrader );
+		$observe_source         = $this->source_observer( $type, $action, $identifier, $captured_upgrader, $source_admitted );
+		$observe_install        = $this->install_result_observer( $type, $action, $identifier, $install_package_error );
+		$completions            = array();
+		$complete               = $this->completion_collector( $completions, $captured_upgrader );
+		add_filter( 'upgrader_pre_download', $pre_download, PHP_INT_MAX, 4 );
+		add_filter( 'pre_unzip_file', $pre_unzip, PHP_INT_MAX, 2 );
 		add_filter( 'upgrader_source_selection', $source_filter, 10, 4 );
+		add_filter( 'upgrader_source_selection', $observe_source, PHP_INT_MAX, 4 );
+		add_filter( 'upgrader_install_package_result', $observe_install, PHP_INT_MIN, 2 );
 		add_action( 'upgrader_process_complete', $complete, 100, 2 );
 		try {
-			$result = $this->run_core_operation( $action, $type, $inputs['path'], $offer );
-			if ( null !== $custody_failure && array() === $completions ) {
-				return self::custody_result( $custody_failure );
+			$result                = $this->run_core_operation( $action, $type, $inputs['path'], $offer );
+			$temp_backup_finalized = true;
+			$restored_ok           = $this->finalize_temp_backup( $captured_upgrader, $source_admitted, $install_package_error );
+			if ( ( null !== $custody_failure || null !== $custody_refusal_detail ) && array() === $completions ) {
+				return null !== $custody_refusal_detail
+					? CorePackageExecutionResult::failed( FailureReason::CORE_INVALID_REQUEST, $custody_refusal_detail )
+					: self::custody_result( $custody_failure );
+			}
+			if ( ! $restored_ok ) {
+				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, 'temp_backup_restore_failed' );
 			}
 			return $this->map_result( $result, $type, $action, $identifier, $completions );
 		} catch ( Throwable $failure ) {
-			if ( array() === $completions && ( null !== $custody_failure || FailureReason::ARCHIVE_CUSTODY_CHANGED === BranchFailure::find( $failure )?->reason ) ) {
-				return self::custody_result( $custody_failure ?? $failure );
+			if ( ! $temp_backup_finalized ) {
+				$temp_backup_finalized = true;
+				$this->finalize_temp_backup( $captured_upgrader, $source_admitted, $install_package_error );
+			}
+			if ( array() === $completions && ( null !== $custody_refusal_detail || null !== $custody_failure || FailureReason::ARCHIVE_CUSTODY_CHANGED === BranchFailure::find( $failure )?->reason ) ) {
+				return null !== $custody_refusal_detail
+					? CorePackageExecutionResult::failed( FailureReason::CORE_INVALID_REQUEST, $custody_refusal_detail )
+					: self::custody_result( $custody_failure ?? $failure );
 			}
 			return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, $failure instanceof \Error ? 'php_error' : 'exception' );
 		} finally {
-			remove_filter( 'upgrader_pre_download', $pre_download, 10 );
+			remove_filter( 'upgrader_pre_download', $pre_download, PHP_INT_MAX );
+			remove_filter( 'pre_unzip_file', $pre_unzip, PHP_INT_MAX );
 			remove_filter( 'upgrader_source_selection', $source_filter, 10 );
+			remove_filter( 'upgrader_source_selection', $observe_source, PHP_INT_MAX );
+			remove_filter( 'upgrader_install_package_result', $observe_install, PHP_INT_MIN );
 			remove_action( 'upgrader_process_complete', $complete, 100 );
-			if ( null !== $transient_hook && null !== $transient_filter && null !== $vcs_filter && null !== $cron_filter ) {
-				remove_filter( $transient_hook, $transient_filter, 10 );
-				remove_filter( 'automatic_updates_is_vcs_checkout', $vcs_filter, 10 );
+			$detach_transient();
+			if ( null !== $auto_disabled_filter ) {
+				remove_filter( 'automatic_updater_disabled', $auto_disabled_filter, PHP_INT_MAX );
+			}
+			if ( null !== $auto_type_hook && null !== $auto_type_filter ) {
+				remove_filter( $auto_type_hook, $auto_type_filter, PHP_INT_MAX );
+			}
+			if ( null !== $vcs_filter ) {
+				remove_filter( 'automatic_updates_is_vcs_checkout', $vcs_filter, PHP_INT_MAX );
+			}
+			if ( null !== $cron_filter ) {
 				remove_filter( 'wp_doing_cron', $cron_filter, PHP_INT_MAX );
+			}
+			if ( null !== $early_complete ) {
+				remove_action( 'upgrader_process_complete', $early_complete, PHP_INT_MIN );
 			}
 			if ( false !== $core_auto_update ) {
 				add_action( 'wp_maybe_auto_update', 'wp_maybe_auto_update', $core_auto_update );
@@ -286,33 +346,52 @@ class WordPressCorePackageExecutor {
 
 	private function transient_filter( string $type, object $offer, string $identifier ): Closure {
 		return static function ( mixed $transient ) use ( $type, $offer, $identifier ): object {
-			if ( ! $transient instanceof \stdClass ) {
-				$fields    = is_object( $transient ) ? get_object_vars( $transient ) : array();
-				$transient = new \stdClass();
+			if ( $transient instanceof \stdClass ) {
+				$copy = clone $transient;
+			} else {
+				$fields = is_object( $transient ) ? get_object_vars( $transient ) : array();
+				$copy   = new \stdClass();
 				foreach ( $fields as $name => $value ) {
-					$transient->{$name} = $value;
-				}
-				if ( isset( $transient->response ) && is_array( $transient->response ) ) {
-					unset( $transient->response[ $identifier ] );
+					$copy->{$name} = $value;
 				}
 			}
-			if ( ! isset( $transient->response ) || ! is_array( $transient->response ) ) {
-				$transient->response = array();
-			}
-			$transient->response[ $identifier ] = 'plugin' === $type ? $offer : (array) $offer;
-			return $transient;
+			$response = isset( $copy->response ) && is_array( $copy->response ) ? $copy->response : array();
+			unset( $response[ $identifier ] );
+			$response[ $identifier ] = 'plugin' === $type ? $offer : (array) $offer;
+			$copy->response          = $response;
+			return $copy;
 		};
 	}
 
-	/** @param ?Throwable $custody_failure */
-	private function pre_download_filter( string $type, string $action, PreparedPackageArtifact $artifact, ?string $identifier, ?Throwable &$custody_failure ): Closure {
-		return static function ( mixed $reply, mixed $package, mixed $upgrader, array $extra ) use ( $type, $action, $artifact, $identifier, &$custody_failure ): mixed {
-			if ( false !== $reply ) {
+	/**
+	 * @param ?Throwable      $custody_failure
+	 * @param ?string         $custody_refusal_detail
+	 * @param ?\WP_Upgrader   $captured_upgrader
+	 * @param Closure(): void $detach_transient
+	 */
+	private function pre_download_filter(
+		string $type,
+		string $action,
+		PreparedPackageArtifact $artifact,
+		?string $identifier,
+		?Throwable &$custody_failure,
+		?string &$custody_refusal_detail,
+		?\WP_Upgrader &$captured_upgrader,
+		Closure $detach_transient
+	): Closure {
+		return static function ( mixed $reply, mixed $package, mixed $upgrader, array $extra ) use ( $type, $action, $artifact, $identifier, &$custody_failure, &$custody_refusal_detail, &$captured_upgrader, $detach_transient ): mixed {
+			if ( ! self::matches_operation( $extra, $type, $action, $identifier ) ) {
 				return $reply;
 			}
-			$operation_identifier = null === $identifier || ( $extra[ $type ] ?? null ) === $identifier;
-			if ( ( $extra['type'] ?? null ) !== $type || ( $extra['action'] ?? null ) !== $action || ! $operation_identifier ) {
-				return $reply;
+			if ( $upgrader instanceof \WP_Upgrader ) {
+				$captured_upgrader = $upgrader;
+			}
+			if ( false !== $reply ) {
+				if ( $reply instanceof WP_Error ) {
+					return $reply;
+				}
+				$custody_refusal_detail = 'unverified_pre_download_result';
+				return new WP_Error( self::CUSTODY_ERROR, '' );
 			}
 			try {
 				$archive_path = $artifact->get_path();
@@ -320,16 +399,50 @@ class WordPressCorePackageExecutor {
 				$custody_failure = $failure;
 				return new WP_Error( self::CUSTODY_ERROR, '' );
 			}
-			if ( is_string( $package ) && hash_equals( $archive_path, $package ) ) {
-				try {
-					$artifact->assert_unchanged();
-				} catch ( Throwable $failure ) {
-					$custody_failure = $failure;
-					return new WP_Error( self::CUSTODY_ERROR, '' );
-				}
-				return $archive_path;
+			if ( ! is_string( $package ) || ! hash_equals( $archive_path, $package ) ) {
+				$custody_refusal_detail = 'unverified_pre_download_result';
+				return new WP_Error( self::CUSTODY_ERROR, '' );
 			}
-			return $reply;
+			try {
+				$artifact->assert_unchanged();
+			} catch ( Throwable $failure ) {
+				$custody_failure = $failure;
+				return new WP_Error( self::CUSTODY_ERROR, '' );
+			}
+			$detach_transient();
+			return $archive_path;
+		};
+	}
+
+	/**
+	 * @param ?Throwable $custody_failure
+	 * @param ?string    $custody_refusal_detail
+	 */
+	private function pre_unzip_filter( PreparedPackageArtifact $artifact, ?Throwable &$custody_failure, ?string &$custody_refusal_detail ): Closure {
+		return static function ( mixed $pre, mixed $file ) use ( $artifact, &$custody_failure, &$custody_refusal_detail ): mixed {
+			try {
+				$archive_path = $artifact->get_path();
+			} catch ( Throwable $failure ) {
+				$custody_failure = $failure;
+				return new WP_Error( self::CUSTODY_ERROR, '' );
+			}
+			if ( ! is_string( $file ) || ! hash_equals( $archive_path, $file ) ) {
+				return $pre;
+			}
+			if ( null !== $pre ) {
+				if ( $pre instanceof WP_Error ) {
+					return $pre;
+				}
+				$custody_refusal_detail = 'unverified_pre_unzip_result';
+				return new WP_Error( self::CUSTODY_ERROR, '' );
+			}
+			try {
+				$artifact->assert_unchanged();
+			} catch ( Throwable $failure ) {
+				$custody_failure = $failure;
+				return new WP_Error( self::CUSTODY_ERROR, '' );
+			}
+			return null;
 		};
 	}
 
@@ -360,10 +473,14 @@ class WordPressCorePackageExecutor {
 		};
 	}
 
-	private function source_selection_filter( string $slug, ?string $subdirectory, string $type, string $action, ?string $identifier ): Closure {
-		return static function ( mixed $source, mixed $remote_source, mixed $upgrader, array $extra ) use ( $slug, $subdirectory, $type, $action, $identifier ): mixed {
-			if ( ( $extra['type'] ?? null ) !== $type || ( $extra['action'] ?? null ) !== $action || ( null !== $identifier && ( $extra[ $type ] ?? null ) !== $identifier ) ) {
+	/** @param ?\WP_Upgrader $captured_upgrader */
+	private function source_selection_filter( string $slug, ?string $subdirectory, string $type, string $action, ?string $identifier, ?\WP_Upgrader &$captured_upgrader = null ): Closure {
+		return static function ( mixed $source, mixed $remote_source, mixed $upgrader, array $extra ) use ( $slug, $subdirectory, $type, $action, $identifier, &$captured_upgrader ): mixed {
+			if ( ! self::matches_operation( $extra, $type, $action, $identifier ) ) {
 				return $source;
+			}
+			if ( $upgrader instanceof \WP_Upgrader ) {
+				$captured_upgrader = $upgrader;
 			}
 			if ( ! is_string( $source ) || ! is_string( $remote_source ) ) {
 				return self::invalid_package_source( 'source_invalid' );
@@ -649,11 +766,87 @@ class WordPressCorePackageExecutor {
 	}
 
 	/**
+	 * @param ?\WP_Upgrader $captured_upgrader
+	 */
+	private function source_observer( string $type, string $action, ?string $identifier, ?\WP_Upgrader &$captured_upgrader, bool &$source_admitted ): Closure {
+		return static function ( mixed $source, mixed $remote_source, mixed $upgrader, array $extra ) use ( $type, $action, $identifier, &$captured_upgrader, &$source_admitted ): mixed {
+			unset( $remote_source );
+			if ( self::matches_operation( $extra, $type, $action, $identifier ) ) {
+				if ( $upgrader instanceof \WP_Upgrader ) {
+					$captured_upgrader = $upgrader;
+				}
+				if ( ! ( $source instanceof WP_Error ) ) {
+					$source_admitted = true;
+				}
+			}
+			return $source;
+		};
+	}
+
+	private function install_result_observer( string $type, string $action, ?string $identifier, ?string &$install_package_error ): Closure {
+		return static function ( mixed $install_result, mixed $extra = null ) use ( $type, $action, $identifier, &$install_package_error ): mixed {
+			if ( $install_result instanceof WP_Error && is_array( $extra ) && self::matches_operation( $extra, $type, $action, $identifier ) ) {
+				$install_package_error = (string) $install_result->get_error_code();
+			}
+			return $install_result;
+		};
+	}
+
+	/**
+	 * Disarm pre-move temp restores and run genuine post-move restore/delete synchronously under the lock.
+	 *
+	 * @return bool True when no restore was needed or the synchronous restore succeeded.
+	 */
+	private function finalize_temp_backup( ?\WP_Upgrader $upgrader, bool $source_admitted, ?string $install_package_error ): bool {
+		if ( null === $upgrader ) {
+			return true;
+		}
+		$restore_scheduled = false !== has_action( 'shutdown', array( $upgrader, 'restore_temp_backup' ) );
+		$delete_scheduled  = false !== has_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ) );
+		remove_action( 'shutdown', array( $upgrader, 'restore_temp_backup' ), 10 );
+		remove_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ), 100 );
+		$backup_move_skipped = ! $source_admitted
+			|| in_array( $install_package_error, array( 'fs_no_content_dir', 'fs_temp_backup_mkdir', 'fs_temp_backup_move' ), true );
+		if ( $backup_move_skipped ) {
+			return true;
+		}
+		$restored_ok = true;
+		if ( $restore_scheduled ) {
+			try {
+				$restore_result = $upgrader->restore_temp_backup();
+				$restored_ok    = ! ( $restore_result instanceof WP_Error );
+			} catch ( Throwable ) {
+				$restored_ok = false;
+			}
+		}
+		if ( $restored_ok && $delete_scheduled ) {
+			try {
+				$upgrader->delete_temp_backup();
+			} catch ( Throwable $cleanup_error ) {
+				// Best-effort temp-backup cleanup; preserve the primary execution result.
+				unset( $cleanup_error );
+			}
+		}
+		return $restored_ok;
+	}
+
+	/** @param array<array-key,mixed> $extra */
+	private static function matches_operation( array $extra, string $type, string $action, ?string $identifier ): bool {
+		return ( $extra['type'] ?? null ) === $type
+			&& ( $extra['action'] ?? null ) === $action
+			&& ( null === $identifier || ( $extra[ $type ] ?? null ) === $identifier );
+	}
+
+	/**
 	 * @param list<array<array-key,mixed>> $completions
+	 * @param ?\WP_Upgrader                $captured_upgrader
 	 * @return Closure(object,array<array-key,mixed>):void
 	 */
-	private function completion_collector( array &$completions ): Closure {
-		return static function ( object $upgrader, array $extra ) use ( &$completions ): void {
+	private function completion_collector( array &$completions, ?\WP_Upgrader &$captured_upgrader ): Closure {
+		return static function ( object $upgrader, array $extra ) use ( &$completions, &$captured_upgrader ): void {
+			if ( $upgrader instanceof \WP_Upgrader ) {
+				$captured_upgrader = $upgrader;
+			}
 			$completions[] = $extra;
 		};
 	}

@@ -23,7 +23,8 @@ final readonly class BranchTarget {
 		public ?string $installed_identifier = null,
 		public ?string $expected_identifier = null,
 		public ?string $selected_commit = null,
-		public bool $allow_downgrade = false
+		public bool $allow_downgrade = false,
+		public bool $allow_parent_vcs_checkout = false
 	) {
 		if ( ! in_array( $package_type, array( 'plugin', 'theme' ), true )
 			|| ! PackageDirectory::is_valid_name( $slug )

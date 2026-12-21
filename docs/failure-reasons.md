@@ -8,7 +8,7 @@ This page lists every outcome a deployment can return, the errors it can throw, 
 
 ## Outcome codes a deployment can return
 
-When a deployment succeeds and passes every check afterward, `BranchDeploymentRunner::run()` returns `Outcome::DEPLOYED` (`deployed`), and `plugin()` and `theme()` return it in `$result['outcome']`.
+When a deployment succeeds and passes every check afterward, `BranchDeploymentRunner::run()` returns `Outcome::DEPLOYED` (`deployed`), and `deploy_plugin()` and `deploy_theme()` return it in `$result['outcome']`.
 
 Checks that run before files can change may also return a custom outcome string by throwing `BranchFailure::host_outcome()` with a lowercase code matching `/\A[a-z][a-z0-9_]{0,63}\z/`. If that code matches one of the `Outcome` values below, the runner returns that `Outcome` case instead of a string.
 
@@ -17,7 +17,7 @@ Checks that run before files can change may also return a custom outcome string 
 | Code (`Outcome` value) | What happened |
 | --- | --- |
 | `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` wasn't enabled with a `selected_commit`. |
-| `policy_blocked` | A new install's package or folder is already there, the target is a version-control checkout, the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `plugin()` and `theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs, or a plugin install folder that already holds multiple plugin files. |
+| `policy_blocked` | A new install's package or folder is already there, the target or a parent folder is a version-control checkout (unless `allow_parent_vcs_checkout` is enabled for parent folders), the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `deploy_plugin()` and `deploy_theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs, or a plugin install folder that already holds multiple plugin files. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
 | `preflight_failed` | The ZIP wasn't ready for WordPress, such as when a child theme's parent isn't installed. |
 | `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
@@ -46,7 +46,7 @@ Never retry these outcomes automatically; inspect the site first.
 | `BranchFailure` (`$ambiguous` is `true`) | A lock database or release error (`lock_storage`, `lock_release`) or failed state save (`durability_uncertain`) left the run uncertain. Sets `$cleanup_failed` to `true` if ZIP cleanup also failed. | Maybe |
 | Any other `Throwable` | `BranchHost::finish()` threw while saving the final outcome (`run()` only). | Maybe |
 
-`BranchTarget`, `PreparedArchive::download_and_validate()`, `BranchDeploymentRunner::plugin()`, and `BranchDeploymentRunner::theme()` throw `InvalidArgumentException` for invalid arguments — such as a bad slug or path, an empty commit, an unknown operation, `expected_identifier` on an update, `allow_downgrade: true` without `selected_commit`, an invalid staging directory, or an out-of-range size limit.
+`BranchTarget`, `BranchDeploymentOptions`, `PreparedArchive::download_and_validate()`, `BranchDeploymentRunner::deploy_plugin()`, and `BranchDeploymentRunner::deploy_theme()` throw `InvalidArgumentException` for invalid arguments — such as a bad slug or path, an empty commit, an unknown operation, `expected_identifier` on an update, `allow_downgrade: true` without `selected_commit`, an invalid staging directory, or an out-of-range size limit.
 
 ## Every `FailureReason` value
 
@@ -93,7 +93,7 @@ Rule names come from updater support's `ArchiveSafety`:
 | `requires_newer_wp` | Package needs a newer WordPress version. | The version it needs, such as `6.8`, or none |
 | `plugin_missing` | No `.php` file in the package folder has `Plugin Name`. | None |
 | `theme_missing` | The package folder has no `style.css`. | None |
-| `multiple_plugins` | More than one `.php` file in the ZIP has `Plugin Name`. On `plugin()` with `operation: 'install'`, also means the target folder on disk already holds more than one plugin file. | None |
+| `multiple_plugins` | More than one `.php` file in the ZIP has `Plugin Name`. On `deploy_plugin()` with `operation: 'install'`, also means the target folder on disk already holds more than one plugin file. | None |
 | `package_type_mismatch` | Plugin ZIP holds a theme, or theme ZIP holds a plugin. | None |
 
 ### Before WordPress runs
@@ -103,6 +103,7 @@ Rule names come from updater support's `ArchiveSafety`:
 | `ref_mismatch` | ZIP commit didn't match `selected_commit`. | None |
 | `preflight_maintenance_active` | WordPress's `.maintenance` file was already present. | None |
 | `target_is_working_copy` | Target folder directly holds a version-control marker. | None |
+| `parent_vcs_checkout` | An ancestor folder above the target (or WordPress root) holds a version-control marker and `allow_parent_vcs_checkout` wasn't enabled. | None |
 
 ### The update lock
 
@@ -119,14 +120,14 @@ Rule names come from updater support's `ArchiveSafety`:
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
-| `core_invalid_request` | Bad inputs, changed ZIP, or invalid/missing parent theme. | Request or theme cause |
+| `core_invalid_request` | Bad inputs, changed ZIP, unverified pre-download or pre-unzip interception, or invalid/missing parent theme. | Request or theme cause |
 | `core_wordpress_refused` | WordPress's upgrader returned `false`. | None |
 | `core_wordpress_failed` | WordPress's upgrader returned a `WP_Error`. | Upgrader or source cause, or none |
 | `core_wordpress_restored` | WordPress rolled back a plugin update after a fatal error. | None |
-| `core_wordpress_uncertain` | Unexpected return, thrown error, or hook-removal failure. | `exception`, `php_error`, `hook_removal_failed`, or none |
+| `core_wordpress_uncertain` | Unexpected return, thrown error, temporary-backup restore failure, or hook-removal failure. | `exception`, `php_error`, `temp_backup_restore_failed`, `hook_removal_failed`, or none |
 | `core_operation_mismatch` | Completion hook didn't match this single run. | None |
 
-Request and theme causes for `core_invalid_request`: `input_invalid`, `identifier_mismatch`, `archive_changed`, `archive_changed_cleaned`, `archive_changed_identity`, `archive_changed_digest`, `theme_archive_invalid`, `theme_parent_invalid`, and `theme_parent_missing`.
+Request and theme causes for `core_invalid_request`: `input_invalid`, `identifier_mismatch`, `archive_changed`, `archive_changed_cleaned`, `archive_changed_identity`, `archive_changed_digest`, `unverified_pre_download_result`, `unverified_pre_unzip_result`, `theme_archive_invalid`, `theme_parent_invalid`, and `theme_parent_missing`.
 
 Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePackageExecutor::UPGRADER_ERROR_CODES`, plus `source_invalid`, `subdirectory_missing`, `destination_exists`, and `move_failed`.
 
@@ -134,7 +135,7 @@ Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePack
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
-| `baseline_unreadable` | Installed package couldn't be read after WordPress succeeded or failed. On `plugin()` and `theme()`, also means WordPress plugin or theme APIs weren't loaded or an update target wasn't installed. | Keeps the WordPress detail on failure, or none |
+| `baseline_unreadable` | Installed package couldn't be read after WordPress succeeded or failed. On `deploy_plugin()` and `deploy_theme()`, also means WordPress plugin or theme APIs weren't loaded or an update target wasn't installed. | Keeps the WordPress detail on failure, or none |
 | `baseline_changed` | Package no longer matched prior state after WordPress failed. | Keeps the WordPress detail |
 | `identifier_mismatch` | Installed identifier didn't match `expected_identifier`. | None |
 | `adopt_failed` | Booster's `adopt_managed()` returned `false` on an install. | None |
@@ -143,9 +144,9 @@ Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePack
 
 ## Reading and showing reasons safely
 
-`BranchHost::finish()` receives the outcome, failure reason, screened detail, and `$cleanup_failed` flag directly; `plugin()` and `theme()` return those same four fields in their result array. If deleting the temporary ZIP fails, `$cleanup_failed` is `true` without replacing `deployed` or a primary failure.
+`BranchHost::finish()` receives the outcome, failure reason, screened detail, and `$cleanup_failed` flag directly; `deploy_plugin()` and `deploy_theme()` return those same four fields in their result array. If deleting the temporary ZIP fails, `$cleanup_failed` is `true` without replacing `deployed` or a primary failure.
 
-When catching errors from `PreparedArchive::download_and_validate()`, `BranchDeploymentRunner::run()`, `plugin()`, or `theme()`, call `BranchFailure::find()` to get the most useful `BranchFailure` from the first eight exceptions in the chain:
+When catching errors from `PreparedArchive::download_and_validate()`, `BranchDeploymentRunner::run()`, `deploy_plugin()`, or `deploy_theme()`, call `BranchFailure::find()` to get the most useful `BranchFailure` from the first eight exceptions in the chain:
 
 - If any of them has `$ambiguous` set to `true`, it returns the outermost one.
 - Otherwise, it returns the outermost one with a reason or outcome, preferring either to `cleanup_also_failed`.
@@ -160,4 +161,4 @@ Every detail string passes through `BranchFailure::screen_detail()`, which keeps
 - [How a deployment runs](how-a-deployment-runs.md): which step produces each outcome and when files can change.
 - [ZIP checks](zip-checks.md): the exact limits behind the ZIP validation reasons.
 - [What Booster supplies](what-booster-supplies.md): how Booster connects `BranchHost` to `BranchDeploymentRunner::run()`.
-- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `deploy_plugin()` and `deploy_theme()` on one site you manage yourself.

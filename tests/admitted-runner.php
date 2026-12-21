@@ -161,7 +161,8 @@ $assert = static function ( bool $actual, string $message ): void {
 	}
 };
 
-$root = __DIR__ . '/build/runner-faults-' . bin2hex( random_bytes( 4 ) );
+$tmp  = realpath( sys_get_temp_dir() );
+$root = ( is_string( $tmp ) ? $tmp : sys_get_temp_dir() ) . '/ran-branch-runner-faults-' . bin2hex( random_bytes( 4 ) );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated fixture directory.
 mkdir( $root . '/custody', 0700, true );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugins directory.

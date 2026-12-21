@@ -12,9 +12,9 @@ The plugin or theme isn't touched during steps 1 to 15. From step 16 on, assume 
 
 ## Step-by-step order
 
-Several checks run before the lock and again after taking it, because the site or the branch can change in between. You can call `run()`, `plugin()`, or `theme()` more than once on the same runner; each call keeps its own state. See [Failure reasons](failure-reasons.md) for what each result code means.
+Several checks run before the lock and again after taking it, because the site or the branch can change in between. You can call `run()`, `deploy_plugin()`, or `deploy_theme()` more than once on the same runner; each call keeps its own state. See [Failure reasons](failure-reasons.md) for what each result code means.
 
-The steps below are the ones Booster uses, through `run()`. [`plugin()` and `theme()`](deploying-on-your-own-site.md) follow the same order, with four differences:
+The steps below are the ones Booster uses, through `run()`. [`deploy_plugin()` and `deploy_theme()`](deploying-on-your-own-site.md) follow the same order, with four differences:
 
 - **Steps 1 and 14** refuse multisite, and any site where WordPress doesn't allow file changes. They don't check the user's capabilities.
 - **Steps 2 and 10** read the installed package from WordPress. Updates stop with `policy_blocked` (`baseline_unreadable`) if the package isn't installed; plugin installs stop with `policy_blocked` (`multiple_plugins`) if the target folder already holds more than one plugin file.
@@ -44,9 +44,9 @@ The steps below are the ones Booster uses, through `run()`. [`plugin()` and `the
 | 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
 | 13 | Stop if WordPress is already in maintenance mode. | `deployment_maintenance_active` |
 | 14 | Check again that the site can modify files, and repeat step 6. | `policy_blocked`, `preflight_failed`, `archive_integrity_failed`, or a Booster code |
-| 15 | Work out the target folder's path. Stop if that isn't possible, or if the folder directly contains `.git`, `.svn`, `.hg`, or `.bzr`. There is no override. | `policy_blocked` |
+| 15 | Work out the target folder's path. Stop if that isn't possible, if the folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (no override), or if an ancestor folder contains one and `allow_parent_vcs_checkout` isn't enabled. | `policy_blocked` |
 | 16 | Record that file changes are about to begin. | `lock_unavailable` if the lock was lost, `policy_blocked` or another Booster code, or throws `BranchFailure` if saving is uncertain |
-| 17 | Hand the ZIP to WordPress to install or update the files. Its SHA-256 hash is checked again right before WordPress unpacks it. | Continues to step 18, or `interrupted` on an error |
+| 17 | Hand the ZIP to WordPress to install or update the files. Its SHA-256 hash is checked before download handoff and again right before WordPress unpacks it, and temporary-backup restore or cleanup runs synchronously before the lock is released. | Continues to step 18, or `interrupted` on an error |
 
 ### After WordPress runs
 
@@ -69,11 +69,11 @@ A lock expires after one hour. When `acquire()` finds an expired lock with a val
 
 Subclasses, such as Booster's own lock wrapper, can inspect stored locks with `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`.
 
-WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`, `plugin()`, or `theme()`.
+WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`, `deploy_plugin()`, or `deploy_theme()`.
 
 ## Where next
 
 - [What Booster supplies](what-booster-supplies.md): `BranchHost` methods and `BranchTarget` fields.
 - [ZIP checks](zip-checks.md): what gets a branch ZIP accepted or refused in step 3.
 - [Failure reasons](failure-reasons.md): every outcome, thrown error, and failure reason.
-- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `deploy_plugin()` and `deploy_theme()` on one site you manage yourself.
