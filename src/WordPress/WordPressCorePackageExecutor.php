@@ -250,7 +250,7 @@ class WordPressCorePackageExecutor {
 		$pre_unzip              = $this->pre_unzip_filter( $artifact, $custody_failure, $custody_refusal_detail );
 		$source_filter          = $this->source_selection_filter( $inputs['slug'], $inputs['subdirectory'], $type, $action, $identifier, $captured_upgrader );
 		$observe_source         = $this->source_observer( $type, $action, $identifier, $captured_upgrader, $source_admitted );
-		$observe_install        = $this->install_result_observer( $type, $action, $identifier, $install_package_error );
+		$observe_install        = $this->install_result_observer( $type, $action, $identifier, $captured_upgrader, $install_package_error );
 		$completions            = array();
 		$complete               = $this->completion_collector( $completions, $captured_upgrader );
 		add_filter( 'upgrader_pre_download', $pre_download, PHP_INT_MAX, 4 );
@@ -262,7 +262,7 @@ class WordPressCorePackageExecutor {
 		try {
 			$result                = $this->run_core_operation( $action, $type, $inputs['path'], $offer );
 			$temp_backup_finalized = true;
-			$restored_ok           = $this->finalize_temp_backup( $captured_upgrader, $source_admitted, $install_package_error );
+			$restored_ok           = $this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error );
 			if ( ( null !== $custody_failure || null !== $custody_refusal_detail ) && array() === $completions ) {
 				return null !== $custody_refusal_detail
 					? CorePackageExecutionResult::failed( FailureReason::CORE_INVALID_REQUEST, $custody_refusal_detail )
@@ -278,7 +278,7 @@ class WordPressCorePackageExecutor {
 		} catch ( Throwable $failure ) {
 			if ( ! $temp_backup_finalized ) {
 				$temp_backup_finalized = true;
-				$this->finalize_temp_backup( $captured_upgrader, $source_admitted, $install_package_error );
+				$this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error );
 			}
 			if ( array() === $completions && ( null !== $custody_refusal_detail || null !== $custody_failure || FailureReason::ARCHIVE_CUSTODY_CHANGED === BranchFailure::find( $failure )?->reason ) ) {
 				return null !== $custody_refusal_detail
@@ -706,22 +706,29 @@ class WordPressCorePackageExecutor {
 		};
 	}
 
-	/** @param ?WP_Error $install_package_error */
-	private function install_result_observer( string $type, string $action, ?string $identifier, ?WP_Error &$install_package_error ): Closure {
-		return static function ( mixed $install_result, mixed $extra = null ) use ( $type, $action, $identifier, &$install_package_error ): mixed {
+	/**
+	 * @param ?\WP_Upgrader $captured_upgrader
+	 * @param ?WP_Error     $install_package_error
+	 */
+	private function install_result_observer( string $type, string $action, ?string $identifier, ?\WP_Upgrader &$captured_upgrader, ?WP_Error &$install_package_error ): Closure {
+		return static function ( mixed $install_result, mixed $extra = null ) use ( $type, $action, $identifier, &$captured_upgrader, &$install_package_error ): mixed {
 			if ( $install_result instanceof WP_Error && is_array( $extra ) && self::matches_operation( $extra, $type, $action, $identifier ) ) {
 				$install_package_error = $install_result;
+				if ( $captured_upgrader instanceof \WP_Upgrader ) {
+					$captured_upgrader->result = $install_result;
+				}
 			}
 			return $install_result;
 		};
 	}
 
 	/**
-	 * Disarm pre-move temp restores and run genuine post-move restore/delete synchronously under the lock.
+	 * Disarm pre-move temp restores, run genuine post-move restore/delete synchronously under the lock,
+	 * and clear maintenance mode left by WordPress 6.5 active-plugin pre-install hooks on failed updates.
 	 *
 	 * @return bool True when no restore was needed or the synchronous restore succeeded.
 	 */
-	private function finalize_temp_backup( ?\WP_Upgrader $upgrader, bool $source_admitted, ?WP_Error $install_package_error ): bool {
+	private function finalize_temp_backup( ?\WP_Upgrader $upgrader, string $action, bool $source_admitted, ?WP_Error $install_package_error ): bool {
 		if ( null === $upgrader ) {
 			return true;
 		}
@@ -732,24 +739,31 @@ class WordPressCorePackageExecutor {
 		$error_code          = null === $install_package_error ? null : (string) $install_package_error->get_error_code();
 		$backup_move_skipped = ! $source_admitted
 			|| in_array( $error_code, array( 'fs_no_content_dir', 'fs_temp_backup_mkdir', 'fs_temp_backup_move' ), true );
-		if ( $backup_move_skipped ) {
-			return true;
-		}
-		$restored_ok = true;
-		if ( $restore_scheduled ) {
-			try {
-				$restore_result = $upgrader->restore_temp_backup();
-				$restored_ok    = ! ( $restore_result instanceof WP_Error );
-			} catch ( Throwable ) {
-				$restored_ok = false;
+		$restored_ok         = true;
+		if ( ! $backup_move_skipped ) {
+			if ( $restore_scheduled ) {
+				try {
+					$restore_result = $upgrader->restore_temp_backup();
+					$restored_ok    = ! ( $restore_result instanceof WP_Error );
+				} catch ( Throwable ) {
+					$restored_ok = false;
+				}
+			}
+			if ( $restored_ok && $delete_scheduled ) {
+				try {
+					$upgrader->delete_temp_backup();
+				} catch ( Throwable $cleanup_error ) {
+					// Best-effort temp-backup cleanup; preserve the primary execution result.
+					unset( $cleanup_error );
+				}
 			}
 		}
-		if ( $restored_ok && $delete_scheduled ) {
+		if ( $restored_ok && 'update' === $action && defined( 'ABSPATH' ) && is_file( ABSPATH . '.maintenance' ) ) {
 			try {
-				$upgrader->delete_temp_backup();
-			} catch ( Throwable $cleanup_error ) {
-				// Best-effort temp-backup cleanup; preserve the primary execution result.
-				unset( $cleanup_error );
+				$upgrader->maintenance_mode( false );
+			} catch ( Throwable $maintenance_error ) {
+				// Leave any still-present .maintenance file to BranchDeploymentRunner::is_maintenance_active().
+				unset( $maintenance_error );
 			}
 		}
 		return $restored_ok;

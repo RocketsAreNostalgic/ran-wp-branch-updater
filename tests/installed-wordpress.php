@@ -1124,17 +1124,19 @@ final class InstalledWordPressProof {
 			$shutdown_count = $this->shutdown_upgrader_callback_count();
 			add_filter( 'upgrader_source_selection', $reject_source, 20 );
 			try {
-				$pre_move = $runner->deploy_plugin(
+				$pre_move         = $runner->deploy_plugin(
 					$identifier,
 					'local-pre-move',
 					$download( $v2_good_zip ),
 					new BranchDeploymentOptions( staging_directory: $staging, subdirectory: $slug )
 				);
+				$pre_move_outcome = $pre_move['outcome'] instanceof Outcome ? $pre_move['outcome']->value : $pre_move['outcome'];
+				$pre_move_reason  = null === $pre_move['reason'] ? 'null' : $pre_move['reason']->value;
 				self::check(
 					Outcome::UPGRADER_FAILED === $pre_move['outcome']
 						&& FailureReason::CORE_WORDPRESS_FAILED === $pre_move['reason']
 						&& 'incompatible_archive' === $pre_move['detail'],
-					'Pre-move source failure must return UPGRADER_FAILED with incompatible_archive.'
+					'Pre-move source failure must return UPGRADER_FAILED with incompatible_archive (got ' . $pre_move_outcome . '/' . $pre_move_reason . '/' . ( $pre_move['detail'] ?? 'null' ) . ').'
 				);
 				self::check( $shutdown_count === $this->shutdown_upgrader_callback_count(), 'Pre-move failure must leave no WP_Upgrader shutdown restore/delete callbacks.' );
 				self::check( is_file( $decoy_dir . '/' . $slug . '.php' ), 'Pre-move failure must not restore or delete a pre-existing decoy temp backup.' );
@@ -1159,17 +1161,19 @@ final class InstalledWordPressProof {
 			};
 			add_filter( 'upgrader_install_package_result', $fail_postmove, 10, 2 );
 			try {
-				$post_move = $runner->deploy_plugin(
+				$post_move         = $runner->deploy_plugin(
 					$identifier,
 					'local-post-move',
 					$download( $v2_post_zip ),
 					new BranchDeploymentOptions( staging_directory: $staging, subdirectory: $slug )
 				);
+				$post_move_outcome = $post_move['outcome'] instanceof Outcome ? $post_move['outcome']->value : $post_move['outcome'];
+				$post_move_reason  = null === $post_move['reason'] ? 'null' : $post_move['reason']->value;
 				self::check(
 					Outcome::UPGRADER_FAILED === $post_move['outcome']
 						&& FailureReason::CORE_WORDPRESS_FAILED === $post_move['reason']
 						&& 'copy_failed' === $post_move['detail'],
-					'Post-move failure must restore synchronously under the lock and return UPGRADER_FAILED.'
+					'Post-move failure must restore synchronously under the lock and return UPGRADER_FAILED (got ' . $post_move_outcome . '/' . $post_move_reason . '/' . ( $post_move['detail'] ?? 'null' ) . ').'
 				);
 				self::check( $shutdown_count === $this->shutdown_upgrader_callback_count(), 'Post-move failure must remove WP_Upgrader shutdown hooks after synchronous rollback.' );
 				self::check( ! is_dir( $decoy_dir ), 'Post-move synchronous rollback must clean up upgrade-temp-backup under the lock.' );
@@ -1209,17 +1213,19 @@ final class InstalledWordPressProof {
 				};
 				add_filter( 'pre_http_request', $scrape_bridge, 10, 3 );
 				try {
-					$rolled_back = $runner->deploy_plugin(
+					$rolled_back      = $runner->deploy_plugin(
 						$identifier,
 						'local-fatal-v2',
 						$download( $fatal_v2_zip ),
 						new BranchDeploymentOptions( staging_directory: $staging, subdirectory: $slug )
 					);
+					$rollback_outcome = $rolled_back['outcome'] instanceof Outcome ? $rolled_back['outcome']->value : $rolled_back['outcome'];
+					$rollback_reason  = null === $rolled_back['reason'] ? 'null' : $rolled_back['reason']->value;
 					self::check(
 						Outcome::UPGRADER_FAILED === $rolled_back['outcome']
 							&& FailureReason::CORE_WORDPRESS_RESTORED === $rolled_back['reason']
 							&& ! $rolled_back['cleanup_failed'],
-						'Fatal active-plugin update must roll back through Core and return UPGRADER_FAILED + CORE_WORDPRESS_RESTORED.'
+						'Fatal active-plugin update must roll back through Core and return UPGRADER_FAILED + CORE_WORDPRESS_RESTORED (got ' . $rollback_outcome . '/' . $rollback_reason . '/' . ( $rolled_back['detail'] ?? 'null' ) . ').'
 					);
 					self::check( $shutdown_count === $this->shutdown_upgrader_callback_count(), 'Fatal rollback must leave no WP_Upgrader shutdown callbacks.' );
 					self::check( false === get_option( 'auto_updater.lock' ) && ! file_exists( ABSPATH . '.maintenance' ), 'Lock and maintenance must be released after fatal-error rollback.' );
