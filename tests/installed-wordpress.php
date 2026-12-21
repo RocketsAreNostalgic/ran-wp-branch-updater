@@ -1186,6 +1186,78 @@ final class InstalledWordPressProof {
 				wp_delete_file( $v2_post_zip );
 			}
 
+			// 2b. Foreign pre_unzip_file refusal must propagate WP_Error so WP 6.6+ never runs loopback rollback over a decoy backup.
+			self::check( wp_mkdir_p( $decoy_dir ), 'Decoy temp-backup directory must be created for pre_unzip refusal proof.' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create decoy backup to prove custody refusal never restores it.
+			file_put_contents( $decoy_dir . '/' . $slug . '.php', "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 0.0.1\n*/\n" );
+			$v2_unzip_zip    = $make_zip( "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 2.0.0\n*/\n" );
+			$hijack_preunzip = static fn (): bool => true;
+			add_filter( 'pre_unzip_file', $hijack_preunzip, 10 );
+			try {
+				$refused         = $runner->deploy_plugin(
+					$identifier,
+					'local-pre-unzip',
+					$download( $v2_unzip_zip ),
+					new BranchDeploymentOptions( staging_directory: $staging, subdirectory: $slug )
+				);
+				$refused_outcome = $refused['outcome'] instanceof Outcome ? $refused['outcome']->value : $refused['outcome'];
+				$refused_reason  = null === $refused['reason'] ? 'null' : $refused['reason']->value;
+				self::check(
+					Outcome::UPGRADER_FAILED === $refused['outcome']
+						&& FailureReason::CORE_INVALID_REQUEST === $refused['reason']
+						&& 'unverified_pre_unzip_result' === $refused['detail'],
+					'Foreign pre_unzip_file refusal must return UPGRADER_FAILED with unverified_pre_unzip_result (got ' . $refused_outcome . '/' . $refused_reason . '/' . ( $refused['detail'] ?? 'null' ) . ').'
+				);
+				self::check( $shutdown_count === $this->shutdown_upgrader_callback_count(), 'Custody refusal must leave no WP_Upgrader shutdown callbacks.' );
+				self::check( is_file( $decoy_dir . '/' . $slug . '.php' ), 'Custody refusal must not restore or delete a pre-existing decoy temp backup.' );
+				self::check( false === get_option( 'auto_updater.lock' ) && ! file_exists( ABSPATH . '.maintenance' ), 'Lock and maintenance must be cleared after custody refusal.' );
+				self::check( 'healthy:1.0.0' === self::run_child_probe( array( '--boot-check' ) ), 'Active v1.0.0 must stay intact after pre_unzip custody refusal.' );
+			} finally {
+				remove_filter( 'pre_unzip_file', $hijack_preunzip, 10 );
+				wp_delete_file( $v2_unzip_zip );
+				wp_delete_file( $decoy_dir . '/' . $slug . '.php' );
+				if ( is_dir( $decoy_dir ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove decoy temp-backup directory.
+					rmdir( $decoy_dir );
+				}
+			}
+
+			// 2c. A hook throwing after move_to_temp_backup_dir() must still restore v1.0.0 synchronously before clearing maintenance.
+			$v2_throw_zip = $make_zip( "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 2.0.0\n*/\n" );
+			$throw_clear  = static function ( mixed $removed, string $local_destination, string $remote_destination, array $extra ) use ( $identifier ): mixed {
+				unset( $removed, $local_destination, $remote_destination );
+				if ( ( $extra['plugin'] ?? null ) === $identifier ) {
+					throw new RuntimeException( 'controlled clear_destination exception' );
+				}
+				return true;
+			};
+			add_filter( 'upgrader_clear_destination', $throw_clear, 20, 4 );
+			try {
+				$thrown         = $runner->deploy_plugin(
+					$identifier,
+					'local-throw-clear',
+					$download( $v2_throw_zip ),
+					new BranchDeploymentOptions( staging_directory: $staging, subdirectory: $slug )
+				);
+				$thrown_outcome = $thrown['outcome'] instanceof Outcome ? $thrown['outcome']->value : $thrown['outcome'];
+				$thrown_reason  = null === $thrown['reason'] ? 'null' : $thrown['reason']->value;
+				self::check(
+					Outcome::RESTORATION_UNCERTAIN === $thrown['outcome']
+						&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $thrown['reason']
+						&& 'exception' === $thrown['detail'],
+					'Throwing clear_destination hook must return RESTORATION_UNCERTAIN/exception (got ' . $thrown_outcome . '/' . $thrown_reason . '/' . ( $thrown['detail'] ?? 'null' ) . ').'
+				);
+				self::check( $shutdown_count === $this->shutdown_upgrader_callback_count(), 'Post-backup throw must leave no WP_Upgrader shutdown callbacks.' );
+				self::check( ! is_dir( $decoy_dir ), 'Post-backup throw must clean up upgrade-temp-backup after synchronous restore.' );
+				self::check( false === get_option( 'auto_updater.lock' ) && ! file_exists( ABSPATH . '.maintenance' ), 'Lock and maintenance must be cleared after confirmed post-backup restore.' );
+				$facts = ( new InstalledProofExecutor() )->installed_facts( new BranchTarget( 'plugin', $slug, 'update', $slug, $identifier ) );
+				self::check( '1.0.0' === $facts['version'] && true === $facts['active'], 'Post-backup throw must restore active v1.0.0.' );
+				self::check( 'healthy:1.0.0' === self::run_child_probe( array( '--boot-check' ) ), 'Next request must boot healthy at v1.0.0 after post-backup throw recovery.' );
+			} finally {
+				remove_filter( 'upgrader_clear_destination', $throw_clear, 20 );
+				wp_delete_file( $v2_throw_zip );
+			}
+
 			// 3. On WordPress 6.6+, prove real active-plugin fatal-error rollback (CORE_WORDPRESS_RESTORED) + next-request healthy boot.
 			if ( version_compare( get_bloginfo( 'version' ), '6.6', '>=' ) ) {
 				$fatal_v2_zip  = $make_zip( "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 2.0.0\n*/\nran_branch_crash_proof_undefined_fatal();\n" );

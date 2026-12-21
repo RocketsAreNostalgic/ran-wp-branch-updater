@@ -616,7 +616,8 @@ final class BranchDeploymentRunner {
 			$current = $start;
 			while ( '' !== $current && ! isset( $visited[ $current ] ) ) {
 				$visited[ $current ] = true;
-				if ( self::is_open_basedir_allowed( $current ) && TargetWorkingCopy::is_working_copy( $current ) ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Ancestors above open_basedir emit warnings while returning false cleanly.
+				if ( @TargetWorkingCopy::is_working_copy( $current ) ) {
 					return true;
 				}
 				$next = dirname( $current );
@@ -624,44 +625,6 @@ final class BranchDeploymentRunner {
 					break;
 				}
 				$current = $next;
-			}
-		}
-		return false;
-	}
-
-	private static function is_open_basedir_allowed( string $directory, ?string $configured = null ): bool {
-		$open_basedir = null !== $configured ? $configured : ini_get( 'open_basedir' );
-		if ( ! is_string( $open_basedir ) || '' === trim( $open_basedir ) ) {
-			return true;
-		}
-		$normalized_dir = rtrim( str_replace( '\\', '/', $directory ), '/' );
-		foreach ( explode( PATH_SEPARATOR, $open_basedir ) as $base ) {
-			$trimmed = trim( $base );
-			if ( '' === $trimmed ) {
-				continue;
-			}
-			$candidates = array();
-			$resolved   = realpath( $trimmed );
-			if ( is_string( $resolved ) ) {
-				$candidates[] = $resolved;
-			}
-			if ( self::is_absolute_path( $trimmed ) ) {
-				$candidates[] = $trimmed;
-			} elseif ( ! is_string( $resolved ) ) {
-				$cwd = getcwd();
-				if ( is_string( $cwd ) ) {
-					$candidates[] = rtrim( $cwd, '/\\' ) . '/' . $trimmed;
-				}
-			}
-			foreach ( $candidates as $candidate ) {
-				$slash_norm = str_replace( '\\', '/', $candidate );
-				if ( '/' === $slash_norm ) {
-					return true;
-				}
-				$normalized_base = rtrim( $slash_norm, '/' );
-				if ( '' !== $normalized_base && ( $normalized_dir === $normalized_base || str_starts_with( $normalized_dir . '/', $normalized_base . '/' ) ) ) {
-					return true;
-				}
 			}
 		}
 		return false;
