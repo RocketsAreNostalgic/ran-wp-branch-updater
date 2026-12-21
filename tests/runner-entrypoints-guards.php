@@ -356,6 +356,12 @@ try {
 		$assert( Outcome::POLICY_BLOCKED === $res_direct['outcome'] && FailureReason::TARGET_IS_WORKING_COPY === $res_direct['reason'] && 0 === RAN_WP_Branch_Updater_GuardState::$executes, 'direct target .git stays unconditionally refused with TARGET_IS_WORKING_COPY even with allow_parent_vcs_checkout' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean direct target .git fixture.
 		unlink( $root . '/plugins/demo/.git' ) && rmdir( $root . '/plugins/demo' );
+
+		$open_basedir_check = new ReflectionMethod( BranchDeploymentRunner::class, 'is_open_basedir_allowed' );
+		$cwd                = getcwd();
+		$assert( is_string( $cwd ) && true === $open_basedir_check->invoke( null, $cwd . '/wp-content/plugins', '.' ), 'relative open_basedir entry "." resolves against cwd' );
+		$assert( true === $open_basedir_check->invoke( null, $root . '/plugins', '/' ), 'root open_basedir entry "/" allows absolute paths' );
+		$assert( false === $open_basedir_check->invoke( null, '/outside/tree', $root . '/plugins' ), 'unrelated ancestor outside open_basedir is excluded' );
 	} finally {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean parent .git marker.
 		unlink( $root . '/plugins/.git' );

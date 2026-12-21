@@ -1120,7 +1120,7 @@ final class InstalledWordPressProof {
 			$v2_good_zip    = $make_zip( "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 2.0.0\n*/\n" );
 			$reject_source  = static fn (): WP_Error => new WP_Error( 'incompatible_archive', 'controlled source failure' );
 			$shutdown_count = $this->shutdown_upgrader_callback_count();
-			add_filter( 'upgrader_source_selection', $reject_source, 5 );
+			add_filter( 'upgrader_source_selection', $reject_source, 20 );
 			try {
 				$pre_move = $runner->deploy_plugin(
 					$identifier,
@@ -1138,7 +1138,7 @@ final class InstalledWordPressProof {
 				self::check( is_file( $decoy_dir . '/' . $slug . '.php' ), 'Pre-move failure must not restore or delete a pre-existing decoy temp backup.' );
 				self::check( 'healthy:1.0.0' === self::run_child_probe( array( '--boot-check' ) ), 'Active v1.0.0 must remain intact and boot healthy after pre-move failure.' );
 			} finally {
-				remove_filter( 'upgrader_source_selection', $reject_source, 5 );
+				remove_filter( 'upgrader_source_selection', $reject_source, 20 );
 				wp_delete_file( $v2_good_zip );
 				wp_delete_file( $decoy_dir . '/' . $slug . '.php' );
 				if ( is_dir( $decoy_dir ) ) {
