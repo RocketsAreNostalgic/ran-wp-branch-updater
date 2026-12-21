@@ -15,7 +15,7 @@ plugins and themes, and leaves them there so you can look at them.
 
 You need:
 
-- an ordinary WordPress site, not multisite, on PHP 8.3 or newer
+- an ordinary WordPress 6.5 or newer site, not multisite, on PHP 8.3 or newer
 - a fresh site and database for every run
 - a folder outside this repository, or our other checks will pick up WordPress's files
 - exactly `http://localhost` as the site's address, with no port
@@ -53,10 +53,12 @@ With plugins and themes, it checks that:
 - we don't report success if WordPress says a different update finished at the same time
 - the WordPress hooks we add are removed afterwards, along with the setting that tells
   WordPress it's running a scheduled task
+- pre-move failures disarm WordPress's temporary backup restore, post-move failures restore
+  synchronously before the lock is released, and on WordPress 6.6+ a broken active plugin
+  update rolls back so a fresh PHP request still boots cleanly
 - the update lock handles two processes, an abandoned lock, and a database error
 
 ## What doesn't it prove?
 
-- That WordPress undoes an update when an active plugin crashes the site.
 - That this works with multisite, an object cache, or every kind of database.
 - That the whole deployment works in Booster, from start to finish. Booster tests that.

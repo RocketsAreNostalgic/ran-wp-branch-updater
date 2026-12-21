@@ -17,7 +17,8 @@ $assert = static function ( bool $actual, string $message ): void {
 	}
 };
 
-$root = __DIR__ . '/build/prepared-archive-facts-' . bin2hex( random_bytes( 4 ) );
+$tmp  = realpath( sys_get_temp_dir() );
+$root = ( is_string( $tmp ) ? $tmp : sys_get_temp_dir() ) . '/ran-branch-prepared-archive-facts-' . bin2hex( random_bytes( 4 ) );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI proof creates or cleans only its isolated local fixture files with native filesystem semantics.
 if ( ! mkdir( $root . '/archives', 0700, true ) ) {
 	throw new RuntimeException( 'Cannot create prepared archive fixture directory.' );

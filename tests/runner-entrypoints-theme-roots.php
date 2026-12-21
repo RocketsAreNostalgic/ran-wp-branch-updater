@@ -6,6 +6,7 @@ require dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/Support/WordPressErrorStub.php';
 require_once __DIR__ . '/Support/WordPressThemeStub.php';
 
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentOptions;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
 use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
@@ -105,7 +106,8 @@ $assert = static function ( bool $actual, string $message ): void {
 	}
 };
 
-$root = __DIR__ . '/build/runner-entrypoints-theme-roots-' . bin2hex( random_bytes( 4 ) );
+$tmp  = realpath( sys_get_temp_dir() );
+$root = ( is_string( $tmp ) ? $tmp : sys_get_temp_dir() ) . '/ran-branch-entrypoints-theme-roots-' . bin2hex( random_bytes( 4 ) );
 foreach ( array( '/tmp', '/themes/dup', '/themes/nested/deep', '/secondary/alt', '/secondary/dup', '/secondary-sibling/alt', '/outside' ) as $dir ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated theme-root fixture directories.
 	mkdir( $root . $dir, 0700, true );
@@ -189,28 +191,28 @@ try {
 	// 1. Secondary-root update succeeds when get_theme_root( $slug ) resolves to that secondary root.
 	RAN_WP_Branch_Updater_ThemeRootState::reset( $root . '/themes', $root . '/tmp', $root_map );
 	RAN_WP_Branch_Updater_ThemeRootState::$disk_themes['alt'] = '1.0.0';
-	$assert( Outcome::DEPLOYED === $runner->theme( $root . '/secondary/alt/style.css', 'ref-sec', $copy_zip( $alt_zip ), subdirectory: 'alt', lock: new RAN_WP_Branch_Updater_ThemeRootLock() )['outcome'], 'secondary root update succeeds when get_theme_root($slug) matches' );
+	$assert( Outcome::DEPLOYED === $runner->deploy_theme( $root . '/secondary/alt/style.css', 'ref-sec', $copy_zip( $alt_zip ), new BranchDeploymentOptions( subdirectory: 'alt', lock: new RAN_WP_Branch_Updater_ThemeRootLock() ) )['outcome'], 'secondary root update succeeds when get_theme_root($slug) matches' );
 
 	// 2. Nested theme root under a longer symlink-aliased parent root matches cleanly via both canonical and aliased paths.
 	foreach ( array( $root . '/themes/nested/deep/style.css', $long_alias . '/nested/deep/style.css' ) as $nested_style ) {
 		RAN_WP_Branch_Updater_ThemeRootState::reset( $root . '/themes', $root . '/tmp', $root_map );
 		RAN_WP_Branch_Updater_ThemeRootState::$disk_themes['deep'] = '1.0.0';
-		$assert( Outcome::DEPLOYED === $runner->theme( $nested_style, 'ref-nested', $copy_zip( $deep_zip ), subdirectory: 'deep', lock: new RAN_WP_Branch_Updater_ThemeRootLock() )['outcome'], 'nested theme root matches under longer symlink-aliased parent: ' . basename( dirname( dirname( $nested_style ) ) ) );
+		$assert( Outcome::DEPLOYED === $runner->deploy_theme( $nested_style, 'ref-nested', $copy_zip( $deep_zip ), new BranchDeploymentOptions( subdirectory: 'deep', lock: new RAN_WP_Branch_Updater_ThemeRootLock() ) )['outcome'], 'nested theme root matches under longer symlink-aliased parent: ' . basename( dirname( dirname( $nested_style ) ) ) );
 	}
 
 	// 3. Duplicate-slug update targeting secondary root when primary root wins in get_theme_root( $slug ) is refused.
 	RAN_WP_Branch_Updater_ThemeRootState::reset( $root . '/themes', $root . '/tmp', $root_map );
 	RAN_WP_Branch_Updater_ThemeRootState::$disk_themes['dup'] = '1.0.0';
-	$throws_invalid( static fn () => $runner->theme( $root . '/secondary/dup/style.css', 'ref-dup', $noop, subdirectory: 'dup' ), 'duplicate-slug update targeting shadowed secondary root' );
+	$throws_invalid( static fn () => $runner->deploy_theme( $root . '/secondary/dup/style.css', 'ref-dup', $noop, new BranchDeploymentOptions( subdirectory: 'dup' ) ), 'duplicate-slug update targeting shadowed secondary root' );
 
 	// 4. Secondary-root absolute path on install is refused (Core always installs into default get_theme_root()).
 	RAN_WP_Branch_Updater_ThemeRootState::reset( $root . '/themes', $root . '/tmp', $root_map );
-	$throws_invalid( static fn () => $runner->theme( $root . '/secondary/alt/style.css', 'ref-inst', $noop, operation: 'install', subdirectory: 'alt' ), 'secondary-root path on install' );
-	$throws_invalid( static fn () => $runner->theme( $root . '/themes/nested/deep/style.css', 'ref-inst', $noop, operation: 'install', subdirectory: 'deep' ), 'nested secondary-root path on install' );
+	$throws_invalid( static fn () => $runner->deploy_theme( $root . '/secondary/alt/style.css', 'ref-inst', $noop, new BranchDeploymentOptions( operation: 'install', subdirectory: 'alt' ) ), 'secondary-root path on install' );
+	$throws_invalid( static fn () => $runner->deploy_theme( $root . '/themes/nested/deep/style.css', 'ref-inst', $noop, new BranchDeploymentOptions( operation: 'install', subdirectory: 'deep' ) ), 'nested secondary-root path on install' );
 
 	// 5. Sibling prefix and symlink escape against secondary root are refused.
-	$throws_invalid( static fn () => $runner->theme( $root . '/secondary-sibling/alt/style.css', 'ref', $noop ), 'secondary root sibling prefix' );
-	$throws_invalid( static fn () => $runner->theme( $root . '/secondary/linked/style.css', 'ref', $noop ), 'secondary root symlink escape' );
+	$throws_invalid( static fn () => $runner->deploy_theme( $root . '/secondary-sibling/alt/style.css', 'ref', $noop ), 'secondary root sibling prefix' );
+	$throws_invalid( static fn () => $runner->deploy_theme( $root . '/secondary/linked/style.css', 'ref', $noop ), 'secondary root symlink escape' );
 	unset( $GLOBALS['wp_theme_directories'] );
 } finally {
 	if ( is_dir( $root ) ) {
@@ -223,4 +225,4 @@ try {
 	}
 }
 
-echo "PASS 1.0 runner theme() secondary, nested-aliased, duplicate-slug, and install root verification proofs\n";
+echo "PASS 1.0 runner deploy_theme() secondary, nested-aliased, duplicate-slug, and install root verification proofs\n";

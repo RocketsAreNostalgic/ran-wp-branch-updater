@@ -8,7 +8,7 @@ This page explains what Booster passes into the branch updater for a deployment,
 
 Booster implements `BranchHost` for ordinary manual and webhook deployments, and for Return to Branch (switching a release-tracked package back to a branch).
 
-If you're updating a plugin or theme on one site you manage yourself and don't need a custom `BranchHost`, see [Deploying on your own site](deploying-on-your-own-site.md) for `BranchDeploymentRunner::plugin()` and `BranchDeploymentRunner::theme()`.
+If you're updating a plugin or theme on one site you manage yourself and don't need a custom `BranchHost`, see [Deploying on your own site](deploying-on-your-own-site.md) for `BranchDeploymentRunner::deploy_plugin()` and `BranchDeploymentRunner::deploy_theme()`.
 
 ## The call Booster makes
 
@@ -72,6 +72,7 @@ You can reuse the same `BranchDeploymentRunner` across deployments; each call to
 | `expected_identifier` | `null` | Exact plugin `folder/file.php` or theme folder (same rules as above); installs only. |
 | `selected_commit` | `null` | Lowercase 40- or 64-character hex commit SHA for pinning or rollback. |
 | `allow_downgrade` | `false` | Allows an older version only when `selected_commit` is also set. |
+| `allow_parent_vcs_checkout` | `false` | Allows a deployment when a folder above the target, or WordPress's own folder, holds `.git`, `.svn`, `.hg`, or `.bzr`. A marker inside the target folder always stops it. |
 
 ## Going back to one exact commit
 
@@ -81,7 +82,9 @@ The runner skips the downgrade check and requires the ZIP's `resolved_ref` to ma
 
 ## Protecting version-controlled checkouts
 
-The runner always stops with `policy_blocked` (`target_is_working_copy`) if the target folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, symlink, or broken link). Parent folders and Composer files don't trigger it. There is no override.
+The runner always stops with `policy_blocked` (`target_is_working_copy`) if the target folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, symlink, or broken link). There is no override.
+
+If an ancestor folder above the target (or WordPress's root folder) contains one of those markers, the runner also stops by default with `policy_blocked` (`parent_vcs_checkout`). Sites intentionally managed under a parent repository can opt in by setting `allow_parent_vcs_checkout: true` on `BranchTarget` (or `BranchDeploymentOptions`), which also tells WordPress's automatic updater to allow updates inside that parent checkout for this run. The deployment then changes files inside that checkout, so Git may show them as uncommitted changes, and a later checkout or reset there can undo the deployment. Composer files don't trigger either check.
 
 ## Classes Booster uses by themselves
 
@@ -95,4 +98,4 @@ The runner always stops with `policy_blocked` (`target_is_working_copy`) if the 
 - [How a deployment runs](how-a-deployment-runs.md): steps 1 through 21 and how the lock works.
 - [ZIP checks](zip-checks.md): what a branch ZIP must contain to pass step 3.
 - [Failure reasons](failure-reasons.md): outcomes, thrown errors, and how to read failure reasons.
-- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself without implementing `BranchHost`.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `deploy_plugin()` and `deploy_theme()` on one site you manage yourself without implementing `BranchHost`.

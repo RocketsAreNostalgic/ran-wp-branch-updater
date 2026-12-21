@@ -25,7 +25,7 @@ final readonly class CorePackageExecutionResult {
 	 * @throws InvalidArgumentException When $failure is not a core execution FailureReason.
 	 */
 	public static function failed( FailureReason $failure, ?string $detail = null ): self {
-		if ( ! str_starts_with( $failure->value, 'core_' ) ) {
+		if ( ! str_starts_with( $failure->value, 'core_' ) && FailureReason::FILESYSTEM_UNSUPPORTED !== $failure ) {
 			throw new InvalidArgumentException( 'Core execution failure must use a core FailureReason.' );
 		}
 		return new self( $failure, $detail );

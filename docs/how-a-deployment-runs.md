@@ -12,11 +12,11 @@ The plugin or theme isn't touched during steps 1 to 15. From step 16 on, assume 
 
 ## Step-by-step order
 
-Several checks run before the lock and again after taking it, because the site or the branch can change in between. You can call `run()`, `plugin()`, or `theme()` more than once on the same runner; each call keeps its own state. See [Failure reasons](failure-reasons.md) for what each result code means.
+Several checks run before the lock and again after taking it, because the site or the branch can change in between. You can call `run()`, `deploy_plugin()`, or `deploy_theme()` more than once on the same runner; each call keeps its own state. See [Failure reasons](failure-reasons.md) for what each result code means.
 
-The steps below are the ones Booster uses, through `run()`. [`plugin()` and `theme()`](deploying-on-your-own-site.md) follow the same order, with four differences:
+The steps below are the ones Booster uses, through `run()`. [`deploy_plugin()` and `deploy_theme()`](deploying-on-your-own-site.md) follow the same order, with four differences:
 
-- **Steps 1 and 14** refuse multisite, and any site where WordPress doesn't allow file changes. They don't check the user's capabilities.
+- **Steps 1 and 14** refuse multisite, any site where WordPress doesn't allow file changes, and any site not using the `direct` filesystem method. A site without the `direct` method stops at step 1 with `preflight_failed` (`filesystem_unsupported`), not `policy_blocked`. They don't check the user's capabilities.
 - **Steps 2 and 10** read the installed package from WordPress. Updates stop with `policy_blocked` (`baseline_unreadable`) if the package isn't installed; plugin installs stop with `policy_blocked` (`multiple_plugins`) if the target folder already holds more than one plugin file.
 - **Steps 7, 8, and 16** do nothing, and neither does adopting an install in step 19. No attempt is recorded, and the Git host isn't asked.
 - **Step 21** returns the outcome, reason, detail, and cleanup result in an array, instead of passing them to Booster.
@@ -30,7 +30,7 @@ The steps below are the ones Booster uses, through `run()`. [`plugin()` and `the
 | 3 | Download the ZIP and check that it's safe and valid. | `archive_download_failed`, `archive_integrity_failed`, or a Booster code |
 | 4 | If a specific commit was requested, confirm the ZIP came from it. | `provider_failed` |
 | 5 | Block older versions, unless a downgrade to a specific commit was allowed. | `downgrade_blocked` |
-| 6 | Check that the local ZIP is ready for WordPress, and that a child theme's parent is installed. | `preflight_failed` or `archive_integrity_failed` |
+| 6 | Check that the local ZIP is ready for WordPress, that WordPress uses the `direct` filesystem method, and that a child theme's parent is installed. | `preflight_failed` or `archive_integrity_failed` |
 | 7 | Save the resolved commit in Booster's attempt record. | `preflight_failed`, a Booster code, or throws `BranchFailure` if saving is uncertain |
 | 8 | Ask the Git host to confirm the branch head or commit is still valid. | `provider_failed` or a Booster code |
 
@@ -44,9 +44,9 @@ The steps below are the ones Booster uses, through `run()`. [`plugin()` and `the
 | 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
 | 13 | Stop if WordPress is already in maintenance mode. | `deployment_maintenance_active` |
 | 14 | Check again that the site can modify files, and repeat step 6. | `policy_blocked`, `preflight_failed`, `archive_integrity_failed`, or a Booster code |
-| 15 | Work out the target folder's path. Stop if that isn't possible, or if the folder directly contains `.git`, `.svn`, `.hg`, or `.bzr`. There is no override. | `policy_blocked` |
+| 15 | Work out the target folder's path. Stop if that isn't possible, if the folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (no override), or if an ancestor folder contains one and `allow_parent_vcs_checkout` isn't enabled. | `policy_blocked` |
 | 16 | Record that file changes are about to begin. | `lock_unavailable` if the lock was lost, `policy_blocked` or another Booster code, or throws `BranchFailure` if saving is uncertain |
-| 17 | Hand the ZIP to WordPress to install or update the files. Its SHA-256 hash is checked again right before WordPress unpacks it. | Continues to step 18, or `interrupted` on an error |
+| 17 | Hand the ZIP to WordPress to install or update the files. Its SHA-256 hash is checked before download handoff and again right before WordPress unpacks it, and temporary-backup restore or cleanup runs synchronously before the lock is released. | Continues to step 18, or `interrupted` on an error |
 
 ### After WordPress runs
 
@@ -63,17 +63,17 @@ If deleting the temporary ZIP fails in step 21, the runner passes `cleanup_faile
 
 ## How the lock works
 
-The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Multisite is not supported at this time.
+The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. It needs a single-site WordPress that uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
 A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
 
 Subclasses, such as Booster's own lock wrapper, can inspect stored locks with `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`.
 
-WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`, `plugin()`, or `theme()`.
+WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`, `deploy_plugin()`, or `deploy_theme()`.
 
 ## Where next
 
 - [What Booster supplies](what-booster-supplies.md): `BranchHost` methods and `BranchTarget` fields.
 - [ZIP checks](zip-checks.md): what gets a branch ZIP accepted or refused in step 3.
 - [Failure reasons](failure-reasons.md): every outcome, thrown error, and failure reason.
-- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `deploy_plugin()` and `deploy_theme()` on one site you manage yourself.

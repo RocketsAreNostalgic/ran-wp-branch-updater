@@ -23,16 +23,16 @@ Shipped code lives under `src/` in four namespaces beneath `RAN\WPBranchUpdater\
 | --- | --- | --- |
 | `Archive` | `ArchiveValidator`, `PreparedArchive` | Validates branch ZIPs, reads package headers, stages the downloaded file privately, and checks that it hasn't changed before use. |
 | `Contract` | `BranchHost`, `PreparedPackageArtifact` | Public interfaces for what Booster supplies to the runner and what the WordPress executor reads from a prepared ZIP. |
-| `Runtime` | `BranchDeploymentRunner`, `BranchTarget`, `BranchFailure`, `FailureReason`, `Outcome` | Runs deployments step by step, validates target inputs, and defines outcomes, failure reasons, and thrown errors. |
+| `Runtime` | `BranchDeploymentRunner`, `BranchDeploymentOptions`, `BranchTarget`, `BranchFailure`, `FailureReason`, `Outcome` | Runs deployments step by step, validates target and deployment options, and defines outcomes, failure reasons, and thrown errors. |
 | `WordPress` | `WordPressCorePackageExecutor`, `CorePackageExecutionResult`, `WordPressUpdaterLock` | Runs preflight checks, scopes WordPress Core's upgrader calls, and manages `auto_updater.lock`. |
 
 ## How it differs from the release updater
 
 | Branch updater | Release updater |
 | --- | --- |
-| Runs one explicit deployment right now with `BranchDeploymentRunner::run()` (or the single-site `plugin()` and `theme()` calls). | Joins WordPress's native update schedule with `register()`. |
+| Runs one explicit deployment right now with `BranchDeploymentRunner::run()` (or the single-site `deploy_plugin()` and `deploy_theme()` calls). | Joins WordPress's native update schedule with `register()`. |
 | Runs synchronously in one pass through `BranchDeploymentRunner`. | Spreads its state across separate WordPress callbacks. |
-| Booster supplies Git providers and site state through `BranchHost`; single-site scripts can use `plugin()` and `theme()` with their own download callback. | Ships built-in providers, plus per-target functions for other hosts. |
+| Booster supplies Git providers and site state through `BranchHost`; single-site scripts can use `deploy_plugin()` and `deploy_theme()` with their own download callback. | Ships built-in providers, plus per-target functions for other hosts. |
 | Built for Booster and single-site tooling you manage yourself, loading updater support as an ordinary Composer dependency. | Built to be bundled by third-party plugins, picking the newest compatible copy at runtime with an internal copy of updater support. |
 
 ## When code should move into updater support
@@ -50,4 +50,4 @@ Move a rule into updater support only when all five hold:
 - [Overview](../README.md): what the branch updater does and the rules to keep when changing it.
 - [How a deployment runs](how-a-deployment-runs.md): the step-by-step order of a deployment.
 - [What Booster supplies](what-booster-supplies.md): the `BranchHost` interface and `BranchTarget` fields.
-- [Deploying on your own site](deploying-on-your-own-site.md): using `plugin()` and `theme()` on one site you manage yourself.
+- [Deploying on your own site](deploying-on-your-own-site.md): using `deploy_plugin()` and `deploy_theme()` on one site you manage yourself.

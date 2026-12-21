@@ -23,6 +23,7 @@ final class RAN_WP_Branch_Updater_WordPressState {
 	public static int $hook_calls     = 0;
 	public static int|false $priority = false;
 	public static bool $maintenance   = false;
+	public static string $fs_method   = 'direct';
 	/** @var array<string,callable> */
 	public static array $filters = array();
 	/** @var list<string> */
@@ -115,6 +116,10 @@ function has_action( string $hook_name, callable|string|array|false $callback = 
 function trailingslashit( string $value ): string {
 	return rtrim( $value, '/' ) . '/';
 }
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress filesystem method stub.
+function get_filesystem_method(): string {
+	return RAN_WP_Branch_Updater_WordPressState::$fs_method;
+}
 
 $assert = static function ( bool $actual, string $message ): void {
 	if ( ! $actual ) {
@@ -184,6 +189,7 @@ $expectations = array(
 	'code that looks like a secret'  => array( new WP_Error( 'api_key_rejected', $secret ), FailureReason::CORE_WORDPRESS_FAILED, null ),
 	'upgrader code with a path'      => array( new WP_Error( '/var/www/copy_failed', $secret ), FailureReason::CORE_WORDPRESS_FAILED, null ),
 	'own source failure'             => array( new WP_Error( 'ran_branch_deployment_invalid_package_source', '', 'move_failed' ), FailureReason::CORE_WORDPRESS_FAILED, 'move_failed' ),
+	'own source filesystem refused'  => array( new WP_Error( 'ran_branch_deployment_invalid_package_source', '', 'filesystem_unsupported' ), FailureReason::FILESYSTEM_UNSUPPORTED, null ),
 	'own source failure with a path' => array( new WP_Error( 'ran_branch_deployment_invalid_package_source', '', '/etc/passwd' ), FailureReason::CORE_WORDPRESS_FAILED, null ),
 	'refusal'                        => array( false, FailureReason::CORE_WORDPRESS_REFUSED, null ),
 	'exception'                      => array( new RuntimeException( $secret ), FailureReason::CORE_WORDPRESS_UNCERTAIN, 'exception' ),
@@ -457,6 +463,202 @@ try {
 	$assert( $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason && $failure->getPrevious() === $primary, 'storage failure during release preserves ambiguous BranchFailure(LOCK_STORAGE)' );
 }
 $assert( $caught, 'storage failure during release must escape' );
+
+// 5. Step 3 hardening: pre_download/pre_unzip hijack refusal, pre_unzip digest check, transient detach, scoped auto-update, and opt-in VCS filter.
+[, $harden_art] = $prepared( 'plugin', $plugin_zip, 'update' );
+$harden_path    = $harden_art->get_path();
+try {
+	// Foreign non-false upgrader_pre_download reply -> unverified_pre_download_result.
+	$hijack_dl_exec = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ): mixed {
+			$pre = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			return is_callable( $pre ) ? $pre(
+				'/tmp/foreign.zip',
+				$archive_path,
+				null,
+				array(
+					'type'   => $type,
+					'action' => $action,
+					'plugin' => 'demo/demo.php',
+				)
+			) : null;
+		}
+	);
+	$hijack_dl_res  = $hijack_dl_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( FailureReason::CORE_INVALID_REQUEST === $hijack_dl_res->get_failure() && 'unverified_pre_download_result' === $hijack_dl_res->get_detail(), 'foreign pre_download reply fails with unverified_pre_download_result' );
+
+	// Foreign non-null pre_unzip_file reply -> unverified_pre_unzip_result.
+	$hijack_uz_exec = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ): mixed {
+			unset( $action, $type );
+			$uz = RAN_WP_Branch_Updater_WordPressState::$filters['pre_unzip_file'] ?? null;
+			return is_callable( $uz ) ? $uz( true, $archive_path ) : null;
+		}
+	);
+	$hijack_uz_res  = $hijack_uz_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( FailureReason::CORE_INVALID_REQUEST === $hijack_uz_res->get_failure() && 'unverified_pre_unzip_result' === $hijack_uz_res->get_detail(), 'foreign pre_unzip_file bypass fails with unverified_pre_unzip_result' );
+
+	// Transient filter clones without mutating cached transient, detaches on pre_download handoff; auto-update is scoped to exact offer; vcs_filter only attaches with opt-in.
+	$transient_observed = false;
+	$transient_detached = false;
+	$auto_scoped        = false;
+	$vcs_attached_off   = false;
+	$scope_exec         = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path, ?object $offer ) use ( &$transient_observed, &$transient_detached, &$auto_scoped, &$vcs_attached_off ): mixed {
+			$vcs_attached_off = isset( RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updates_is_vcs_checkout'] );
+			$tf               = RAN_WP_Branch_Updater_WordPressState::$filters['site_transient_update_plugins'] ?? null;
+			if ( is_callable( $tf ) ) {
+				$cached             = (object) array( 'response' => array( 'other/other.php' => (object) array( 'new_version' => '9.0.0' ) ) );
+				$filtered           = $tf( $cached );
+				$transient_observed = $filtered !== $cached && isset( $filtered->response['demo/demo.php'], $filtered->response['other/other.php'] ) && ! isset( $cached->response['demo/demo.php'] );
+			}
+			$auto_disabled = RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updater_disabled'] ?? null;
+			$auto_plugin   = RAN_WP_Branch_Updater_WordPressState::$filters['auto_update_plugin'] ?? null;
+			if ( is_callable( $auto_disabled ) && is_callable( $auto_plugin ) && null !== $offer ) {
+				$auto_scoped = false === $auto_disabled()
+					&& true === $auto_plugin( false, $offer )
+					&& false === $auto_plugin( false, (object) array( 'slug' => 'other' ) );
+			}
+			$pre = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre(
+					false,
+					$archive_path,
+					null,
+					array(
+						'type'   => $type,
+						'action' => $action,
+						'plugin' => 'demo/demo.php',
+					)
+				);
+			}
+			$transient_detached = ! isset( RAN_WP_Branch_Updater_WordPressState::$filters['site_transient_update_plugins'] );
+			return false;
+		}
+	);
+	$scope_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( $transient_observed && $transient_detached && $auto_scoped && ! $vcs_attached_off, 'transient clones & detaches on handoff, auto_update scopes to exact offer, and vcs_filter stays off by default' );
+
+	$vcs_attached_on = false;
+	$vcs_exec        = new WordPressCorePackageExecutor(
+		static function () use ( &$vcs_attached_on ): mixed {
+			$vcs_attached_on = isset( RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updates_is_vcs_checkout'] );
+			return false;
+		}
+	);
+	$vcs_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php', true );
+	$assert( $vcs_attached_on, 'vcs_filter attaches when allow_parent_vcs_checkout is true' );
+
+	// Tamper in place between upgrader_pre_download and pre_unzip_file -> caught at pre_unzip_file as archive_changed_digest.
+	$uz_tamper_exec = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $harden_path ): mixed {
+			$pre = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre(
+					false,
+					$archive_path,
+					null,
+					array(
+						'type'   => $type,
+						'action' => $action,
+						'plugin' => 'demo/demo.php',
+					)
+				);
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper archive bytes in place between download and unzip.
+			file_put_contents( $harden_path, str_repeat( 'z', (int) filesize( $harden_path ) ) );
+			$uz = RAN_WP_Branch_Updater_WordPressState::$filters['pre_unzip_file'] ?? null;
+			return is_callable( $uz ) ? $uz( null, $archive_path ) : null;
+		}
+	);
+	$uz_tamper_res  = $uz_tamper_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( FailureReason::CORE_INVALID_REQUEST === $uz_tamper_res->get_failure() && 'archive_changed_digest' === $uz_tamper_res->get_detail(), 'in-place tamper between pre_download and pre_unzip_file is caught as archive_changed_digest' );
+
+	// Core Plugin_Upgrader::upgrade() drops WP_Error to null/true; observed upgrader_install_package_result error must still surface as CORE_WORDPRESS_FAILED.
+	foreach ( array(
+		'null return after incompatible_archive' => array( null, 'incompatible_archive' ),
+		'true return after filtered copy_failed' => array( true, 'copy_failed' ),
+	) as $case_label => [$core_return, $error_code] ) {
+		[, $obs_art] = $prepared( 'plugin', $plugin_zip, 'update' );
+		try {
+			$obs_exec = new WordPressCorePackageExecutor(
+				static function ( string $action, string $type ) use ( $core_return, $error_code ): mixed {
+					$extra   = array(
+						'type'   => $type,
+						'action' => $action,
+						'plugin' => 'demo/demo.php',
+					);
+					$observe = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_install_package_result'] ?? null;
+					if ( is_callable( $observe ) ) {
+						$observe( new WP_Error( $error_code, 'controlled failure' ), $extra );
+					}
+					return $core_return;
+				}
+			);
+			$obs_res  = $obs_exec->update_plugin( $obs_art, 'demo', 'demo', 'demo/demo.php' );
+			$assert( FailureReason::CORE_WORDPRESS_FAILED === $obs_res->get_failure() && $error_code === $obs_res->get_detail(), 'observed install_package error surfaces (' . $case_label . ')' );
+		} finally {
+			$obs_art->cleanup();
+		}
+	}
+} finally {
+	if ( is_file( $harden_path ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean tampered hardening fixture archive.
+		unlink( $harden_path );
+	}
+}
+
+// 6. Direct filesystem enforcement: non-direct get_filesystem_method(), non-direct $wp_filesystem, and FS_METHOD !== 'direct' all fail closed with FILESYSTEM_UNSUPPORTED.
+[$fs_target, $fs_art] = $prepared( 'plugin', $plugin_zip );
+try {
+	$assert( WordPressCorePackageExecutor::is_direct_filesystem_available( true ), 'direct filesystem method passes when get_filesystem_method() returns direct' );
+
+	// Non-direct get_filesystem_method() -> preflight() throws PREFLIGHT_FAILED(FILESYSTEM_UNSUPPORTED) and execute_operation() returns FILESYSTEM_UNSUPPORTED before hooks.
+	RAN_WP_Branch_Updater_WordPressState::$fs_method = 'ssh2';
+	$assert( ! WordPressCorePackageExecutor::is_direct_filesystem_available( true ), 'ssh2 filesystem method is refused' );
+	$fs_preflight_err = null;
+	try {
+		$core->preflight( $fs_target, $fs_art );
+	} catch ( BranchFailure $err ) {
+		$fs_preflight_err = $err;
+	}
+	$assert( $fs_preflight_err instanceof BranchFailure && Outcome::PREFLIGHT_FAILED === $fs_preflight_err->outcome && FailureReason::FILESYSTEM_UNSUPPORTED === $fs_preflight_err->reason, 'preflight() refuses non-direct get_filesystem_method() with PREFLIGHT_FAILED/FILESYSTEM_UNSUPPORTED' );
+	$before_fs     = RAN_WP_Branch_Updater_WordPressState::$hook_calls;
+	$fs_exec_error = $core->install_plugin( $fs_art, 'demo', 'demo' );
+	$assert( FailureReason::FILESYSTEM_UNSUPPORTED === $fs_exec_error->get_failure() && RAN_WP_Branch_Updater_WordPressState::$hook_calls === $before_fs, 'execute_operation() refuses non-direct filesystem before registering hooks' );
+	RAN_WP_Branch_Updater_WordPressState::$fs_method = 'direct';
+
+	// Non-WP_Filesystem_Direct global -> fails is_direct_filesystem_available() and source_selection_filter().
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wp_filesystem global.
+	$GLOBALS['wp_filesystem'] = new stdClass();
+	$assert( ! WordPressCorePackageExecutor::is_direct_filesystem_available( true ), 'non-WP_Filesystem_Direct $wp_filesystem is refused' );
+	$source_filter_ref = new ReflectionMethod( $core, 'source_selection_filter' );
+	$source_filter_cb  = $source_filter_ref->invoke( $core, 'demo', null, 'plugin', 'install', null );
+	$source_res        = $source_filter_cb(
+		$root . '/src',
+		$root,
+		new stdClass(),
+		array(
+			'type'   => 'plugin',
+			'action' => 'install',
+		)
+	);
+	$assert( $source_res instanceof WP_Error && 'ran_branch_deployment_invalid_package_source' === $source_res->get_error_code() && 'filesystem_unsupported' === $source_res->get_error_data(), 'source_selection_filter() refuses non-WP_Filesystem_Direct with filesystem_unsupported' );
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Clear standalone fixture $wp_filesystem global.
+	$GLOBALS['wp_filesystem'] = null;
+
+	// FS_METHOD constant set to a non-direct value fails closed even when get_filesystem_method() says direct.
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines FS_METHOD.
+	define( 'FS_METHOD', 'ftpext' );
+	$assert( ! WordPressCorePackageExecutor::is_direct_filesystem_available( true ), 'non-direct FS_METHOD constant is refused' );
+	$fs_const_res = $core->install_plugin( $fs_art, 'demo', 'demo' );
+	$assert( FailureReason::FILESYSTEM_UNSUPPORTED === $fs_const_res->get_failure(), 'non-direct FS_METHOD fails execute_operation() with FILESYSTEM_UNSUPPORTED' );
+} finally {
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore standalone fixture $wp_filesystem global.
+	$GLOBALS['wp_filesystem']                        = null;
+	RAN_WP_Branch_Updater_WordPressState::$fs_method = 'direct';
+	$fs_art->cleanup();
+}
 
 // Remove temporary fixture tree.
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {

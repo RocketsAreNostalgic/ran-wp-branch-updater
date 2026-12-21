@@ -211,6 +211,7 @@ $allowed_origins = array(
 	'$this->closed_detail( $inspected[\'failure\'], ArchiveSafety::PATH_FAILURES )',
 	'$this->closed_detail( $failure, ArchiveSafety::ENTRY_POLICY_FAILURES )',
 	'self::custody_detail( $failure )',
+	'$custody_refusal_detail',
 	'$failure instanceof \Error ? \'php_error\' : \'exception\'',
 );
 $origin_calls    = array(

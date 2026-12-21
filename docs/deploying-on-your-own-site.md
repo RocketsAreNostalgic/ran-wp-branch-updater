@@ -4,7 +4,7 @@
 
 ---
 
-This page shows how to install or update one plugin or theme from a Git branch, on a WordPress site you manage yourself. You call `plugin()` or `theme()` on `BranchDeploymentRunner`, for example from a command-line script.
+This page shows how to install or update one plugin or theme from a Git branch, on a WordPress site you manage yourself. You call `deploy_plugin()` or `deploy_theme()` on `BranchDeploymentRunner`, for example from a command-line script.
 
 ## Is this the right tool?
 
@@ -21,10 +21,10 @@ Branches are for development. A branch can change at any time, and it isn't a te
 ## What you need
 
 - PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions.
-- WordPress loaded, along with Composer's autoloader.
-- A single-site WordPress that allows file changes. Multisite is not supported at this time.
+- WordPress 6.5 or newer loaded, along with Composer's autoloader.
+- A single-site WordPress that allows file changes and uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
-**Check permissions yourself.** `plugin()` and `theme()` don't check who is calling them. If a web request can reach your code, check the user's capability and a nonce first. Otherwise, anyone could replace code on the site.
+**Check permissions yourself.** `deploy_plugin()` and `deploy_theme()` don't check who is calling them. If a web request can reach your code, check the user's capability and a nonce first. Otherwise, anyone could replace code on the site.
 
 ## Updating a plugin
 
@@ -60,7 +60,7 @@ $download = static function ( string $destination, int $maximum_bytes ) use ( $u
 $runner = new BranchDeploymentRunner();
 
 try {
-	$result = $runner->plugin( 'example-plugin/example-plugin.php', $commit, $download );
+	$result = $runner->deploy_plugin( 'example-plugin/example-plugin.php', $commit, $download );
 } catch ( BranchFailure $error ) {
 	$reason = $error->reason?->value ?? 'unknown';
 	echo "Deployment uncertain ({$reason}). Inspect the site before retrying.\n";
@@ -96,37 +96,49 @@ Use a full commit hash rather than a branch name, so you know which code was ins
 Pass the theme's folder name:
 
 ```php
-$result = $runner->theme( 'example-theme', $commit, $download );
+$result = $runner->deploy_theme( 'example-theme', $commit, $download );
 ```
 
 ## Installing a new plugin or theme
 
-Add `operation: 'install'`. New installs stay inactive, so you can look at the code first.
+Pass a `BranchDeploymentOptions` instance with `operation: 'install'`. New installs stay inactive, so you can look at the code first.
 
 ```php
-$result = $runner->plugin( 'example-plugin', $commit, $download, operation: 'install' );
-$result = $runner->theme( 'example-theme', $commit, $download, operation: 'install' );
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentOptions;
+
+$options = new BranchDeploymentOptions( operation: 'install' );
+$result  = $runner->deploy_plugin( 'example-plugin', $commit, $download, $options );
+$result  = $runner->deploy_theme( 'example-theme', $commit, $download, $options );
 ```
 
 For a plugin, you can pass the folder name, as here, or `example-plugin/example-plugin.php` to insist on that main file. If the package, or any folder with its name, is already there, the install stops with `policy_blocked` before downloading anything. Update it instead.
 
 ## Arguments
 
-The first three are required. Pass the others by name.
+The first three arguments are required. Optional settings live in `BranchDeploymentOptions`.
 
 | Argument | Default | What it does |
 | --- | --- | --- |
 | `$plugin_file` or `$stylesheet` | Required | The [plugin or theme](#naming-the-plugin-or-theme) to deploy. |
-| `$resolved_ref` | Required | The commit you're deploying. It can't be empty. It's only compared with `$selected_commit`, if you pass one. It isn't checked against the ZIP or the Git host. |
+| `$resolved_ref` | Required | The commit you're deploying. It can't be empty. It's only compared with `selected_commit`, if you set one. It isn't checked against the ZIP or the Git host. |
 | `$download` | Required | Your download function. It receives the file to write to and the size limit in bytes. |
-| `$operation` | `'update'` | `'update'` or `'install'`. |
-| `$staging_directory` | A temporary folder | Where the ZIP is kept [while it's checked](#the-staging-folder). |
-| `$subdirectory` | `null` | The folder inside the repository that holds the plugin or theme, if it isn't at the top. |
-| `$expected_identifier` | `null` | Installs only. The `folder/file.php` a new plugin must have. You don't need it if you passed that as the first argument, or for a theme. |
-| `$selected_commit` | `null` | A full commit hash, in lowercase, that `$resolved_ref` must match. |
-| `$allow_downgrade` | `false` | Allows an older version. Also needs `$selected_commit`. It replaces files only, and doesn't undo database changes. |
-| `$maximum_artifact_bytes` | 50 MiB | The largest ZIP to accept. Its unpacked files can total up to four times this. |
-| `$lock` | WordPress's update lock | Your own `WordPressUpdaterLock`, if you've extended it. |
+| `$options` | `null` (defaults) | Optional `BranchDeploymentOptions` configuring the deployment. |
+
+### `BranchDeploymentOptions` fields
+
+Create it with named arguments. An invalid value throws `InvalidArgumentException`, either here or when you call `deploy_plugin()` or `deploy_theme()`.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `operation` | `'update'` | `'update'` or `'install'`. |
+| `staging_directory` | A temporary folder | Where the ZIP is kept [while it's checked](#the-staging-folder). |
+| `subdirectory` | `null` | The folder inside the repository that holds the plugin or theme, if it isn't at the top. |
+| `expected_identifier` | `null` | Installs only. The `folder/file.php` a new plugin must have. You don't need it if you passed that as the first argument, or for a theme. |
+| `selected_commit` | `null` | A full commit hash, in lowercase, that `$resolved_ref` must match. |
+| `allow_downgrade` | `false` | Allows an older version. Also needs `selected_commit`. It replaces files only, and doesn't undo database changes. |
+| `maximum_artifact_bytes` | 50 MiB | The largest ZIP to accept. Its unpacked files can total up to four times this. |
+| `lock` | WordPress's update lock | Your own `WordPressUpdaterLock`, if you've extended it. |
+| `allow_parent_vcs_checkout` | `false` | Allows a deployment when a folder above the target, or WordPress's own folder, holds `.git`, `.svn`, `.hg`, or `.bzr`. A marker inside the target folder always stops it. |
 
 ### Naming the plugin or theme
 
@@ -137,13 +149,13 @@ If the plugin's or theme's folder is a symlink to somewhere else, don't use the 
 
 ### The staging folder
 
-By default, each run creates a new folder with a random name inside WordPress's temporary folder, and deletes it afterward. To choose where that is, set `WP_TEMP_DIR` in `wp-config.php`. Without it, WordPress uses the system's temporary folder, or `wp-content` if it can't write there. The web server might serve a ZIP from `wp-content`, so if your code is private, set `WP_TEMP_DIR` to a folder outside the web root, or pass `$staging_directory`.
+By default, each run creates a new folder with a random name inside WordPress's temporary folder, and deletes it afterward. To choose where that is, set `WP_TEMP_DIR` in `wp-config.php`. Without it, WordPress uses the system's temporary folder, or `wp-content` if it can't write there. The web server might serve a ZIP from `wp-content`, so if your code is private, set `WP_TEMP_DIR` to a folder outside the web root, or set `staging_directory` in `BranchDeploymentOptions`.
 
 A folder you pass has to belong to the system user that runs the script. If the web server's user created it and you then run a script as yourself, the deployment stops with `archive_download_failed` (`archive_prepare_failed`). It's best to run the script as the user that owns WordPress's files. Otherwise, the new files can end up with an owner that stops WordPress updating them later.
 
 ## What comes back
 
-`plugin()` and `theme()` return an array:
+`deploy_plugin()` and `deploy_theme()` return an array:
 
 | Key | What it holds |
 | --- | --- |
@@ -152,7 +164,7 @@ A folder you pass has to belong to the system user that runs the script. If the 
 | `detail` | A short piece of text, such as a version number, or `null`. Escape it before you show it. |
 | `cleanup_failed` | `true` if the temporary ZIP, or the folder made for it, couldn't be deleted. |
 
-[Failure reasons](failure-reasons.md) explains every outcome and reason. Two you may meet first are both `policy_blocked`: with `baseline_unreadable`, the package you're updating isn't installed. With no reason, the site doesn't allow file changes, or it's a multisite.
+[Failure reasons](failure-reasons.md) explains every outcome and reason. Three you may meet first are `policy_blocked` with `baseline_unreadable` (the package you're updating isn't installed), `policy_blocked` with no reason (the site doesn't allow file changes, or it's a multisite), and `preflight_failed` with `filesystem_unsupported` (the site doesn't use the `direct` filesystem method).
 
 Two kinds of error are thrown instead:
 
@@ -163,12 +175,10 @@ Two kinds of error are thrown instead:
 
 If `BranchFailure` is thrown, or the outcome is one where [files may have changed](failure-reasons.md#files-may-have-changed), **don't try again automatically**.
 
-**Let the script end before you repair anything.** During an update, WordPress moves the old files to `wp-content/upgrade-temp-backup/`. If the update fails, it puts them back when PHP shuts down, after the update lock has been released. Anything you fix or deploy before then can be overwritten.
-
-Then check:
+During an update, WordPress moves the old files to `wp-content/upgrade-temp-backup/`. On failure, this package runs WordPress's temporary-backup restore or cleanup synchronously before releasing the update lock instead of waiting for PHP shutdown. If another plugin throws an error just after an update succeeds, the old version is put back, and the result is still uncertain. Even so, inspect the site before retrying or repairing anything:
 
 1. **The site loads.** If it's stuck in maintenance mode, look for a `.maintenance` file in WordPress's root folder.
-2. **The plugin or theme is complete.** Check its files, its version, and whether it's active. If files are missing, look in `wp-content/upgrade-temp-backup/` for the old ones.
+2. **The plugin or theme is complete.** Check its files, its version, and whether it's active. If files are missing or restoration failed, look in `wp-content/upgrade-temp-backup/` for the old ones.
 3. **The update lock is free,** if the reason was `lock_storage` or `lock_release`. A lock that's left behind expires after an hour.
 4. **No temporary files are left behind,** if `cleanup_failed` is `true`. Look in the staging folder.
 
@@ -184,7 +194,7 @@ The checks on the ZIP, the version, the update lock, and the installed result ar
 ## Where next
 
 - [Overview](../README.md): what the package does and the rules to keep when changing it.
-- [How a deployment runs](how-a-deployment-runs.md): the step-by-step order and which steps `plugin()` and `theme()` skip.
+- [How a deployment runs](how-a-deployment-runs.md): the step-by-step order and which steps `deploy_plugin()` and `deploy_theme()` skip.
 - [ZIP checks](zip-checks.md): what a branch ZIP must contain and the size limits.
 - [Failure reasons](failure-reasons.md): every outcome code, thrown error, and failure reason.
 - [What Booster supplies](what-booster-supplies.md): the full `BranchHost` interface and `BranchTarget` contract.

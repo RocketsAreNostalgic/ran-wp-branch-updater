@@ -1,0 +1,17 @@
+/.agents export-ignore
+/.gitattributes export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/.phpcs-cli-compat.xml export-ignore
+/.phpcs.xml export-ignore
+/.release-please-manifest.json export-ignore
+/AGENTS.md export-ignore
+/CONTRIBUTING.md export-ignore
+/RELEASING.md export-ignore
+/composer.lock export-ignore
+/docs export-ignore
+/phpstan-maintained.neon export-ignore
+/phpstan.neon export-ignore
+/release-please-config.json export-ignore
+/scripts export-ignore
+/tests export-ignore

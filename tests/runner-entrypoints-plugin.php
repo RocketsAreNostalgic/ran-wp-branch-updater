@@ -5,6 +5,7 @@ declare(strict_types=1);
 require dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/Support/WordPressErrorStub.php';
 
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentOptions;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
@@ -136,7 +137,8 @@ $assert = static function ( bool $actual, string $message ): void {
 	}
 };
 
-$root = __DIR__ . '/build/runner-entrypoints-plugin-' . bin2hex( random_bytes( 4 ) );
+$tmp  = realpath( sys_get_temp_dir() );
+$root = ( is_string( $tmp ) ? $tmp : sys_get_temp_dir() ) . '/ran-branch-entrypoints-plugin-' . bin2hex( random_bytes( 4 ) );
 foreach ( array( '/tmp', '/plugins/demo', '/plugins-demo', '/outside' ) as $dir ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated test directories.
 	mkdir( $root . $dir, 0700, true );
@@ -206,58 +208,58 @@ try {
 		static fn ( BranchTarget $target ): string => $root . '/plugins/' . $target->slug
 	);
 
-	// 1. 3-arg plugin() update with default staging dir + active state preservation + absolute WP_PLUGIN_DIR path.
+	// 1. 3-arg deploy_plugin() update with default staging dir + active state preservation + absolute WP_PLUGIN_DIR path.
 	$seen = null;
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp/' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins                = array( 'demo/demo.php' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$next_version                  = '2.0.0';
 	$lock = new RAN_WP_Branch_Updater_PluginEntrypointLock();
-	$res  = $runner->plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2, $seen ), subdirectory: 'demo', lock: $lock );
+	$res  = $runner->deploy_plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2, $seen ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $lock ) );
 	$assert(
 		Outcome::DEPLOYED === $res['outcome'] && null === $res['reason'] && ! $res['cleanup_failed']
 			&& '2.0.0' === RAN_WP_Branch_Updater_PluginEntrypointState::plugin_version( 'demo/demo.php' )
 			&& is_plugin_active( 'demo/demo.php' ) && 1 === $lock->calls
 			&& is_string( $seen ) && 1 === preg_match( '/\A' . preg_quote( realpath( $root . '/tmp' ) . DIRECTORY_SEPARATOR . 'ran-branch-updater-', '/' ) . '[0-9a-f]{32}' . preg_quote( DIRECTORY_SEPARATOR, '/' ) . '/', $seen ) && ! is_dir( dirname( $seen ) ),
-		'3-arg plugin() update uses default staging dir, preserves active state, and deploys v2.0.0'
+		'3-arg deploy_plugin() update uses default staging dir, preserves active state, and deploys v2.0.0'
 	);
 
 	$abs_file = $root . '/plugins/demo/demo.php';
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create fixture file inside WP_PLUGIN_DIR.
 	file_put_contents( $abs_file, "<?php\n" );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$next_version = '2.0.0';
-	$res = $runner->plugin( $abs_file, 'ref-abs', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
+	$res = $runner->deploy_plugin( $abs_file, 'ref-abs', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() ) );
 	$assert( Outcome::DEPLOYED === $res['outcome'], 'absolute WP_PLUGIN_DIR path normalizes cleanly on update' );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove installed fixture folder before fresh install proofs.
 	unlink( $abs_file ) && rmdir( $root . '/plugins/demo' );
 
-	// 2. plugin() install: bare slug + slug/file.php deriving expected_identifier + stays inactive + unexpected activation.
+	// 2. deploy_plugin() install: bare slug + slug/file.php deriving expected_identifier + stays inactive + unexpected activation.
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
-	$res = $runner->plugin( 'demo', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
+	$res = $runner->deploy_plugin( 'demo', 'ref-1', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() ) );
 	$assert( Outcome::DEPLOYED === $res['outcome'] && ! is_plugin_active( 'demo/demo.php' ), 'install with bare slug stays inactive' );
 
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
-	$res = $runner->plugin( 'demo/wrong.php', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
+	$res = $runner->deploy_plugin( 'demo/wrong.php', 'ref-1', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() ) );
 	$assert( Outcome::ARCHIVE_DOWNLOAD_FAILED === $res['outcome'] && FailureReason::IDENTITY_MISMATCH === $res['reason'], 'install with slug/file.php derives expected_identifier' );
 
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$activate = true;
-	$res = $runner->plugin( 'demo', 'ref-1', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() );
+	$res = $runner->deploy_plugin( 'demo', 'ref-1', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() ) );
 	$assert( Outcome::ACTIVATION_STATE_CHANGED === $res['outcome'], 'unexpected activation on install is caught' );
 
 	// 3. Input validation & containment rejections (including zero byte limit and empty staging directory).
 	$noop = static function (): void {};
 	foreach ( array(
-		'bare slug on update'     => static fn () => $runner->plugin( 'demo', 'ref', $noop ),
-		'outside WP_PLUGIN_DIR'   => static fn () => $runner->plugin( '/tmp/demo/demo.php', 'ref', $noop ),
-		'sibling prefix boundary' => static fn () => $runner->plugin( $root . '/plugins-demo/demo.php', 'ref', $noop ),
-		'symlink escape'          => static fn () => $runner->plugin( $root . '/plugins/linked/demo.php', 'ref', $noop ),
-		'dotdot traversal abs'    => static fn () => $runner->plugin( $root . '/plugins/demo/../demo/demo.php', 'ref', $noop ),
-		'dotdot traversal rel'    => static fn () => $runner->plugin( '../demo/demo.php', 'ref', $noop ),
-		'nested plugin path'      => static fn () => $runner->plugin( 'a/b/c.php', 'ref', $noop ),
-		'invalid operation'       => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, operation: 'delete' ),
-		'empty staging dir'       => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, staging_directory: '   ' ),
-		'max bytes zero'          => static fn () => $runner->plugin( 'demo/demo.php', 'ref', $noop, maximum_artifact_bytes: 0 ),
+		'bare slug on update'     => static fn () => $runner->deploy_plugin( 'demo', 'ref', $noop ),
+		'outside WP_PLUGIN_DIR'   => static fn () => $runner->deploy_plugin( '/tmp/demo/demo.php', 'ref', $noop ),
+		'sibling prefix boundary' => static fn () => $runner->deploy_plugin( $root . '/plugins-demo/demo.php', 'ref', $noop ),
+		'symlink escape'          => static fn () => $runner->deploy_plugin( $root . '/plugins/linked/demo.php', 'ref', $noop ),
+		'dotdot traversal abs'    => static fn () => $runner->deploy_plugin( $root . '/plugins/demo/../demo/demo.php', 'ref', $noop ),
+		'dotdot traversal rel'    => static fn () => $runner->deploy_plugin( '../demo/demo.php', 'ref', $noop ),
+		'nested plugin path'      => static fn () => $runner->deploy_plugin( 'a/b/c.php', 'ref', $noop ),
+		'invalid operation'       => static fn () => $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop, new BranchDeploymentOptions( operation: 'delete' ) ),
+		'empty staging dir'       => static fn () => $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop, new BranchDeploymentOptions( staging_directory: '   ' ) ),
+		'max bytes zero'          => static fn () => $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop, new BranchDeploymentOptions( maximum_artifact_bytes: 0 ) ),
 	) as $label => $call ) {
 		$throws_invalid( $call, $label );
 	}
@@ -272,13 +274,13 @@ try {
 		RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins = array_keys( $disk );
 		$dl   = false;
 		$lock = new RAN_WP_Branch_Updater_PluginEntrypointLock();
-		$res  = $runner->plugin(
+		$res  = $runner->deploy_plugin(
 			'demo/demo.php',
 			'ref',
 			static function () use ( &$dl ): void {
 				$dl = true;
 			},
-			lock: $lock
+			new BranchDeploymentOptions( lock: $lock )
 		);
 		$assert(
 			Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason']
@@ -294,31 +296,31 @@ try {
 			RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins = array();
 		}
 	);
-	$res         = $runner->plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $vanish_lock );
+	$res         = $runner->deploy_plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $vanish_lock ) );
 	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_PluginEntrypointState::$executes, 'update refused when plugin disappears before locked phase' );
 	// 5. Stale pre-lock plugin cache is refreshed before pre-lock downgrade check.
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$cached_plugins = array( 'demo/demo.php' => array( 'Version' => '1.0.0' ) );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins   = array( 'demo/demo.php' => array( 'Version' => '9.0.0' ) );
 	$lock = new RAN_WP_Branch_Updater_PluginEntrypointLock();
-	$res  = $runner->plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), subdirectory: 'demo', lock: $lock );
+	$res  = $runner->deploy_plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $lock ) );
 	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_PluginEntrypointState::$cache_clears, 'stale pre-lock plugin cache is refreshed before downgrade check' );
 
 	// 6. Policy, empty download, host_outcome, ambiguous rethrow, and >1 plugin files on install.
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$multisite = true;
-	$assert( Outcome::POLICY_BLOCKED === $runner->plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'multisite refused' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'multisite refused' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods = false;
-	$assert( Outcome::POLICY_BLOCKED === $runner->plugin( 'demo/demo.php', 'ref', $noop )['outcome'] && 'ran_branch_updater' === RAN_WP_Branch_Updater_PluginEntrypointState::$file_mod_ctx, 'file_mod_allowed refused' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop )['outcome'] && 'ran_branch_updater' === RAN_WP_Branch_Updater_PluginEntrypointState::$file_mod_ctx, 'file_mod_allowed refused' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
-	$res = $runner->plugin( 'demo', 'ref', $noop, operation: 'install' );
+	$res = $runner->deploy_plugin( 'demo', 'ref', $noop, new BranchDeploymentOptions( operation: 'install' ) );
 	$assert( Outcome::ARCHIVE_DOWNLOAD_FAILED === $res['outcome'] && FailureReason::ZIP_INVALID === $res['reason'], 'empty download returns ARCHIVE_DOWNLOAD_FAILED + ZIP_INVALID' );
-	$res = $runner->plugin( 'demo', 'ref', static fn (): never => throw BranchFailure::host_outcome( 'provider_rate_limited', null, 'http_429' ), operation: 'install' );
+	$res = $runner->deploy_plugin( 'demo', 'ref', static fn (): never => throw BranchFailure::host_outcome( 'provider_rate_limited', null, 'http_429' ), new BranchDeploymentOptions( operation: 'install' ) );
 	$assert( 'provider_rate_limited' === $res['outcome'] && 'http_429' === $res['detail'], 'host_outcome propagates cleanly' );
 	$caught = null;
 	try {
-		$runner->plugin( 'demo', 'ref', $copy_zip( $zip_v1 ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) );
+		$runner->deploy_plugin( 'demo', 'ref', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) ) );
 	} catch ( BranchFailure $err ) {
 		$caught = $err;
 	}
@@ -328,12 +330,12 @@ try {
 		'demo/a.php' => array( 'Version' => '1.0.0' ),
 		'demo/b.php' => array( 'Version' => '1.0.0' ),
 	);
-	$res = $runner->plugin( 'demo', 'ref', $noop, operation: 'install', expected_identifier: 'demo/a.php' );
+	$res = $runner->deploy_plugin( 'demo', 'ref', $noop, new BranchDeploymentOptions( operation: 'install', expected_identifier: 'demo/a.php' ) );
 	$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::MULTIPLE_PLUGINS === $res['reason'], '>1 plugin files in target folder fail closed on install' );
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines DISALLOW_FILE_MODS.
 	define( 'DISALLOW_FILE_MODS', true );
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
-	$assert( Outcome::POLICY_BLOCKED === $runner->plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'DISALLOW_FILE_MODS refused' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'DISALLOW_FILE_MODS refused' );
 } finally {
 	if ( is_dir( $root ) ) {
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
@@ -345,4 +347,4 @@ try {
 	}
 }
 
-echo "PASS 1.0 runner plugin() 3-arg entrypoint, containment, cache refresh, missing-target, and policy proofs\n";
+echo "PASS 1.0 runner deploy_plugin() entrypoint, containment, cache refresh, missing-target, and policy proofs\n";

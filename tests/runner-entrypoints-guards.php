@@ -7,6 +7,7 @@ require_once __DIR__ . '/Support/WordPressErrorStub.php';
 require_once __DIR__ . '/Support/WordPressThemeStub.php';
 
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentOptions;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
@@ -128,7 +129,8 @@ $assert = static function ( bool $actual, string $message ): void {
 	}
 };
 
-$root = __DIR__ . '/build/runner-entrypoints-guards-' . bin2hex( random_bytes( 4 ) );
+$tmp  = realpath( sys_get_temp_dir() );
+$root = ( is_string( $tmp ) ? $tmp : sys_get_temp_dir() ) . '/ran-branch-entrypoints-guards-' . bin2hex( random_bytes( 4 ) );
 foreach ( array( '/tmp', '/explicit', '/plugins', '/themes' ) as $dir ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated fixture directories.
 	mkdir( $root . $dir, 0700, true );
@@ -221,7 +223,8 @@ try {
 		$cb   = static function () use ( &$dl ): void {
 			$dl = true;
 		};
-		$res  = 'plugin' === $pkg_type ? $runner->plugin( $slug, 'ref-1', $cb, operation: 'install', subdirectory: $slug, lock: $lock ) : $runner->theme( $slug, 'ref-1', $cb, operation: 'install', subdirectory: $slug, lock: $lock );
+		$opts = new BranchDeploymentOptions( operation: 'install', subdirectory: $slug, lock: $lock );
+		$res  = 'plugin' === $pkg_type ? $runner->deploy_plugin( $slug, 'ref-1', $cb, $opts ) : $runner->deploy_theme( $slug, 'ref-1', $cb, $opts );
 		$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && $expected_reason === $res['reason'] && ! $res['cleanup_failed'] && ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_GuardState::$executes && array() === glob( $root . '/tmp/ran-branch-updater-*' ), $pkg_type . ' install pre-lock refused (' . $case . ')' );
 		if ( 'vcs' === $case ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean .git marker.
@@ -259,7 +262,7 @@ try {
 				}
 			}
 		);
-		$res  = $runner->plugin( 'demo', 'ref-1', $copy_zip( $plugin_zip, $seen ), operation: 'install', subdirectory: 'demo', lock: $lock );
+		$res  = $runner->deploy_plugin( 'demo', 'ref-1', $copy_zip( $plugin_zip, $seen ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: $lock ) );
 		$assert( Outcome::POLICY_BLOCKED === $res['outcome'] && $expected_reason === $res['reason'] && ! $res['cleanup_failed'] && 1 === $lock->calls && 0 === RAN_WP_Branch_Updater_GuardState::$executes && is_string( $seen ) && ! is_dir( dirname( $seen ) ), 'locked TOCTOU install refused (' . $toctou . ')' );
 		if ( 'vcs' === $toctou ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean TOCTOU .git marker.
@@ -271,13 +274,13 @@ try {
 		}
 	}
 
-	// 2. Reject empty, whitespace, and control-character $resolved_ref in PreparedArchive and plugin()/theme() before download/lock.
+	// 2. Reject empty, whitespace, and control-character $resolved_ref in PreparedArchive and deploy_plugin()/deploy_theme() before download/lock.
 	$target_for_ref = new BranchTarget( 'plugin', 'demo', 'install', 'demo' );
 	$noop           = static function (): void {};
 	foreach ( array( '', '   ', "\t", "main\n", "main\0", "ref\x7F" ) as $bad_ref ) {
 		$throws_invalid( static fn () => PreparedArchive::download_and_validate( $bad_ref, $noop, $target_for_ref, $root . '/explicit' ), 'PreparedArchive ref' );
-		$throws_invalid( static fn () => $runner->plugin( 'demo', $bad_ref, $noop, operation: 'install' ), 'plugin() ref' );
-		$throws_invalid( static fn () => $runner->theme( 'alt', $bad_ref, $noop, operation: 'install' ), 'theme() ref' );
+		$throws_invalid( static fn () => $runner->deploy_plugin( 'demo', $bad_ref, $noop, new BranchDeploymentOptions( operation: 'install' ) ), 'deploy_plugin() ref' );
+		$throws_invalid( static fn () => $runner->deploy_theme( 'alt', $bad_ref, $noop, new BranchDeploymentOptions( operation: 'install' ) ), 'deploy_theme() ref' );
 	}
 	$assert( array() === glob( $root . '/tmp/ran-branch-updater-*' ), 'invalid resolved_ref creates no default staging dir' );
 
@@ -285,9 +288,9 @@ try {
 	RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
 	$seen_a = null;
 	$seen_b = null;
-	$res_a  = $runner->plugin( 'demo', 'ref-a', $copy_zip( $plugin_zip, $seen_a ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() );
+	$res_a  = $runner->deploy_plugin( 'demo', 'ref-a', $copy_zip( $plugin_zip, $seen_a ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() ) );
 	RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
-	$res_b = $runner->plugin( 'demo', 'ref-b', $copy_zip( $plugin_zip, $seen_b ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() );
+	$res_b = $runner->deploy_plugin( 'demo', 'ref-b', $copy_zip( $plugin_zip, $seen_b ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() ) );
 	$assert( Outcome::DEPLOYED === $res_a['outcome'] && Outcome::DEPLOYED === $res_b['outcome'] && is_string( $seen_a ) && is_string( $seen_b ) && dirname( $seen_a ) !== dirname( $seen_b ) && ! is_dir( dirname( $seen_a ) ) && ! is_dir( dirname( $seen_b ) ), 'default staging dir is unique per run and removed on normal completion' );
 
 	foreach ( array( false, true ) as $with_stray ) {
@@ -299,7 +302,7 @@ try {
 			file_put_contents( dirname( $dest ) . '/stray.tmp', 'keep' );
 		} : null;
 		try {
-			$runner->plugin( 'demo', 'ref-ambig', $copy_zip( $plugin_zip, $seen_ambig, $extra ), operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) );
+			$runner->deploy_plugin( 'demo', 'ref-ambig', $copy_zip( $plugin_zip, $seen_ambig, $extra ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE ) ) ) );
 		} catch ( BranchFailure $err ) {
 			$caught_ambig = $err;
 		}
@@ -321,15 +324,70 @@ try {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Drop stray file to force rmdir failure.
 			file_put_contents( dirname( $dest ) . '/stray.tmp', 'keep' );
 		};
-		$res_stray  = $runner->plugin( 'demo', 'ref-stray', $write_zip ? $copy_zip( $plugin_zip, $seen_stray, $drop_stray ) : $drop_stray, operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() );
+		$res_stray  = $runner->deploy_plugin( 'demo', 'ref-stray', $write_zip ? $copy_zip( $plugin_zip, $seen_stray, $drop_stray ) : $drop_stray, new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() ) );
 		$assert( $expected_out === $res_stray['outcome'] && $res_stray['cleanup_failed'] && $expected_reason === $res_stray['reason'] && is_string( $seen_stray ) && is_dir( dirname( $seen_stray ) ), 'non-empty default staging dir sets cleanup_failed=true (' . $label . ')' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove stray fixture file and staging dir.
 		unlink( dirname( $seen_stray ) . '/stray.tmp' ) && rmdir( dirname( $seen_stray ) );
 	}
 
 	RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
-	$res_exp = $runner->plugin( 'demo', 'ref-exp', $copy_zip( $plugin_zip ), operation: 'install', staging_directory: $root . '/explicit', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() );
+	$res_exp = $runner->deploy_plugin( 'demo', 'ref-exp', $copy_zip( $plugin_zip ), new BranchDeploymentOptions( operation: 'install', staging_directory: $root . '/explicit', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() ) );
 	$assert( Outcome::DEPLOYED === $res_exp['outcome'] && ! $res_exp['cleanup_failed'] && is_dir( $root . '/explicit' ), 'explicit caller-supplied staging directory is preserved untouched' );
+
+	// 4. Parent-directory VCS checkout guard (O-B2): refused by default, allowed with opt-in, while direct target .git remains unconditional.
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Place VCS marker in parent plugins directory.
+	file_put_contents( $root . '/plugins/.git', 'gitdir: /tmp/parent' );
+	try {
+		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
+		$res_parent_refused = $runner->deploy_plugin( 'demo', 'ref-parent', $copy_zip( $plugin_zip ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() ) );
+		$assert( Outcome::POLICY_BLOCKED === $res_parent_refused['outcome'] && FailureReason::PARENT_VCS_CHECKOUT === $res_parent_refused['reason'] && 0 === RAN_WP_Branch_Updater_GuardState::$executes, 'parent-directory VCS checkout is refused by default with PARENT_VCS_CHECKOUT' );
+
+		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
+		$res_parent_allowed = $runner->deploy_plugin( 'demo', 'ref-parent-optin', $copy_zip( $plugin_zip ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', allow_parent_vcs_checkout: true, lock: new RAN_WP_Branch_Updater_GuardLock() ) );
+		$assert( Outcome::DEPLOYED === $res_parent_allowed['outcome'] && 1 === RAN_WP_Branch_Updater_GuardState::$executes, 'parent-directory VCS checkout proceeds when allow_parent_vcs_checkout is true' );
+
+		// Direct target .git stays unconditionally refused even when allow_parent_vcs_checkout is true.
+		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create target folder with direct .git marker.
+		mkdir( $root . '/plugins/demo', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Direct target VCS marker.
+		file_put_contents( $root . '/plugins/demo/.git', 'gitdir: /tmp/direct' );
+		$res_direct = $runner->deploy_plugin( 'demo', 'ref-direct', $copy_zip( $plugin_zip ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', allow_parent_vcs_checkout: true, lock: new RAN_WP_Branch_Updater_GuardLock() ) );
+		$assert( Outcome::POLICY_BLOCKED === $res_direct['outcome'] && FailureReason::TARGET_IS_WORKING_COPY === $res_direct['reason'] && 0 === RAN_WP_Branch_Updater_GuardState::$executes, 'direct target .git stays unconditionally refused with TARGET_IS_WORKING_COPY even with allow_parent_vcs_checkout' );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean direct target .git fixture.
+		unlink( $root . '/plugins/demo/.git' ) && rmdir( $root . '/plugins/demo' );
+	} finally {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean parent .git marker.
+		unlink( $root . '/plugins/.git' );
+	}
+
+	// 5. Non-direct filesystem fails closed pre-lock with PREFLIGHT_FAILED/FILESYSTEM_UNSUPPORTED before downloading or locking.
+	RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
+	$fs_dl   = false;
+	$fs_lock = new RAN_WP_Branch_Updater_GuardLock();
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models non-direct WordPress $wp_filesystem global.
+	$GLOBALS['wp_filesystem'] = new stdClass();
+	try {
+		$fs_res = $runner->deploy_plugin(
+			'demo',
+			'ref-fs',
+			static function () use ( &$fs_dl ): void {
+				$fs_dl = true;
+			},
+			new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: $fs_lock )
+		);
+		$assert(
+			Outcome::PREFLIGHT_FAILED === $fs_res['outcome']
+				&& FailureReason::FILESYSTEM_UNSUPPORTED === $fs_res['reason']
+				&& ! $fs_dl
+				&& 0 === $fs_lock->calls
+				&& 0 === RAN_WP_Branch_Updater_GuardState::$executes,
+			'non-direct filesystem refuses deploy_plugin() pre-lock with PREFLIGHT_FAILED/FILESYSTEM_UNSUPPORTED'
+		);
+	} finally {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore standalone fixture $wp_filesystem global.
+		$GLOBALS['wp_filesystem'] = null;
+	}
 } finally {
 	if ( is_dir( $root ) ) {
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
