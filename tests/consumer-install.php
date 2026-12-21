@@ -79,7 +79,7 @@ foreach ( array(
 if ( is_file( $consumer . '/vendor/rocketsarenostalgic/wp-branch-updater/bootstrap.php' ) || class_exists( 'PHPUnit\\Framework\\TestCase' ) ) {
 	throw new RuntimeException( 'Installed package contains retired or development-only code.' );
 }
-foreach ( array( 'phpcompatibility/php-compatibility', 'phpcompatibility/phpcompatibility-paragonie', 'phpcompatibility/phpcompatibility-wp', 'phpstan/phpstan', 'ran/coding-standards', 'szepeviktor/phpstan-wordpress' ) as $dev_package ) {
+foreach ( array( 'phpcompatibility/php-compatibility', 'phpcompatibility/phpcompatibility-paragonie', 'phpcompatibility/phpcompatibility-wp', 'phpstan/phpstan', 'rocketsarenostalgic/coding-standards', 'szepeviktor/phpstan-wordpress' ) as $dev_package ) {
 	if ( Composer\InstalledVersions::isInstalled( $dev_package ) ) {
 		throw new RuntimeException( 'Consumer installation includes a development dependency.' );
 	}
