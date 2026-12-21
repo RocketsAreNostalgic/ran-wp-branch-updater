@@ -523,7 +523,7 @@ final class BranchDeploymentRunner {
 	): Outcome {
 		if ( null === $baseline ) {
 			if ( 'install' !== $target->operation
-				|| ! in_array( $failure, array( FailureReason::CORE_INVALID_REQUEST, FailureReason::CORE_WORDPRESS_REFUSED, FailureReason::CORE_WORDPRESS_FAILED ), true ) ) {
+				|| ! in_array( $failure, array( FailureReason::CORE_INVALID_REQUEST, FailureReason::FILESYSTEM_UNSUPPORTED, FailureReason::CORE_WORDPRESS_REFUSED, FailureReason::CORE_WORDPRESS_FAILED ), true ) ) {
 				return Outcome::RESTORATION_UNCERTAIN;
 			}
 			return false === self::inspect_target_presence( $target_directory ) ? Outcome::UPGRADER_FAILED : Outcome::RESTORATION_UNCERTAIN;
@@ -546,6 +546,7 @@ final class BranchDeploymentRunner {
 		}
 		return match ( $failure ) {
 			FailureReason::CORE_INVALID_REQUEST,
+			FailureReason::FILESYSTEM_UNSUPPORTED,
 			FailureReason::CORE_WORDPRESS_RESTORED,
 			FailureReason::CORE_WORDPRESS_REFUSED,
 			FailureReason::CORE_WORDPRESS_FAILED => Outcome::UPGRADER_FAILED,

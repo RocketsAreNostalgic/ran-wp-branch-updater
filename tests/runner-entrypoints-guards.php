@@ -366,6 +366,34 @@ try {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean parent .git marker.
 		unlink( $root . '/plugins/.git' );
 	}
+
+	// 5. Non-direct filesystem fails closed pre-lock with PREFLIGHT_FAILED/FILESYSTEM_UNSUPPORTED before downloading or locking.
+	RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
+	$fs_dl   = false;
+	$fs_lock = new RAN_WP_Branch_Updater_GuardLock();
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models non-direct WordPress $wp_filesystem global.
+	$GLOBALS['wp_filesystem'] = new stdClass();
+	try {
+		$fs_res = $runner->deploy_plugin(
+			'demo',
+			'ref-fs',
+			static function () use ( &$fs_dl ): void {
+				$fs_dl = true;
+			},
+			new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: $fs_lock )
+		);
+		$assert(
+			Outcome::PREFLIGHT_FAILED === $fs_res['outcome']
+				&& FailureReason::FILESYSTEM_UNSUPPORTED === $fs_res['reason']
+				&& ! $fs_dl
+				&& 0 === $fs_lock->calls
+				&& 0 === RAN_WP_Branch_Updater_GuardState::$executes,
+			'non-direct filesystem refuses deploy_plugin() pre-lock with PREFLIGHT_FAILED/FILESYSTEM_UNSUPPORTED'
+		);
+	} finally {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore standalone fixture $wp_filesystem global.
+		$GLOBALS['wp_filesystem'] = null;
+	}
 } finally {
 	if ( is_dir( $root ) ) {
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {

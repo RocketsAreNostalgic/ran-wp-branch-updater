@@ -79,7 +79,7 @@ class WordPressCorePackageExecutor {
 		'identity' => 'archive_changed_identity',
 		'digest'   => 'archive_changed_digest',
 	);
-	private const SOURCE_FAILURES      = array( 'source_invalid', 'subdirectory_missing', 'destination_exists', 'move_failed' );
+	private const SOURCE_FAILURES      = array( 'source_invalid', 'subdirectory_missing', 'destination_exists', 'move_failed', 'filesystem_unsupported' );
 	private const SOURCE_ERROR         = 'ran_branch_deployment_invalid_package_source';
 	private const CUSTODY_ERROR        = 'ran_branch_deployment_archive_custody_changed';
 	private const OFFER_NAMESPACE      = 'ran-branch-deployment';
@@ -93,13 +93,53 @@ class WordPressCorePackageExecutor {
 	}
 
 	/**
-	 * Verify artifact custody and (for themes) child-theme Template parent availability
-	 * before acquiring the mutation lock or marking mutation started.
+	 * Confirm that WordPress is configured for the direct filesystem method only.
 	 *
-	 * @throws BranchFailure When artifact custody changed or a child theme's parent is invalid or missing.
+	 * Fails closed whenever FS_METHOD is defined to a non-direct value, WordPress's
+	 * get_filesystem_method() resolves anything other than 'direct', or an already-initialized
+	 * $wp_filesystem global is not a direct WP_Filesystem_Direct instance. When $require_wordpress
+	 * is true (real WordPress execution), WordPress filesystem APIs must also be available.
+	 */
+	public static function is_direct_filesystem_available( bool $require_wordpress = false ): bool {
+		if ( defined( 'FS_METHOD' ) && 'direct' !== constant( 'FS_METHOD' ) ) {
+			return false;
+		}
+		if ( ! function_exists( 'get_filesystem_method' )
+			&& defined( 'ABSPATH' ) && '' !== trim( ABSPATH ) && is_file( ABSPATH . 'wp-admin/includes/file.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+		if ( function_exists( 'get_filesystem_method' ) ) {
+			if ( 'direct' !== get_filesystem_method() ) {
+				return false;
+			}
+		} elseif ( $require_wordpress ) {
+			return false;
+		}
+		$filesystem = $GLOBALS['wp_filesystem'] ?? null;
+		if ( null !== $filesystem && ! self::is_direct_filesystem_instance( $filesystem ) ) {
+			return false;
+		}
+		return true;
+	}
+
+	private static function is_direct_filesystem_instance( mixed $filesystem ): bool {
+		return $filesystem instanceof \WP_Filesystem_Direct
+			&& ( '' === $filesystem->method || 'direct' === $filesystem->method );
+	}
+
+	/**
+	 * Verify artifact custody, direct filesystem availability, and (for themes) child-theme
+	 * Template parent availability before acquiring the mutation lock or marking mutation started.
+	 *
+	 * @throws BranchFailure When artifact custody changed, direct filesystem access is unavailable,
+	 *                       or a child theme's parent is invalid or missing.
 	 */
 	public function preflight( BranchTarget $target, PreparedPackageArtifact $artifact ): void {
 		$this->assert_artifact_stat( $artifact );
+		if ( ! self::is_direct_filesystem_available( null === $this->core_operation ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
+			throw new BranchFailure( 'WordPress direct filesystem access is required.', FailureReason::FILESYSTEM_UNSUPPORTED, Outcome::PREFLIGHT_FAILED );
+		}
 		if ( 'theme' !== $target->package_type ) {
 			return;
 		}
@@ -143,6 +183,9 @@ class WordPressCorePackageExecutor {
 		if ( null !== $identifier
 			&& ( ( 'plugin' === $type && dirname( $identifier ) !== $inputs['slug'] ) || ( 'theme' === $type && $identifier !== $inputs['slug'] ) ) ) {
 			return CorePackageExecutionResult::failed( FailureReason::CORE_INVALID_REQUEST, 'identifier_mismatch' );
+		}
+		if ( ! self::is_direct_filesystem_available( null === $this->core_operation ) ) {
+			return CorePackageExecutionResult::failed( FailureReason::FILESYSTEM_UNSUPPORTED );
 		}
 		try {
 			$parent_failure = 'theme' === $type ? $this->theme_parent_failure( $artifact, $inputs['slug'], $inputs['subdirectory'] ) : null;
@@ -214,7 +257,7 @@ class WordPressCorePackageExecutor {
 		add_filter( 'pre_unzip_file', $pre_unzip, PHP_INT_MAX, 2 );
 		add_filter( 'upgrader_source_selection', $source_filter, 10, 4 );
 		add_filter( 'upgrader_source_selection', $observe_source, PHP_INT_MAX, 4 );
-		add_filter( 'upgrader_install_package_result', $observe_install, PHP_INT_MIN, 2 );
+		add_filter( 'upgrader_install_package_result', $observe_install, PHP_INT_MAX, 2 );
 		add_action( 'upgrader_process_complete', $complete, 100, 2 );
 		try {
 			$result                = $this->run_core_operation( $action, $type, $inputs['path'], $offer );
@@ -228,7 +271,10 @@ class WordPressCorePackageExecutor {
 			if ( ! $restored_ok ) {
 				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, 'temp_backup_restore_failed' );
 			}
-			return $this->map_result( $result, $type, $action, $identifier, $completions );
+			$effective_result = ( ! ( $result instanceof WP_Error ) && false !== $result && $install_package_error instanceof WP_Error )
+				? $install_package_error
+				: $result;
+			return $this->map_result( $effective_result, $type, $action, $identifier, $completions );
 		} catch ( Throwable $failure ) {
 			if ( ! $temp_backup_finalized ) {
 				$temp_backup_finalized = true;
@@ -245,7 +291,7 @@ class WordPressCorePackageExecutor {
 			remove_filter( 'pre_unzip_file', $pre_unzip, PHP_INT_MAX );
 			remove_filter( 'upgrader_source_selection', $source_filter, 10 );
 			remove_filter( 'upgrader_source_selection', $observe_source, PHP_INT_MAX );
-			remove_filter( 'upgrader_install_package_result', $observe_install, PHP_INT_MIN );
+			remove_filter( 'upgrader_install_package_result', $observe_install, PHP_INT_MAX );
 			remove_action( 'upgrader_process_complete', $complete, 100 );
 			$detach_transient();
 			if ( null !== $auto_disabled_filter ) {
@@ -486,8 +532,8 @@ class WordPressCorePackageExecutor {
 				return self::invalid_package_source( 'source_invalid' );
 			}
 			global $wp_filesystem;
-			if ( $wp_filesystem instanceof \WP_Filesystem_Base && is_string( $wp_filesystem->method ) && '' !== $wp_filesystem->method && 'direct' !== $wp_filesystem->method && ! self::is_local_remote_source( $source, $remote_source ) ) {
-				return self::select_remote_source( $wp_filesystem, $source, $remote_source, $slug, $subdirectory );
+			if ( ! self::is_direct_filesystem_instance( $wp_filesystem ) ) {
+				return self::invalid_package_source( 'filesystem_unsupported' );
 			}
 			$source_root = realpath( $source );
 			$remote_root = realpath( $remote_source );
@@ -513,139 +559,16 @@ class WordPressCorePackageExecutor {
 					return self::invalid_package_source( 'destination_exists' );
 				}
 				$staging = $remote_root . DIRECTORY_SEPARATOR . 'ran-source-' . bin2hex( random_bytes( 16 ) );
-				if ( ! $wp_filesystem instanceof \WP_Filesystem_Base || is_link( $staging ) || ! $wp_filesystem->move( $source_root, $staging, false ) ) {
+				if ( is_link( $staging ) || ! $wp_filesystem->move( $source_root, $staging, false ) ) {
 					return self::invalid_package_source( 'move_failed' );
 				}
 				$selected_source = $staging . substr( $selected_source, strlen( $source_root ) );
 			}
-			if ( ! $wp_filesystem instanceof \WP_Filesystem_Base || ! $wp_filesystem->move( $selected_source, $destination, false ) ) {
+			if ( ! $wp_filesystem->move( $selected_source, $destination, false ) ) {
 				return self::invalid_package_source( 'move_failed' );
 			}
 			return trailingslashit( $destination );
 		};
-	}
-
-	private static function is_local_remote_source( string $source, string $remote_source ): bool {
-		$normalized_remote = self::normalize_remote_path( $remote_source );
-		if ( null === $normalized_remote || '/' === $normalized_remote || ! str_starts_with( $normalized_remote, '/' ) ) {
-			return false;
-		}
-		$remote_root = realpath( $remote_source );
-		if ( false === $remote_root || ! is_dir( $remote_root ) ) {
-			return false;
-		}
-		$trimmed_source = rtrim( $source, '/\\' );
-		return file_exists( $source ) || ( '' !== $trimmed_source && is_link( $trimmed_source ) );
-	}
-
-	private static function select_remote_source( \WP_Filesystem_Base $filesystem, string $source, string $remote_source, string $slug, ?string $subdirectory ): string|WP_Error {
-		$remote_root = self::normalize_remote_path( $remote_source );
-		$source_root = self::normalize_remote_path( $source );
-		if ( null === $remote_root || null === $source_root || ! self::is_remote_child( $source_root, $remote_root ) || ! $filesystem->is_dir( $remote_root ) || ! $filesystem->is_dir( $source_root ) ) {
-			return self::invalid_package_source( 'source_invalid' );
-		}
-		$relative_source = '/' === $remote_root ? substr( $source_root, 1 ) : substr( $source_root, strlen( $remote_root ) + 1 );
-		$verified_source = self::verify_remote_directory_chain( $filesystem, $remote_root, explode( '/', $relative_source ) );
-		if ( null === $verified_source || ! hash_equals( $source_root, $verified_source ) ) {
-			return self::invalid_package_source( 'source_invalid' );
-		}
-		$selected_source = $source_root;
-		if ( null !== $subdirectory ) {
-			$verified_subdirectory = self::verify_remote_directory_chain( $filesystem, $source_root, explode( '/', $subdirectory ) );
-			if ( null === $verified_subdirectory || ! self::is_remote_child( $verified_subdirectory, $source_root ) ) {
-				return self::invalid_package_source( 'subdirectory_missing' );
-			}
-			$selected_source = $verified_subdirectory;
-		}
-		$destination = self::join_remote_path( $remote_root, $slug );
-		if ( hash_equals( $selected_source, $destination ) ) {
-			return trailingslashit( $selected_source );
-		}
-		$remote_entries = $filesystem->dirlist( $remote_root, true, false );
-		if ( ! is_array( $remote_entries ) ) {
-			return self::invalid_package_source( 'source_invalid' );
-		}
-		if ( isset( $remote_entries[ $slug ] ) && is_array( $remote_entries[ $slug ] ) && 'l' === ( $remote_entries[ $slug ]['type'] ?? null ) ) {
-			return self::invalid_package_source( 'destination_exists' );
-		}
-		if ( isset( $remote_entries[ $slug ] ) || $filesystem->exists( $destination ) ) {
-			if ( ! self::remote_destination_is_source_root( $source_root, $remote_root, $slug, $remote_entries ) ) {
-				return self::invalid_package_source( 'destination_exists' );
-			}
-			$staging_name = 'ran-source-' . bin2hex( random_bytes( 16 ) );
-			$staging      = self::join_remote_path( $remote_root, $staging_name );
-			if ( isset( $remote_entries[ $staging_name ] ) || $filesystem->exists( $staging ) || ! $filesystem->move( $source_root, $staging, false ) ) {
-				return self::invalid_package_source( 'move_failed' );
-			}
-			$selected_source = $staging . substr( $selected_source, strlen( $source_root ) );
-		}
-		if ( ! $filesystem->move( $selected_source, $destination, false ) ) {
-			return self::invalid_package_source( 'move_failed' );
-		}
-		return trailingslashit( $destination );
-	}
-
-	private static function normalize_remote_path( string $path ): ?string {
-		if ( '' === $path || str_contains( $path, '\\' ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $path ) ) {
-			return null;
-		}
-		$normalized = preg_replace( '#/+#', '/', $path );
-		if ( ! is_string( $normalized ) || '' === $normalized ) {
-			return null;
-		}
-		$is_absolute = str_starts_with( $normalized, '/' );
-		if ( '/' !== $normalized ) {
-			$normalized = rtrim( $normalized, '/' );
-		}
-		$body = $is_absolute ? substr( $normalized, 1 ) : $normalized;
-		if ( '' !== $body ) {
-			foreach ( explode( '/', $body ) as $segment ) {
-				if ( '' === $segment || '.' === $segment || '..' === $segment ) {
-					return null;
-				}
-			}
-		}
-		return $normalized;
-	}
-
-	private static function is_remote_child( string $path, string $parent_path ): bool {
-		if ( $path === $parent_path || str_starts_with( $path, '/' ) !== str_starts_with( $parent_path, '/' ) ) {
-			return false;
-		}
-		return '/' === $parent_path || str_starts_with( $path . '/', $parent_path . '/' );
-	}
-
-	private static function join_remote_path( string $base_path, string $relative_path ): string {
-		return '/' === $base_path ? '/' . $relative_path : $base_path . '/' . $relative_path;
-	}
-
-	/** @param list<string> $segments */
-	private static function verify_remote_directory_chain( \WP_Filesystem_Base $filesystem, string $base_path, array $segments ): ?string {
-		$current = $base_path;
-		foreach ( $segments as $segment ) {
-			if ( '' === $segment || '.' === $segment || '..' === $segment || str_contains( $segment, '\\' ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $segment ) ) {
-				return null;
-			}
-			$entries = $filesystem->dirlist( $current, true, false );
-			if ( ! is_array( $entries ) || ! isset( $entries[ $segment ] ) || ! is_array( $entries[ $segment ] ) || 'd' !== ( $entries[ $segment ]['type'] ?? null ) ) {
-				return null;
-			}
-			$current = self::join_remote_path( $current, $segment );
-			if ( ! $filesystem->is_dir( $current ) ) {
-				return null;
-			}
-		}
-		return $current;
-	}
-
-	/** @param array<string,mixed> $remote_entries */
-	private static function remote_destination_is_source_root( string $source_root, string $remote_root, string $slug, array $remote_entries ): bool {
-		$slash     = strrpos( $source_root, '/' );
-		$root_name = false === $slash ? $source_root : substr( $source_root, $slash + 1 );
-		if ( self::join_remote_path( $remote_root, $root_name ) !== $source_root || ! PackageDirectory::names_collide( $root_name, $slug ) ) {
-			return false;
-		}
-		return $root_name === $slug || ( isset( $remote_entries[ $root_name ] ) && ! isset( $remote_entries[ $slug ] ) );
 	}
 
 	private static function destination_is_source_root( string $source_root, string $remote_root, string $slug ): bool {
@@ -783,10 +706,11 @@ class WordPressCorePackageExecutor {
 		};
 	}
 
-	private function install_result_observer( string $type, string $action, ?string $identifier, ?string &$install_package_error ): Closure {
+	/** @param ?WP_Error $install_package_error */
+	private function install_result_observer( string $type, string $action, ?string $identifier, ?WP_Error &$install_package_error ): Closure {
 		return static function ( mixed $install_result, mixed $extra = null ) use ( $type, $action, $identifier, &$install_package_error ): mixed {
 			if ( $install_result instanceof WP_Error && is_array( $extra ) && self::matches_operation( $extra, $type, $action, $identifier ) ) {
-				$install_package_error = (string) $install_result->get_error_code();
+				$install_package_error = $install_result;
 			}
 			return $install_result;
 		};
@@ -797,7 +721,7 @@ class WordPressCorePackageExecutor {
 	 *
 	 * @return bool True when no restore was needed or the synchronous restore succeeded.
 	 */
-	private function finalize_temp_backup( ?\WP_Upgrader $upgrader, bool $source_admitted, ?string $install_package_error ): bool {
+	private function finalize_temp_backup( ?\WP_Upgrader $upgrader, bool $source_admitted, ?WP_Error $install_package_error ): bool {
 		if ( null === $upgrader ) {
 			return true;
 		}
@@ -805,8 +729,9 @@ class WordPressCorePackageExecutor {
 		$delete_scheduled  = false !== has_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ) );
 		remove_action( 'shutdown', array( $upgrader, 'restore_temp_backup' ), 10 );
 		remove_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ), 100 );
+		$error_code          = null === $install_package_error ? null : (string) $install_package_error->get_error_code();
 		$backup_move_skipped = ! $source_admitted
-			|| in_array( $install_package_error, array( 'fs_no_content_dir', 'fs_temp_backup_mkdir', 'fs_temp_backup_move' ), true );
+			|| in_array( $error_code, array( 'fs_no_content_dir', 'fs_temp_backup_mkdir', 'fs_temp_backup_move' ), true );
 		if ( $backup_move_skipped ) {
 			return true;
 		}
@@ -874,6 +799,9 @@ class WordPressCorePackageExecutor {
 			return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_RESTORED );
 		}
 		if ( $result instanceof WP_Error ) {
+			if ( self::SOURCE_ERROR === $result->get_error_code() && 'filesystem_unsupported' === $result->get_error_data() ) {
+				return CorePackageExecutionResult::failed( FailureReason::FILESYSTEM_UNSUPPORTED );
+			}
 			return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED, $this->error_detail( $result ) );
 		}
 		return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN );

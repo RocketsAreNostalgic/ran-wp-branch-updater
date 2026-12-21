@@ -22,7 +22,7 @@ Branches are for development. A branch can change at any time, and it isn't a te
 
 - PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions.
 - WordPress 6.5 or newer loaded, along with Composer's autoloader.
-- A single-site WordPress that allows file changes. Multisite is not supported at this time.
+- A single-site WordPress that allows file changes and uses the `direct` filesystem method. Multisite (planned) and FTP/SSH filesystem transports aren't supported.
 
 **Check permissions yourself.** `deploy_plugin()` and `deploy_theme()` don't check who is calling them. If a web request can reach your code, check the user's capability and a nonce first. Otherwise, anyone could replace code on the site.
 
@@ -164,7 +164,7 @@ A folder you pass has to belong to the system user that runs the script. If the 
 | `detail` | A short piece of text, such as a version number, or `null`. Escape it before you show it. |
 | `cleanup_failed` | `true` if the temporary ZIP, or the folder made for it, couldn't be deleted. |
 
-[Failure reasons](failure-reasons.md) explains every outcome and reason. Two you may meet first are both `policy_blocked`: with `baseline_unreadable`, the package you're updating isn't installed. With no reason, the site doesn't allow file changes, or it's a multisite.
+[Failure reasons](failure-reasons.md) explains every outcome and reason. Three you may meet first are `policy_blocked` with `baseline_unreadable` (the package you're updating isn't installed), `policy_blocked` with no reason (the site doesn't allow file changes, or it's a multisite), and `preflight_failed` with `filesystem_unsupported` (the site doesn't use the `direct` filesystem method).
 
 Two kinds of error are thrown instead:
 

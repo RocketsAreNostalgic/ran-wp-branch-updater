@@ -19,7 +19,7 @@ Checks that run before files can change may also return a custom outcome string 
 | `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` wasn't enabled with a `selected_commit`. |
 | `policy_blocked` | A new install's package or folder is already there, the target or a parent folder is a version-control checkout (unless `allow_parent_vcs_checkout` is enabled for parent folders), the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `deploy_plugin()` and `deploy_theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs, or a plugin install folder that already holds multiple plugin files. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
-| `preflight_failed` | The ZIP wasn't ready for WordPress, such as when a child theme's parent isn't installed. |
+| `preflight_failed` | The ZIP or site wasn't ready for WordPress, such as when the site doesn't use the `direct` filesystem method or a child theme's parent isn't installed. |
 | `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
 | `lock_unavailable` | The runner couldn't take WordPress's update lock. |
 | `archive_integrity_failed` | The local ZIP changed on disk before WordPress could use it. |
@@ -102,6 +102,7 @@ Rule names come from updater support's `ArchiveSafety`:
 | --- | --- | --- |
 | `ref_mismatch` | ZIP commit didn't match `selected_commit`. | None |
 | `preflight_maintenance_active` | WordPress's `.maintenance` file was already present. | None |
+| `filesystem_unsupported` | WordPress isn't using the `direct` filesystem method (`FS_METHOD`, `get_filesystem_method()`, or `$wp_filesystem`). | None |
 | `target_is_working_copy` | Target folder directly holds a version-control marker. | None |
 | `parent_vcs_checkout` | An ancestor folder above the target (or WordPress root) holds a version-control marker and `allow_parent_vcs_checkout` wasn't enabled. | None |
 

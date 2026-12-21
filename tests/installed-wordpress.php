@@ -248,9 +248,10 @@ final class InstalledWordPressProof {
 		global $wp_filesystem;
 		WP_Filesystem();
 		$filesystem = $wp_filesystem;
-		if ( ! $filesystem instanceof \WP_Filesystem_Base ) {
-			throw new RuntimeException( 'Installed proof requires the native filesystem.' );
+		if ( ! $filesystem instanceof \WP_Filesystem_Direct ) {
+			throw new RuntimeException( 'Installed proof requires the direct native filesystem.' );
 		}
+		self::check( WordPressCorePackageExecutor::is_direct_filesystem_available( true ), 'Installed site with WP_Filesystem_Direct must pass direct filesystem check.' );
 		$remote = get_temp_dir() . 'ran-branch-source-' . wp_generate_uuid4();
 		$source = $remote . '/repository';
 		self::check( wp_mkdir_p( $source ), 'Source boundary fixture must exist.' );
@@ -259,7 +260,8 @@ final class InstalledWordPressProof {
 		try {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Inject invalid native filesystem only for this boundary proof.
 			$wp_filesystem = new \stdClass();
-			$result        = $filter(
+			self::check( ! WordPressCorePackageExecutor::is_direct_filesystem_available( true ), 'Non-direct filesystem object must fail direct filesystem check.' );
+			$result = $filter(
 				$source,
 				$remote,
 				new \stdClass(),
@@ -268,7 +270,7 @@ final class InstalledWordPressProof {
 					'action' => 'install',
 				)
 			);
-			self::check( $result instanceof WP_Error && 'ran_branch_deployment_invalid_package_source' === $result->get_error_code(), 'Invalid filesystem object must return the package-source failure.' );
+			self::check( $result instanceof WP_Error && 'ran_branch_deployment_invalid_package_source' === $result->get_error_code() && 'filesystem_unsupported' === $result->get_error_data(), 'Invalid filesystem object must return the filesystem_unsupported package-source failure.' );
 			self::check( is_dir( $source ) && ! file_exists( $remote . '/target' ), 'Invalid filesystem must not move package bytes.' );
 		} finally {
 			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore native filesystem.

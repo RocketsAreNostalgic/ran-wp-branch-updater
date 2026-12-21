@@ -42,6 +42,7 @@ enum FailureReason: string {
 	case PACKAGE_TYPE_MISMATCH   = 'package_type_mismatch';
 	// Preflight.
 	case PREFLIGHT_MAINTENANCE_ACTIVE = 'preflight_maintenance_active';
+	case FILESYSTEM_UNSUPPORTED       = 'filesystem_unsupported';
 	// Target policy.
 	case TARGET_IS_WORKING_COPY = 'target_is_working_copy';
 	case PARENT_VCS_CHECKOUT    = 'parent_vcs_checkout';
