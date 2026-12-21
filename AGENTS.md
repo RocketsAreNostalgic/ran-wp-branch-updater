@@ -27,15 +27,16 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
 
 ## RAN quality profile
 
-This repository uses the RAN `php-library` quality profile. PHP coding and compatibility ancestry comes from `ran/coding-standards` through `RANWordPressLibrary`; the tracked Composer lock binds the published v1.0.0 release
-under the `^1.0` development constraint. The additional `RANOwnedMethods`
+This repository uses the RAN `php-library` quality profile. PHP coding and compatibility ancestry comes from `rocketsarenostalgic/coding-standards` through `RANWordPressLibrary`; the tracked Composer lock binds the published v2.0.0 release
+under the `^2.0` development constraint. The additional `RANOwnedMethods`
 check covers every shipped declaration, including inherited classes, with no
 remaining owned-method migration deferrals. Variable naming covers all shipped
 source. Precise `ZipArchive::$numFiles` exceptions preserve
 that external API. `composer test:naming` proves method, property, parameter,
 variable and standards enforcement.
-Yoda conditions, unused parameters, useless overrides, reserved parameter names
-and exception-output checks are enforced. Keep justified callback, promoted-property
+Yoda conditions, unused parameters, useless overrides, and reserved parameter names
+are enforced; shared `RANWordPress` excludes `WordPress.Security.EscapeOutput.ExceptionNotEscaped`
+so throwable payloads are escaped at rendering boundaries. Keep justified callback, promoted-property
 and diagnostic exceptions restricted to their annotated lines.
 
 Keep the package's actual contract local: PHP `^8.3`, the `RAN\WPBranchUpdater\V1` namespace, source paths, updater-specific tests, and justified runtime/security exceptions. Do not add a WordPress-version floor unless this package explicitly claims one, and do not copy shared rules back into local configuration.
