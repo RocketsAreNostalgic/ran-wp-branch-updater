@@ -72,7 +72,7 @@ You can reuse the same `BranchDeploymentRunner` across deployments; each call to
 | `expected_identifier` | `null` | Exact plugin `folder/file.php` or theme folder (same rules as above); installs only. |
 | `selected_commit` | `null` | Lowercase 40- or 64-character hex commit SHA for pinning or rollback. |
 | `allow_downgrade` | `false` | Allows an older version only when `selected_commit` is also set. |
-| `allow_parent_vcs_checkout` | `false` | Allows deploying when an ancestor folder above the target (or WordPress root) holds `.git`, `.svn`, `.hg`, or `.bzr`. Direct target markers are still refused unconditionally. |
+| `allow_parent_vcs_checkout` | `false` | Allows a deployment when a folder above the target, or WordPress's own folder, holds `.git`, `.svn`, `.hg`, or `.bzr`. A marker inside the target folder always stops it. |
 
 ## Going back to one exact commit
 
@@ -84,7 +84,7 @@ The runner skips the downgrade check and requires the ZIP's `resolved_ref` to ma
 
 The runner always stops with `policy_blocked` (`target_is_working_copy`) if the target folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, symlink, or broken link). There is no override.
 
-If an ancestor folder above the target (or WordPress's root folder) contains one of those markers, the runner also stops by default with `policy_blocked` (`parent_vcs_checkout`). Sites intentionally managed under a parent repository can opt in by setting `allow_parent_vcs_checkout: true` on `BranchTarget` (or `BranchDeploymentOptions`), which also tells WordPress's automatic updater to allow updates inside that parent checkout for this run. Composer files don't trigger either check.
+If an ancestor folder above the target (or WordPress's root folder) contains one of those markers, the runner also stops by default with `policy_blocked` (`parent_vcs_checkout`). Sites intentionally managed under a parent repository can opt in by setting `allow_parent_vcs_checkout: true` on `BranchTarget` (or `BranchDeploymentOptions`), which also tells WordPress's automatic updater to allow updates inside that parent checkout for this run. The deployment then changes files inside that checkout, so Git may show them as uncommitted changes, and a later checkout or reset there can undo the deployment. Composer files don't trigger either check.
 
 ## Classes Booster uses by themselves
 

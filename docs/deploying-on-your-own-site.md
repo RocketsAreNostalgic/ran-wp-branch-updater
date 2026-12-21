@@ -22,7 +22,7 @@ Branches are for development. A branch can change at any time, and it isn't a te
 
 - PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions.
 - WordPress 6.5 or newer loaded, along with Composer's autoloader.
-- A single-site WordPress that allows file changes and uses the `direct` filesystem method. Multisite (planned) and FTP/SSH filesystem transports aren't supported.
+- A single-site WordPress that allows file changes and uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
 **Check permissions yourself.** `deploy_plugin()` and `deploy_theme()` don't check who is calling them. If a web request can reach your code, check the user's capability and a nonce first. Otherwise, anyone could replace code on the site.
 
@@ -126,7 +126,7 @@ The first three arguments are required. Optional settings live in `BranchDeploym
 
 ### `BranchDeploymentOptions` fields
 
-Construct `BranchDeploymentOptions` with named arguments; it validates every field immediately and throws `InvalidArgumentException` if a value is invalid.
+Create it with named arguments. An invalid value throws `InvalidArgumentException`, either here or when you call `deploy_plugin()` or `deploy_theme()`.
 
 | Field | Default | What it does |
 | --- | --- | --- |
@@ -138,7 +138,7 @@ Construct `BranchDeploymentOptions` with named arguments; it validates every fie
 | `allow_downgrade` | `false` | Allows an older version. Also needs `selected_commit`. It replaces files only, and doesn't undo database changes. |
 | `maximum_artifact_bytes` | 50 MiB | The largest ZIP to accept. Its unpacked files can total up to four times this. |
 | `lock` | WordPress's update lock | Your own `WordPressUpdaterLock`, if you've extended it. |
-| `allow_parent_vcs_checkout` | `false` | Allows deploying when an ancestor folder (or WordPress root) holds `.git`, `.svn`, `.hg`, or `.bzr`. Direct markers inside the target folder are still refused unconditionally. |
+| `allow_parent_vcs_checkout` | `false` | Allows a deployment when a folder above the target, or WordPress's own folder, holds `.git`, `.svn`, `.hg`, or `.bzr`. A marker inside the target folder always stops it. |
 
 ### Naming the plugin or theme
 
@@ -175,7 +175,7 @@ Two kinds of error are thrown instead:
 
 If `BranchFailure` is thrown, or the outcome is one where [files may have changed](failure-reasons.md#files-may-have-changed), **don't try again automatically**.
 
-During an update, WordPress moves the old files to `wp-content/upgrade-temp-backup/`. On failure, this package runs WordPress's temporary-backup restore or cleanup synchronously before releasing the update lock instead of waiting for PHP shutdown. Even so, inspect the site before retrying or repairing anything:
+During an update, WordPress moves the old files to `wp-content/upgrade-temp-backup/`. On failure, this package runs WordPress's temporary-backup restore or cleanup synchronously before releasing the update lock instead of waiting for PHP shutdown. If another plugin throws an error just after an update succeeds, the old version is put back, and the result is still uncertain. Even so, inspect the site before retrying or repairing anything:
 
 1. **The site loads.** If it's stuck in maintenance mode, look for a `.maintenance` file in WordPress's root folder.
 2. **The plugin or theme is complete.** Check its files, its version, and whether it's active. If files are missing or restoration failed, look in `wp-content/upgrade-temp-backup/` for the old ones.

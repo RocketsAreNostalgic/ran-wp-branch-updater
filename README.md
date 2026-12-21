@@ -21,7 +21,7 @@
 
 ## How Booster uses it
 
-Booster includes this package through Composer, at an exact version. It needs PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions, and a single-site WordPress 6.5 or newer using the `direct` filesystem method. Multisite (planned) and FTP/SSH filesystem transports aren't supported.
+Booster includes this package through Composer, at an exact version. It needs PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions, and a single-site WordPress 6.5 or newer that uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
 For each deployment, Booster passes a `BranchTarget` and a `BranchHost` to `BranchDeploymentRunner::run()`. Booster provides the parts that know about the site: where to get the ZIP, what's installed now, and where to record the attempt. This package provides the installer, `WordPressCorePackageExecutor`, and the lock, `WordPressUpdaterLock`, which Booster extends to record who holds it.
 
@@ -42,7 +42,7 @@ $result = $runner->deploy_plugin( 'example-plugin/example-plugin.php', $commit, 
 
 - **New installs stay inactive.** The package never activates a plugin or theme, so an administrator can look at new code before it runs.
 - **Don't retry automatically when the result is uncertain.** If a deployment throws an error, or ends with a code such as `interrupted` or `restoration_uncertain`, files may already have changed. Trying again could hide the damage.
-- **Protect Git checkouts.** If the target folder itself contains `.git`, `.svn`, `.hg`, or `.bzr`, the deployment always stops so it can't wipe out local work. Checkouts in parent folders also stop by default unless opted in. See [Protecting version-controlled checkouts](docs/what-booster-supplies.md#protecting-version-controlled-checkouts).
+- **Protect Git checkouts.** If the target folder itself contains `.git`, `.svn`, `.hg`, or `.bzr`, the deployment always stops so it can't wipe out local work. A checkout in a parent folder stops it too, unless you allow it. See [Protecting version-controlled checkouts](docs/what-booster-supplies.md#protecting-version-controlled-checkouts).
 - **Keep ZIPs and attempt records private.** Store them where the web server can't serve them, so nobody can read private code or records.
 
 ## Where next

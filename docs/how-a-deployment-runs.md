@@ -16,7 +16,7 @@ Several checks run before the lock and again after taking it, because the site o
 
 The steps below are the ones Booster uses, through `run()`. [`deploy_plugin()` and `deploy_theme()`](deploying-on-your-own-site.md) follow the same order, with four differences:
 
-- **Steps 1 and 14** refuse multisite, any site where WordPress doesn't allow file changes, and any site not using the `direct` filesystem method. They don't check the user's capabilities.
+- **Steps 1 and 14** refuse multisite, any site where WordPress doesn't allow file changes, and any site not using the `direct` filesystem method. A site without the `direct` method stops at step 1 with `preflight_failed` (`filesystem_unsupported`), not `policy_blocked`. They don't check the user's capabilities.
 - **Steps 2 and 10** read the installed package from WordPress. Updates stop with `policy_blocked` (`baseline_unreadable`) if the package isn't installed; plugin installs stop with `policy_blocked` (`multiple_plugins`) if the target folder already holds more than one plugin file.
 - **Steps 7, 8, and 16** do nothing, and neither does adopting an install in step 19. No attempt is recorded, and the Git host isn't asked.
 - **Step 21** returns the outcome, reason, detail, and cleanup result in an array, instead of passing them to Booster.
@@ -63,7 +63,7 @@ If deleting the temporary ZIP fails in step 21, the runner passes `cleanup_faile
 
 ## How the lock works
 
-The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Single-site WordPress with the `direct` filesystem method is required; multisite (planned) and FTP/SSH filesystem transports aren't supported.
+The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. It needs a single-site WordPress that uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
 A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
 
