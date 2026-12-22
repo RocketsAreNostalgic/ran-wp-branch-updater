@@ -393,20 +393,38 @@ $override = new class( $database ) extends WordPressUpdaterLock {
 		return parent::release( $token );
 	}
 };
-// Tokens use the real clock, so model one acquired here more than an hour ago.
-( new ReflectionProperty( WordPressUpdaterLock::class, 'acquired_scopes' ) )->setValue(
-	$override,
-	array(
-		$stale => array(
-			'table'   => 'wp_5_options',
-			'site_id' => 5,
-		),
-	)
-);
+// Tokens use the real clock, so model one acquired on site 5 more than an hour ago.
+$hold_stale = static function ( WordPressUpdaterLock $holder ) use ( $stale ): void {
+	( new ReflectionProperty( WordPressUpdaterLock::class, 'acquired_scopes' ) )->setValue(
+		$holder,
+		array(
+			$stale => array(
+				'table'   => 'wp_5_options',
+				'site_id' => 5,
+			),
+		)
+	);
+};
+$hold_stale( $override );
 $failure = $fails( static fn () => $override->acquire() );
 $assert( null !== $failure && $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason, 'a failed takeover stays visible as LOCK_STORAGE' );
 $switch( $database );
 $assert( $override->release( $stale ) && $foreign === $database->rows, 'a release retried after a failed takeover targets the acquired row' );
+
+// If the main site changed and holds a copy of that token, takeover replaces only the copy it read.
+$database                       = $setup();
+$database->rows['wp_5_options'] = $stale;
+$database->rows['wp_7_options'] = $stale;
+// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
+$wpdb = $database;
+$lock = new WordPressUpdaterLock();
+$hold_stale( $lock );
+$switch( $database );
+$token = $lock->acquire();
+$assert( $token === $database->rows['wp_7_options'] && $stale === $database->rows['wp_5_options'], 'takeover replaces the row it read, not the one first acquired' );
+$assert( $cached( 7 ) === array_values( array_unique( RAN_WP_Branch_Updater_LockScopeState::$deleted ) ), 'takeover clears only the cache of the row it read' );
+// Only the first table still holds that token, so a true result means its row was the one removed.
+$assert( $lock->release( $stale ), 'the first token still releases its own row' );
 
 // A token whose row was removed elsewhere no longer decides which owner is reported.
 $database = $setup();

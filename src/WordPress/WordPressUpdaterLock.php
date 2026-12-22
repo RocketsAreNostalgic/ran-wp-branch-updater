@@ -100,15 +100,13 @@ class WordPressUpdaterLock {
 				continue;
 			}
 			$stored = $this->assert_reclaimable_token( $row->option_value ?? null );
-			// release() may be overridden, so tie the expired token to the table it was read from.
-			$acquired_here                      = isset( $this->acquired_scopes[ $stored ] );
-			$this->acquired_scopes[ $stored ] ??= $scope;
+			// release() may be overridden, so tie the expired token to the table it was read from for this call only.
+			$acquired_scopes                  = $this->acquired_scopes;
+			$this->acquired_scopes[ $stored ] = $scope;
 			try {
 				$released = $this->release( $stored );
 			} finally {
-				if ( ! $acquired_here ) {
-					unset( $this->acquired_scopes[ $stored ] );
-				}
+				$this->acquired_scopes = $acquired_scopes;
 			}
 			if ( ! $released ) {
 				$stale_failure = FailureReason::LOCK_STALE_RELEASE_FAIL;
