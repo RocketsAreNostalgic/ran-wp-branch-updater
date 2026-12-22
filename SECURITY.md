@@ -9,6 +9,7 @@ reporting form:
 
 If that form is unavailable, email
 [security@rocketsarenostalgic.com](mailto:security@rocketsarenostalgic.com).
+Never report a vulnerability in a public issue.
 Do not include vulnerability details, credentials, tokens, private repository
 or site information, ZIPs, temporary paths, or log extracts in a public issue.
 
