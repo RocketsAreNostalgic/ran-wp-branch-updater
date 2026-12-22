@@ -20,6 +20,7 @@ final class RAN_WP_Branch_Updater_LockScopeState {
 	/** @var list<string> Cache deletions as "blog:key". */
 	public static array $deleted              = array();
 	public static ?Throwable $cache_failure   = null;
+	public static ?Throwable $switch_failure  = null;
 	public static ?Throwable $network_failure = null;
 
 	/** @param array<int, int> $main_sites */
@@ -28,6 +29,7 @@ final class RAN_WP_Branch_Updater_LockScopeState {
 		self::$main_network    = 1;
 		self::$main_sites      = $main_sites;
 		self::$cache_failure   = null;
+		self::$switch_failure  = null;
 		self::$network_failure = null;
 		self::enter( $blog_id );
 	}
@@ -37,6 +39,19 @@ final class RAN_WP_Branch_Updater_LockScopeState {
 		self::$blog_id       = $blog_id;
 		self::$cache_blog_id = $blog_id;
 		self::$deleted       = array();
+	}
+}
+
+/** Object cache that supports WordPress's cache-only site switch. */
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test-only object cache double.
+final class RAN_WP_Branch_Updater_LockScopeCache {
+	public function switch_to_blog( int $blog_id ): void {
+		RAN_WP_Branch_Updater_LockScopeState::$cache_blog_id = $blog_id;
+		$failure = RAN_WP_Branch_Updater_LockScopeState::$switch_failure;
+		if ( null !== $failure ) {
+			RAN_WP_Branch_Updater_LockScopeState::$switch_failure = null;
+			throw $failure;
+		}
 	}
 }
 
@@ -179,22 +194,33 @@ $token                            = $lock->acquire();
 $assert( $token !== $stale && $lock->release( $token ), 'single-site reclaims an expired row' );
 $assert( array( 'custom_options' ) === array_values( array_unique( $database->tables ) ), 'single-site touches only $wpdb->options' );
 
-// A cache drop-in without wp_cache_switch_to_blog() still has the main-site cache cleared, through a full site switch.
+// An object cache without a site switch still has the main-site cache cleared, through a full site switch.
 RAN_WP_Branch_Updater_LockScopeState::reset( true, 2, array( 1 => 5 ) );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
-$wpdb  = new RAN_WP_Branch_Updater_LockScopePrefixDatabase();
-$token = $lock->acquire();
-$assert( $cached( 5 ) === RAN_WP_Branch_Updater_LockScopeState::$deleted, 'the site-switch fallback clears the main-site cache' );
-$assert( 2 === RAN_WP_Branch_Updater_LockScopeState::$blog_id && 2 === RAN_WP_Branch_Updater_LockScopeState::$cache_blog_id, 'the site-switch fallback restores site 2' );
-$assert( $lock->release( $token ), 'the site-switch fallback releases' );
-
-// Every later case uses WordPress's cache-only switch.
-if ( ! function_exists( 'wp_cache_switch_to_blog' ) ) {
-	// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function stub.
-	function wp_cache_switch_to_blog( int $blog_id ): void {
-		RAN_WP_Branch_Updater_LockScopeState::$cache_blog_id = $blog_id;
+$wpdb = new RAN_WP_Branch_Updater_LockScopePrefixDatabase();
+foreach ( array( 'missing function', 'WordPress 7.0 compatibility function' ) as $label ) {
+	RAN_WP_Branch_Updater_LockScopeState::enter( 2 );
+	$token = $lock->acquire();
+	$assert( $cached( 5 ) === RAN_WP_Branch_Updater_LockScopeState::$deleted, 'the site-switch fallback clears the main-site cache: ' . $label );
+	$assert( 2 === RAN_WP_Branch_Updater_LockScopeState::$blog_id && 2 === RAN_WP_Branch_Updater_LockScopeState::$cache_blog_id, 'the site-switch fallback restores site 2: ' . $label );
+	$assert( $lock->release( $token ), 'the site-switch fallback releases: ' . $label );
+	if ( ! function_exists( 'wp_cache_switch_to_blog' ) ) {
+		// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Models WordPress 7.0's cache-compat.php.
+		function wp_cache_switch_to_blog( int $blog_id ): void {
+			global $wp_object_cache;
+			if ( is_object( $wp_object_cache ) && method_exists( $wp_object_cache, 'switch_to_blog' ) ) {
+				$wp_object_cache->switch_to_blog( $blog_id );
+				return;
+			}
+			// WordPress rebuilds the cache for the current site, whatever site was asked for.
+			RAN_WP_Branch_Updater_LockScopeState::$cache_blog_id = RAN_WP_Branch_Updater_LockScopeState::$blog_id;
+		}
 	}
 }
+
+// Every later case uses an object cache with the cache-only switch.
+// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress's object cache global.
+$wp_object_cache = new RAN_WP_Branch_Updater_LockScopeCache();
 
 // 2. Every site shares the main network's main-site row, whatever that site's ID and whichever network is current.
 foreach ( array(
@@ -319,18 +345,49 @@ $assert( null !== $failure && $failure->ambiguous && FailureReason::LOCK_STORAGE
 $assert( $token === $database->rows['wp_5_options'] && $foreign === $others( $database ), 'a failed release leaves every row in place' );
 $assert( $lock->release( $token ) && $foreign === $database->rows, 'a retried release still targets the acquired row' );
 
-// The cache scope is restored even when invalidation throws.
+// A cache failure is an ambiguous LOCK_STORAGE failure, with the cache scope restored.
+foreach ( array( 'cache_failure', 'switch_failure' ) as $property ) {
+	$database = $setup();
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
+	$wpdb  = $database;
+	$cause = new RuntimeException( 'Fixture cache failure.' );
+	$token = $lock->acquire();
+
+	RAN_WP_Branch_Updater_LockScopeState::$$property = $cause;
+	$failure = $fails( static fn () => $lock->release( $token ) );
+	$assert( null !== $failure && $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason && $cause === $failure->getPrevious(), 'release reports a cache failure: ' . $property );
+	$assert( 2 === RAN_WP_Branch_Updater_LockScopeState::$cache_blog_id && $foreign === $database->rows, 'release restores the cache scope: ' . $property );
+
+	RAN_WP_Branch_Updater_LockScopeState::$$property = $cause;
+	$failure = $fails( static fn () => $lock->acquire() );
+	$assert( null !== $failure && $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason, 'acquire reports a cache failure: ' . $property );
+	$assert( 2 === RAN_WP_Branch_Updater_LockScopeState::$cache_blog_id, 'acquire restores the cache scope: ' . $property );
+}
+
+// A stale takeover deletes only from the table it read, even if an overridden release() changes the main site.
+$database                       = $setup();
+$database->rows['wp_5_options'] = $stale;
+$database->rows['wp_7_options'] = $stale;
+// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
+$wpdb     = $database;
+$override = new class() extends WordPressUpdaterLock {
+	public function release( string $token ): bool {
+		RAN_WP_Branch_Updater_LockScopeState::$main_network = 2;
+		return parent::release( $token );
+	}
+};
+$token    = $override->acquire();
+$assert( $token === $database->rows['wp_5_options'] && $stale === $database->rows['wp_7_options'], 'a stale takeover stays in the table it read' );
+
+// A token whose row was removed elsewhere no longer decides which owner is reported.
 $database = $setup();
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
-$wpdb  = $database;
-$token = $lock->acquire();
-RAN_WP_Branch_Updater_LockScopeState::$cache_failure = new RuntimeException( 'Fixture cache failure.' );
-try {
-	$lock->release( $token );
-	$assert( false, 'a cache failure must escape' );
-} catch ( RuntimeException $failure ) {
-	$assert( RAN_WP_Branch_Updater_LockScopeState::$cache_failure === $failure && 2 === RAN_WP_Branch_Updater_LockScopeState::$cache_blog_id, 'a cache failure escapes with the cache scope restored' );
-}
+$wpdb = $database;
+$lock = new WordPressUpdaterLock();
+$lock->acquire();
+unset( $database->rows['wp_5_options'] );
+$switch( $database );
+$assert( $foreign['wp_7_options'] === $lock->current_token(), 'an abandoned token does not hide the current owner' );
 
 // 4. An unresolved main site or unsafe prefix fails closed before any table is touched.
 $no_database = null;

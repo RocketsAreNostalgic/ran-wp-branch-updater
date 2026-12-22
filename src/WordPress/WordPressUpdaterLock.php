@@ -100,7 +100,14 @@ class WordPressUpdaterLock {
 				continue;
 			}
 			$stored = $this->assert_reclaimable_token( $row->option_value ?? null );
-			if ( ! $this->release( $stored ) ) {
+			// release() may be overridden, so tie the expired token to the table it was read from.
+			$this->acquired_scopes[ $stored ] = $scope;
+			try {
+				$released = $this->release( $stored );
+			} finally {
+				unset( $this->acquired_scopes[ $stored ] );
+			}
+			if ( ! $released ) {
 				$stale_failure = FailureReason::LOCK_STALE_RELEASE_FAIL;
 				continue;
 			}
@@ -158,13 +165,20 @@ class WordPressUpdaterLock {
 	/**
 	 * Read the raw stored auto_updater.lock option_value directly from $wpdb, or null when absent.
 	 *
-	 * While this instance holds a token, the read stays in that token's scope.
+	 * While this instance's latest token still owns its row, the read stays in that token's scope.
 	 *
 	 * @throws BranchFailure When reading lock storage fails (LOCK_STORAGE, ambiguous).
 	 */
 	protected function read_lock_value(): ?string {
-		$held   = array_key_last( $this->acquired_scopes );
-		$row    = $this->read_row( null === $held ? $this->canonical_scope() : $this->acquired_scopes[ $held ] );
+		$held  = (string) array_key_last( $this->acquired_scopes );
+		$scope = $this->acquired_scopes[ $held ] ?? null;
+		if ( null !== $scope ) {
+			$stored = $this->read_row( $scope )->option_value ?? null;
+			if ( $held === $stored ) {
+				return $held;
+			}
+		}
+		$row    = $this->read_row( $this->canonical_scope() );
 		$stored = $row->option_value ?? null;
 		return is_string( $stored ) ? $stored : null;
 	}
@@ -244,31 +258,27 @@ class WordPressUpdaterLock {
 		}
 		$this->assert_database();
 		if ( 1 === $result && function_exists( 'wp_cache_delete' ) ) {
-			self::clear_option_cache( $site_id );
+			$this->run_database_query( static fn () => self::clear_option_cache( $site_id ) );
 		}
 		return 1 === $result;
 	}
 
 	/** Drop cached lock state in the site that owns the row, then restore the current site's cache. */
 	private static function clear_option_cache( ?int $site_id ): void {
-		$restore = null;
-		if ( null !== $site_id && get_current_blog_id() !== $site_id ) {
-			if ( function_exists( 'wp_cache_switch_to_blog' ) ) {
-				$current = get_current_blog_id();
-				wp_cache_switch_to_blog( $site_id );
-				$restore = static fn () => wp_cache_switch_to_blog( $current );
-			} else {
-				// A cache drop-in may lack the cache-only switch.
-				switch_to_blog( $site_id );
-				$restore = static fn () => restore_current_blog();
-			}
-		}
+		global $wp_object_cache;
+		$current  = null === $site_id ? 0 : get_current_blog_id();
+		$switched = null !== $site_id && $current !== $site_id;
+		// Without a cache switch method, WordPress rebuilds the cache for the current site, so that site must change too.
+		$cache_only = function_exists( 'wp_cache_switch_to_blog' ) && is_object( $wp_object_cache ) && method_exists( $wp_object_cache, 'switch_to_blog' );
 		try {
+			if ( $switched ) {
+				$cache_only ? wp_cache_switch_to_blog( $site_id ) : switch_to_blog( $site_id );
+			}
 			wp_cache_delete( self::NAME, 'options' );
 			wp_cache_delete( 'notoptions', 'options' );
 		} finally {
-			if ( null !== $restore ) {
-				$restore();
+			if ( $switched ) {
+				$cache_only ? wp_cache_switch_to_blog( $current ) : restore_current_blog();
 			}
 		}
 	}
