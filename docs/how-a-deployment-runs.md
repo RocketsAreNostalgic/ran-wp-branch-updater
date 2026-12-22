@@ -67,6 +67,8 @@ The update lock (`WordPressUpdaterLock`) makes sure only one package change runs
 
 A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
 
+The lock row lives in the site's own options table. On a multisite, every site would share the row on the main site of the main network, which is where WordPress takes the same lock, so two sites can't change shared files at once. This only keeps the lock correct: deployments still refuse multisite.
+
 Subclasses, such as Booster's own lock wrapper, can inspect stored locks with `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`.
 
 WordPress Core's own `WP_Upgrader::create_lock()` deletes expired rows by option name, not value. A racing Core update that saw the expired row first can still delete a lock the branch updater just took. Always call `release()` in `finally`, or use `run()`, `deploy_plugin()`, or `deploy_theme()`.
