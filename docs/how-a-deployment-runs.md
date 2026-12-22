@@ -63,9 +63,11 @@ If deleting the temporary ZIP fails in step 21, the runner passes `cleanup_faile
 
 ## How the lock works
 
-The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. It needs a single-site WordPress that uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
+The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Deployments need a single-site WordPress that uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
-A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
+A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database, cache, and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
+
+The lock row lives in the site's own options table. On a multisite, the lock uses one row for every site: the one on the main network's main site, where WordPress takes the same lock. That alone doesn't make multisite supported, and deployments still refuse it.
 
 Subclasses, such as Booster's own lock wrapper, can inspect stored locks with `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`.
 

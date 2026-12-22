@@ -43,7 +43,7 @@ Never retry these outcomes automatically; inspect the site first.
 
 | Exception | When it's thrown | Files may have changed? |
 | --- | --- | --- |
-| `BranchFailure` (`$ambiguous` is `true`) | A lock database or release error (`lock_storage`, `lock_release`) or failed state save (`durability_uncertain`) left the run uncertain. Sets `$cleanup_failed` to `true` if ZIP cleanup also failed. | Maybe |
+| `BranchFailure` (`$ambiguous` is `true`) | A lock database, cache, or release error (`lock_storage`, `lock_release`) or failed state save (`durability_uncertain`) left the run uncertain. Sets `$cleanup_failed` to `true` if ZIP cleanup also failed. | Maybe |
 | Any other `Throwable` | `BranchHost::finish()` threw while saving the final outcome (`run()` only). | Maybe |
 
 `BranchTarget`, `BranchDeploymentOptions`, `PreparedArchive::download_and_validate()`, `BranchDeploymentRunner::deploy_plugin()`, and `BranchDeploymentRunner::deploy_theme()` throw `InvalidArgumentException` for invalid arguments — such as a bad slug or path, an empty commit, an unknown operation, `expected_identifier` on an update, `allow_downgrade: true` without `selected_commit`, an invalid staging directory, or an out-of-range size limit.
@@ -114,7 +114,7 @@ Rule names come from updater support's `ArchiveSafety`:
 | `lock_token_invalid` | Stored lock value is missing or malformed. | None |
 | `lock_stale_release_failed` | An expired lock couldn't be removed. | None |
 | `lock_stale_reinsert_failed` | An expired lock was removed, but the new one couldn't be saved. | None |
-| `lock_storage` | Reading or writing the lock row failed. | None |
+| `lock_storage` | The lock row couldn't be found, read, or changed, or its cached copy couldn't be cleared. | None |
 | `lock_release` | The lock couldn't be released afterward. | None |
 
 ### WordPress
