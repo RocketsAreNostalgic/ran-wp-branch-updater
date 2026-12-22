@@ -379,6 +379,35 @@ $override = new class() extends WordPressUpdaterLock {
 $token    = $override->acquire();
 $assert( $token === $database->rows['wp_5_options'] && $stale === $database->rows['wp_7_options'], 'a stale takeover stays in the table it read' );
 
+// If taking over this instance's own expired token fails, a retried release still targets the acquired row.
+$database                       = $setup();
+$database->rows['wp_5_options'] = $stale;
+// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
+$wpdb     = $database;
+$override = new class( $database ) extends WordPressUpdaterLock {
+	public function __construct( private RAN_WP_Branch_Updater_LockScopeDatabase $database ) {}
+	public function release( string $token ): bool {
+		if ( 1 === RAN_WP_Branch_Updater_LockScopeState::$main_network ) {
+			$this->database->failing_table = 'wp_5_options';
+		}
+		return parent::release( $token );
+	}
+};
+// Tokens use the real clock, so model one acquired here more than an hour ago.
+( new ReflectionProperty( WordPressUpdaterLock::class, 'acquired_scopes' ) )->setValue(
+	$override,
+	array(
+		$stale => array(
+			'table'   => 'wp_5_options',
+			'site_id' => 5,
+		),
+	)
+);
+$failure = $fails( static fn () => $override->acquire() );
+$assert( null !== $failure && $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason, 'a failed takeover stays visible as LOCK_STORAGE' );
+$switch( $database );
+$assert( $override->release( $stale ) && $foreign === $database->rows, 'a release retried after a failed takeover targets the acquired row' );
+
 // A token whose row was removed elsewhere no longer decides which owner is reported.
 $database = $setup();
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
