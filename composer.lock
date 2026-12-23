@@ -11,7 +11,7 @@
             "version": "v1.0.0-beta.19",
             "source": {
                 "type": "git",
-                "url": "git@github.com:RocketsAreNostalgic/ran-updater-support.git",
+                "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
                 "reference": "9ea546d6f8120f563a5387ab9fb371fb741e941f"
             },
             "dist": {
@@ -754,7 +754,7 @@
             "version": "v2.0.0",
             "source": {
                 "type": "git",
-                "url": "git@github.com:RocketsAreNostalgic/ran-coding-standards.git",
+                "url": "https://github.com/RocketsAreNostalgic/ran-coding-standards.git",
                 "reference": "a13ea2538d22f85bd231c19dc3325849464c55ed"
             },
             "dist": {
