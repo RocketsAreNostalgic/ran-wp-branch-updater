@@ -43,7 +43,7 @@ final class ArchiveValidator {
 			$this->fail( FailureReason::COMPRESSED_TOO_LARGE, 'The archive size is invalid.' );
 		}
 		$zip = new ZipArchive();
-		if ( true !== $zip->open( $path, ZipArchive::RDONLY ) ) {
+		if ( true !== $zip->open( $path, ZipArchive::CHECKCONS | ZipArchive::RDONLY ) ) {
 			$this->fail( FailureReason::ZIP_INVALID, 'The archive is not a readable ZIP file.' );
 		}
 		try {

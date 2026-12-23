@@ -24,6 +24,30 @@ Branches are for development. A branch can change at any time, and it isn't a te
 - WordPress 6.5 or newer loaded, along with Composer's autoloader.
 - A single-site WordPress that allows file changes and uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
+This package isn't on Packagist, so add both GitHub repositories to your site's `composer.json`:
+
+```json
+{
+	"minimum-stability": "beta",
+	"prefer-stable": true,
+	"repositories": [
+		{
+			"type": "vcs",
+			"url": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater.git"
+		},
+		{
+			"type": "vcs",
+			"url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git"
+		}
+	],
+	"require": {
+		"rocketsarenostalgic/wp-branch-updater": "1.0.0-beta.23"
+	}
+}
+```
+
+Replace the version with the newest release in [Releases](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/releases).
+
 **Check permissions yourself.** `deploy_plugin()` and `deploy_theme()` don't check who is calling them. If a web request can reach your code, check the user's capability and a nonce first. Otherwise, anyone could replace code on the site.
 
 ## Updating a plugin

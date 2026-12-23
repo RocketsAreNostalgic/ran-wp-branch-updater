@@ -110,6 +110,10 @@
     "platform": {
       "php": "8.3.0"
     },
+    "preferred-install": {
+      "rocketsarenostalgic/updater-support": "source",
+      "*": "dist"
+    },
     "allow-plugins": {
       "dealerdirect/phpcodesniffer-composer-installer": true
     },

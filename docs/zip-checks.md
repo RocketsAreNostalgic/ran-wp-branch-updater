@@ -12,7 +12,7 @@ These checks run in `ArchiveValidator` when `PreparedArchive::download_and_valid
 
 **The archive itself must:**
 
-- Be a readable, non-empty, unencrypted ZIP that PHP's `ZipArchive` can open.
+- Be a readable, non-empty, unencrypted ZIP that PHP's `ZipArchive` can open with `ZipArchive::CHECKCONS | ZipArchive::RDONLY` (inconsistent local and central-directory headers are refused).
 - Put every file and folder inside one top-level folder.
 - Hold only regular files and folders from Unix, macOS, DOS, or NTFS systems. Symlinks, special files, volume labels, and folders with data are refused.
 - Match each entry's declared decompressed size and CRC-32 checksum when read.
@@ -67,7 +67,7 @@ Headers are read from the first 8 KiB like WordPress's `get_file_data()`. A ZIP 
 `PreparedArchive` saves each downloaded ZIP in a private folder owned by the current process, refuses symbolic links, creates the file exclusively, and sets `0700`/`0600` permissions where supported.
 
 - **During download:** keeps the file open, and checks afterward that the path still leads to the same file and that it isn't empty. It then records its file identity (device, inode, size, permissions, and link count, plus owner and timestamps when inodes aren't available) and SHA-256 hash.
-- **Before WordPress unpacks:** rechecks the file identity before and under the lock, then rechecks both identity and SHA-256 hash when handing the ZIP to WordPress and again right before WordPress unpacks it.
+- **Before WordPress unpacks:** rechecks the file identity before and under the lock, then rechecks both identity and SHA-256 hash when handing the ZIP to WordPress and again right before WordPress unpacks it, where it also re-verifies `ZipArchive::CHECKCONS | ZipArchive::RDONLY` so inconsistent archives fail closed before WordPress can fall back to PclZip.
 - **During `cleanup()`:** verifies the file identity (and SHA-256 hash when inodes aren't available) before deleting the file, so it won't delete a file something else put there.
 
 What these checks can't catch:
