@@ -63,7 +63,7 @@ A failure reason refines an outcome; it never replaces it.
 | `entry_invalid` | An entry has invalid metadata, size, or type info. | Entry-type or size rule name, or none |
 | `path_unsafe` | A path breaks the path rules or can't be normalized. | Path rule name |
 | `path_collision` | Two entries share a path, or a file shares a parent folder's path. | None |
-| `layout_invalid` | The ZIP is empty or has more than one top-level folder. | None |
+| `layout_invalid` | The ZIP is empty, has a loose top-level file, or has more than one top-level folder. | None |
 | `entry_unsupported` | An entry is a symlink, special file, volume label, or unsupported origin. | Entry-type rule name |
 | `entry_encrypted` | An entry in the ZIP is encrypted. | None |
 | `compressed_too_large` | The ZIP exceeds the compressed size limit. | None |
@@ -110,8 +110,8 @@ Rule names come from updater support's `ArchiveSafety`:
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
-| `lock_held` | Another process holds an unexpired lock. | None |
-| `lock_token_invalid` | Stored lock value is missing or malformed. | None |
+| `lock_held` | Another process holds an unexpired lock, or WordPress itself is being updated (`core_updater.lock` is less than 15 minutes old). | None |
+| `lock_token_invalid` | The stored `auto_updater.lock` or `core_updater.lock` value is malformed. | None |
 | `lock_stale_release_failed` | An expired lock couldn't be removed. | None |
 | `lock_stale_reinsert_failed` | An expired lock was removed, but the new one couldn't be saved. | None |
 | `lock_storage` | The lock row couldn't be found, read, or changed, or its cached copy couldn't be cleared. | None |

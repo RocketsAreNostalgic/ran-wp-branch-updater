@@ -31,7 +31,7 @@ This repository uses the RAN `php-library` quality profile. PHP coding and compa
 under the `^2.0` development constraint. The additional `RANOwnedMethods`
 check covers every shipped declaration, including inherited classes, with no
 remaining owned-method migration deferrals. Variable naming covers all shipped
-source. Precise `ZipArchive::$numFiles` exceptions preserve
+source. A precise `ZipArchive::$numFiles` exception preserves
 that external API. `composer test:naming` proves method, property, parameter,
 variable and standards enforcement.
 Yoda conditions, unused parameters, useless overrides, and reserved parameter names

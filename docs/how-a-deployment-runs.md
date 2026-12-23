@@ -38,7 +38,7 @@ The steps below are the ones Booster uses, through `run()`. [`deploy_plugin()` a
 
 | Step | What happens | If it fails |
 | --- | --- | --- |
-| 9 | Take WordPress's update lock so no other update runs alongside this one. | `lock_unavailable`, a Booster code, or throws `BranchFailure` on a lock storage error |
+| 9 | Take WordPress's update lock, unless WordPress itself is being updated, so no other update runs alongside this one. | `lock_unavailable`, a Booster code, or throws `BranchFailure` on a lock storage error |
 | 10 | Read what's installed again, and repeat the check for a new install. Booster can refuse here if site policy blocks the run, such as a new install it already manages. | `policy_blocked` or a Booster code |
 | 11 | Repeat the downgrade check against the fresh installed version. | `downgrade_blocked` |
 | 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
@@ -66,6 +66,8 @@ If deleting the temporary ZIP fails in step 21, the runner passes `cleanup_faile
 The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Deployments need a single-site WordPress that uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
 A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database, cache, and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
+
+`acquire()` also stops while WordPress itself is being updated. It checks WordPress's `core_updater.lock` before and after taking its own lock. A valid Core lock counts as active for 15 minutes; after that it's ignored, but never deleted. A malformed Core lock also stops the run.
 
 The lock row lives in the site's own options table. On a multisite, the lock uses one row for every site: the one on the main network's main site, where WordPress takes the same lock. That alone doesn't make multisite supported, and deployments still refuse it.
 
