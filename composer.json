@@ -24,7 +24,7 @@
     "ext-hash": "*",
     "ext-json": "*",
     "ext-zip": "*",
-    "rocketsarenostalgic/updater-support": "^1.0.0-beta.19"
+    "rocketsarenostalgic/updater-support": "^1.0.0-beta.20"
   },
   "require-dev": {
     "phpcompatibility/php-compatibility": "10.0.0-alpha2",

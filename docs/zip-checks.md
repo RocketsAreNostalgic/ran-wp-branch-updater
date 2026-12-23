@@ -50,7 +50,7 @@ example-plugin-main/
 | Header window / value | First `8,192` bytes (8 KiB) / `500` bytes per header |
 | `slug`, `installed_identifier`, and `expected_identifier` | `191` bytes |
 
-Declared size and ratio are checked before reading an entry's bytes, so an oversized entry fails as too large even if corrupt.
+Every entry's name, type, declared size, and ratio is checked before any entry's contents are read, so an oversized entry fails as too large even if it's also corrupt.
 
 ## Header rules
 

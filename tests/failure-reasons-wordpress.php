@@ -20,10 +20,11 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test-only WordPress hook state holder.
 final class RAN_WP_Branch_Updater_WordPressState {
-	public static int $hook_calls     = 0;
-	public static int|false $priority = false;
-	public static bool $maintenance   = false;
-	public static string $fs_method   = 'direct';
+	public static int $hook_calls            = 0;
+	public static int|false $priority        = false;
+	public static bool $maintenance          = false;
+	public static string $fs_method          = 'direct';
+	public static ?object $fs_mutated_global = null;
 	/** @var array<string,callable> */
 	public static array $filters = array();
 	/** @var list<string> */
@@ -50,6 +51,8 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 	public array $deletes = array();
 	/** @var list<string|null> */
 	public array $stored = array();
+	/** @var list<string|null> */
+	public array $core_stored = array();
 	/** @var list<string> */
 	public array $queries = array();
 	public function current_last_error(): string {
@@ -79,7 +82,7 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 			$this->get_row_failure = null;
 			throw $failure;
 		}
-		$value = array_shift( $this->stored );
+		$value = str_contains( $sql, 'core_updater.lock' ) ? array_shift( $this->core_stored ) : array_shift( $this->stored );
 		return null === $value ? null : (object) array( 'option_value' => $value );
 	}
 }
@@ -118,6 +121,10 @@ function trailingslashit( string $value ): string {
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress filesystem method stub.
 function get_filesystem_method(): string {
+	if ( null !== RAN_WP_Branch_Updater_WordPressState::$fs_mutated_global ) {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Model a filesystem_method filter replacing $wp_filesystem during get_filesystem_method().
+		$GLOBALS['wp_filesystem'] = RAN_WP_Branch_Updater_WordPressState::$fs_mutated_global;
+	}
 	return RAN_WP_Branch_Updater_WordPressState::$fs_method;
 }
 
@@ -421,9 +428,10 @@ foreach ( array(
 	'stale release failed'  => array( array( $stale, $stale, $stale, $stale ), array( 0, 0, 0 ), array( 0, 0, 0 ), FailureReason::LOCK_STALE_RELEASE_FAIL ),
 	'stale reinsert failed' => array( array( $stale, $stale, $stale, $stale ), array( 0, 0, 0, 0, 0, 0 ), array( 1, 1, 1 ), FailureReason::LOCK_STALE_REINSERT_FAIL ),
 ) as $label => [$stored, $inserts, $deletes, $expected_reason] ) {
-	$database->stored  = $stored;
-	$database->inserts = $inserts;
-	$database->deletes = $deletes;
+	$database->stored      = $stored;
+	$database->core_stored = array();
+	$database->inserts     = $inserts;
+	$database->deletes     = $deletes;
 	try {
 		( new WordPressUpdaterLock() )->acquire();
 		$assert( false, 'contention must refuse: ' . $label );
@@ -431,6 +439,24 @@ foreach ( array(
 		$assert( ! $failure->ambiguous && $expected_reason === $failure->reason && 'WordPress updater is already running.' === $failure->getMessage(), 'updater lock ' . $label );
 	}
 }
+
+// Live or malformed core_updater.lock blocks acquisition with LOCK_HELD / LOCK_TOKEN_INVALID before any insert.
+foreach ( array(
+	'live core lock'    => array( (string) time(), FailureReason::LOCK_HELD ),
+	'corrupt core lock' => array( 'not-a-token', FailureReason::LOCK_TOKEN_INVALID ),
+) as $label => [ $core_value, $expected_reason ] ) {
+	$database->stored      = array();
+	$database->core_stored = array( $core_value );
+	$database->inserts     = array();
+	$database->deletes     = array();
+	try {
+		( new WordPressUpdaterLock() )->acquire();
+		$assert( false, 'core_updater.lock must refuse: ' . $label );
+	} catch ( BranchFailure $failure ) {
+		$assert( ! $failure->ambiguous && $expected_reason === $failure->reason && 'WordPress updater is already running.' === $failure->getMessage(), 'updater lock ' . $label );
+	}
+}
+$database->core_stored = array();
 
 // Lost lock ownership -> ambiguous BranchFailure(LOCK_RELEASE); DB error -> ambiguous BranchFailure(LOCK_STORAGE).
 $primary           = new RuntimeException( 'Primary fixture failure.' );
@@ -688,6 +714,13 @@ try {
 		)
 	);
 	$assert( $source_res instanceof WP_Error && 'ran_branch_deployment_invalid_package_source' === $source_res->get_error_code() && 'filesystem_unsupported' === $source_res->get_error_data(), 'source_selection_filter() refuses non-WP_Filesystem_Direct with filesystem_unsupported' );
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Clear standalone fixture $wp_filesystem global.
+	$GLOBALS['wp_filesystem'] = null;
+
+	// A filesystem_method callback replacing $wp_filesystem with a non-direct instance during get_filesystem_method() must still fail closed.
+	RAN_WP_Branch_Updater_WordPressState::$fs_mutated_global = new stdClass();
+	$assert( ! WordPressCorePackageExecutor::is_direct_filesystem_available( true ), 'non-direct $wp_filesystem introduced during get_filesystem_method() is refused' );
+	RAN_WP_Branch_Updater_WordPressState::$fs_mutated_global = null;
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Clear standalone fixture $wp_filesystem global.
 	$GLOBALS['wp_filesystem'] = null;
 

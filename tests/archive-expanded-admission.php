@@ -3,12 +3,13 @@
 
 declare(strict_types=1);
 
-namespace RAN\WPBranchUpdater\V1\Archive;
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedNamespaceFound -- Shadow fread() inside updater-support's ZipArchiveInspector::stream_entry() to measure actual streamed bytes.
+namespace RAN\UpdaterSupport\V1;
 
+use RAN\WPBranchUpdater\V1\Archive\ArchiveValidator;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
-use ReflectionMethod;
 use RuntimeException;
 use ZipArchive;
 
@@ -18,6 +19,7 @@ require dirname( __DIR__ ) . '/vendor/autoload.php';
  * @param resource   $stream
  * @param int<1,max> $length
  */
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Namespace-local fread() shadow measures bytes read by ZipArchiveInspector::stream_entry().
 function fread( $stream, int $length ): string|false {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Delegate the real native stream read and observe only its returned byte count.
 	$bytes = \fread( $stream, $length );
@@ -85,14 +87,14 @@ $assert(
 		'requires_php'     => null,
 		'theme_template'   => null,
 	) === $exact['facts'],
-	'Exact aggregate boundary must preserve valid archive facts and all streamed bytes.'
+	'Exact aggregate boundary must preserve valid archive facts and stream all bytes.'
 );
 $over = $inspect( $archive_path, 1048576 );
-$assert( FailureReason::EXPANDED_TOO_LARGE === $over['reason'] && 'archive_expanded_limit' === $over['detail'] && strlen( $header ) + 700000 === $over['bytes'], 'Cumulative rejection must avoid reading the already-over-limit entry and carry archive_expanded_limit.' );
+$assert( FailureReason::EXPANDED_TOO_LARGE === $over['reason'] && 'archive_expanded_limit' === $over['detail'] && 0 === $over['bytes'], 'Cumulative rejection must carry archive_expanded_limit and read 0 stream bytes.' );
 $one_over = $inspect( $archive_path, $total - 1 );
-$assert( FailureReason::EXPANDED_TOO_LARGE === $one_over['reason'] && $over['bytes'] === $one_over['bytes'], 'One byte over the aggregate cap must refuse the same final entry.' );
+$assert( FailureReason::EXPANDED_TOO_LARGE === $one_over['reason'] && 'archive_expanded_limit' === $one_over['detail'] && 0 === $one_over['bytes'], 'One byte over the aggregate cap must refuse before streaming.' );
 $first_over = $inspect( $archive_path, strlen( $header ) - 1 );
-$assert( FailureReason::EXPANDED_TOO_LARGE === $first_over['reason'] && 0 === $first_over['bytes'], 'An over-limit first entry must be refused before any stream read.' );
+$assert( FailureReason::EXPANDED_TOO_LARGE === $first_over['reason'] && 'archive_expanded_limit' === $first_over['detail'] && 0 === $first_over['bytes'], 'An over-limit first entry must be refused before streaming.' );
 
 // Modify the final classic deflated ZIP member's matching local/central fields, retaining a CHECKCONS-readable ZIP directory.
 $deflated_path = $root . '/deflated.zip';
@@ -131,28 +133,34 @@ foreach ( array(
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write only this proof's synthetic corrupt ZIP.
 	file_put_contents( $corrupt_path, $bytes );
 	$corrupt = $inspect( $corrupt_path, $total );
-	$assert( FailureReason::ARCHIVE_CORRUPT === $corrupt['reason'], 'Admitted corrupt entry must retain actual-length/CRC refusal: ' . $field );
+	$assert( FailureReason::ARCHIVE_CORRUPT === $corrupt['reason'] && $corrupt['bytes'] > 0, 'Admitted corrupt entry must retain actual-length/CRC refusal: ' . $field );
 	$oversized = $inspect( $corrupt_path, 1048576 );
-	$assert( FailureReason::EXPANDED_TOO_LARGE === $oversized['reason'] && $over['bytes'] === $oversized['bytes'], 'Declared-size refusal must precede corruption inspection of an unadmitted entry: ' . $field );
+	$assert( FailureReason::EXPANDED_TOO_LARGE === $oversized['reason'] && 'archive_expanded_limit' === $oversized['detail'] && 0 === $oversized['bytes'], 'Declared-size refusal must precede corruption inspection and read 0 bytes: ' . $field );
+	if ( 'size' === $field ) {
+		// When an entry's declared size equals its exact remaining budget and its actual stream is longer, report ARCHIVE_CORRUPT rather than EXPANDED_TOO_LARGE.
+		$at_budget = $inspect( $corrupt_path, $total - 1 );
+		$assert( FailureReason::ARCHIVE_CORRUPT === $at_budget['reason'] && $total === $at_budget['bytes'], 'Stream overshoot at exact remaining-budget boundary must fail as ARCHIVE_CORRUPT.' );
+	}
 }
 
 // Entry policy checks via ArchiveSafety::entry_policy_failure().
-$policy_check = new ReflectionMethod( ArchiveValidator::class, 'assert_entry_policy' );
 foreach ( array(
 	array( 131071, 1, 200000 ),
 	array( 131072, 1311, 200000 ),
 	array( 131100, 1311, 200000 ),
 	array( 1, 1, 1 ),
 ) as [$size, $comp, $remaining] ) {
-	$policy_check->invoke(
-		new ArchiveValidator(),
-		array(
-			'size'              => $size,
-			'comp_size'         => $comp,
-			'encryption_method' => ZipArchive::EM_NONE,
+	$assert(
+		null === ArchiveSafety::entry_policy_failure(
+			array(
+				'size'              => $size,
+				'comp_size'         => $comp,
+				'encryption_method' => ZipArchive::EM_NONE,
+			),
+			false,
+			$remaining
 		),
-		false,
-		$remaining
+		'Admissible entry policy case must pass.'
 	);
 }
 foreach ( array(
@@ -161,30 +169,22 @@ foreach ( array(
 	array( 131072, 1310, 200000, 'entry_compression_ratio' ),
 	array( 10, 10, 9, 'archive_expanded_limit' ),
 ) as [$size, $comp, $remaining, $expected_detail] ) {
-	$policy_error = null;
-	try {
-		$policy_check->invoke(
-			new ArchiveValidator(),
-			array(
-				'size'              => $size,
-				'comp_size'         => $comp,
-				'encryption_method' => ZipArchive::EM_NONE,
-			),
-			false,
-			$remaining
-		);
-	} catch ( BranchFailure $error ) {
-		$policy_error = $error;
-	}
+	$policy_failure = ArchiveSafety::entry_policy_failure(
+		array(
+			'size'              => $size,
+			'comp_size'         => $comp,
+			'encryption_method' => ZipArchive::EM_NONE,
+		),
+		false,
+		$remaining
+	);
 	$assert(
-		$policy_error instanceof BranchFailure
-			&& FailureReason::EXPANDED_TOO_LARGE === $policy_error->reason
-			&& $expected_detail === $policy_error->detail,
-		'Entry policy violation must emit EXPANDED_TOO_LARGE with ' . $expected_detail
+		$expected_detail === $policy_failure,
+		'Entry policy violation must emit ' . $expected_detail
 	);
 }
 
-// Entry claiming size=0 while carrying compressed bytes must stop immediately instead of inflating to the archive ceiling.
+// Entry claiming size=0 while carrying compressed bytes must stop at 1-byte overshoot instead of inflating to the archive ceiling.
 $zero_claimed_path = $root . '/zero-claimed.zip';
 $zero_zip          = new ZipArchive();
 $assert( true === $zero_zip->open( $zero_claimed_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Zero-claimed fixture ZIP must open.' );
@@ -208,8 +208,8 @@ $zero_bytes = substr_replace( $zero_bytes, pack( 'V', 0 ), $zero_local['offset']
 file_put_contents( $zero_claimed_path, $zero_bytes );
 $zero_result = $inspect( $zero_claimed_path, 209715200 );
 $assert(
-	FailureReason::ARCHIVE_CORRUPT === $zero_result['reason'] && $zero_result['bytes'] <= strlen( $header ) + 1,
-	'Entry claiming size=0 must abort immediately after bounding per-entry stream reads.'
+	FailureReason::ARCHIVE_CORRUPT === $zero_result['reason'] && strlen( $header ) + 1 === $zero_result['bytes'],
+	'Entry claiming size=0 must fail closed as ARCHIVE_CORRUPT after 1-byte overshoot.'
 );
 
 // High compression-ratio archive above the minimum decompressed floor must be rejected before streaming.
@@ -221,8 +221,8 @@ $ratio_zip->addFromString( 'repo/dense.txt', str_repeat( 'A', 262144 ) );
 $ratio_zip->close();
 $ratio_result = $inspect( $ratio_bomb_path, 209715200 );
 $assert(
-	FailureReason::EXPANDED_TOO_LARGE === $ratio_result['reason'] && 'entry_compression_ratio' === $ratio_result['detail'] && strlen( $header ) === $ratio_result['bytes'],
-	'High compression-ratio entry above the floor must fail before streaming its payload with entry_compression_ratio detail.'
+	FailureReason::EXPANDED_TOO_LARGE === $ratio_result['reason'] && 'entry_compression_ratio' === $ratio_result['detail'] && 0 === $ratio_result['bytes'],
+	'High compression-ratio entry above the floor must fail with entry_compression_ratio detail and 0 streamed bytes.'
 );
 
 $small_asset_path = $root . '/small-asset.zip';
@@ -251,7 +251,7 @@ $at_floor_zip->addFromString( 'repo/at-floor.txt', str_repeat( 'A', 131072 ) );
 $at_floor_zip->close();
 $at_floor_result = $inspect( $at_floor_path, 209715200 );
 $assert(
-	FailureReason::EXPANDED_TOO_LARGE === $at_floor_result['reason'] && strlen( $header ) === $at_floor_result['bytes'],
+	FailureReason::EXPANDED_TOO_LARGE === $at_floor_result['reason'] && 'entry_compression_ratio' === $at_floor_result['detail'] && 0 === $at_floor_result['bytes'],
 	'Entry at exactly 131072 bytes with ratio > 100:1 must fail before streaming.'
 );
 
@@ -283,7 +283,7 @@ file_put_contents( $bad_dir_crc_path, $bad_dir_bytes );
 $bad_dir_crc_result = $inspect( $bad_dir_crc_path, 209715200 );
 $assert( FailureReason::ARCHIVE_CORRUPT === $bad_dir_crc_result['reason'], 'Empty directory with inconsistent CRC metadata must fail integrity validation.' );
 
-// Directory entry carrying non-zero payload bytes must be rejected.
+// Directory entry carrying non-zero payload bytes must be rejected before streaming.
 $dir_payload_path = $root . '/dir-payload.zip';
 $dir_zip          = new ZipArchive();
 $assert( true === $dir_zip->open( $dir_payload_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Directory-payload fixture ZIP must open.' );
@@ -292,12 +292,67 @@ $dir_zip->addFromString( 'repo/sub/', 'unexpected-directory-payload' );
 $dir_zip->setExternalAttributesName( 'repo/sub/', ZipArchive::OPSYS_UNIX, 0040755 << 16 );
 $dir_zip->close();
 $dir_result = $inspect( $dir_payload_path, 209715200 );
-$assert( FailureReason::ARCHIVE_CORRUPT === $dir_result['reason'] && 'entry_directory_payload' === $dir_result['detail'], 'Directory entry carrying payload bytes must fail integrity validation with entry_directory_payload detail.' );
+$assert( FailureReason::ARCHIVE_CORRUPT === $dir_result['reason'] && 'entry_directory_payload' === $dir_result['detail'] && 0 === $dir_result['bytes'], 'Directory entry carrying payload bytes must fail before streaming with entry_directory_payload detail.' );
 
-foreach ( array( 'valid', 'deflated', 'crc', 'size', 'compressed', 'zero-claimed', 'ratio-bomb', 'small-asset', 'below-floor', 'at-floor', 'valid-dir', 'bad-dir-crc', 'dir-payload' ) as $case ) {
+// Metadata-first inventory scan precedence: loose root files fail as LAYOUT_INVALID, and entry-type checks run before encryption and streaming.
+$loose_only_path = $root . '/loose-only.zip';
+$loose_only_zip  = new ZipArchive();
+$assert( true === $loose_only_zip->open( $loose_only_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Loose-only fixture ZIP must open.' );
+$loose_only_zip->addFromString( 'demo.php', $header );
+$loose_only_zip->close();
+$loose_only_result = $inspect( $loose_only_path, 209715200 );
+$assert( FailureReason::LAYOUT_INVALID === $loose_only_result['reason'] && 0 === $loose_only_result['bytes'], 'A loose top-level file alone must fail as LAYOUT_INVALID before streaming.' );
+
+$root_file_collision_path = $root . '/root-file-collision.zip';
+$root_file_collision_zip  = new ZipArchive();
+$assert( true === $root_file_collision_zip->open( $root_file_collision_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Root-file-collision fixture ZIP must open.' );
+$root_file_collision_zip->addFromString( 'repo', 'loose-root-file' );
+$root_file_collision_zip->addFromString( 'repo/demo.php', $header );
+$root_file_collision_zip->close();
+$root_file_collision_result = $inspect( $root_file_collision_path, 209715200 );
+$assert( FailureReason::LAYOUT_INVALID === $root_file_collision_result['reason'] && 0 === $root_file_collision_result['bytes'], 'A loose root file alongside a directory with the same name must fail as LAYOUT_INVALID before streaming.' );
+
+$encrypted_symlink_path = $root . '/encrypted-symlink.zip';
+$encrypted_symlink_zip  = new ZipArchive();
+$assert( true === $encrypted_symlink_zip->open( $encrypted_symlink_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Encrypted-symlink fixture ZIP must open.' );
+$encrypted_symlink_zip->addFromString( 'repo/demo.php', $header );
+$encrypted_symlink_zip->addFromString( 'repo/link', 'demo.php' );
+$encrypted_symlink_zip->setExternalAttributesName( 'repo/link', ZipArchive::OPSYS_UNIX, 0120777 << 16 );
+$encrypted_symlink_zip->setEncryptionName( 'repo/link', ZipArchive::EM_AES_256, 'secret' );
+$encrypted_symlink_zip->close();
+$encrypted_symlink_result = $inspect( $encrypted_symlink_path, 209715200 );
+$assert( FailureReason::ENTRY_UNSUPPORTED === $encrypted_symlink_result['reason'] && 'entry_type_special' === $encrypted_symlink_result['detail'] && 0 === $encrypted_symlink_result['bytes'], 'An encrypted symlink must fail as ENTRY_UNSUPPORTED (entry_type_special) before encryption or streaming checks.' );
+
+$crc_then_symlink_path = $root . '/crc-then-symlink.zip';
+$crc_then_symlink_zip  = new ZipArchive();
+$assert( true === $crc_then_symlink_zip->open( $crc_then_symlink_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'CRC-then-symlink fixture ZIP must open.' );
+$crc_then_symlink_zip->addFromString( 'repo/demo.php', $header );
+$crc_then_symlink_zip->setCompressionName( 'repo/demo.php', ZipArchive::CM_DEFLATE );
+$crc_then_symlink_zip->addFromString( 'repo/link', 'demo.php' );
+$crc_then_symlink_zip->setExternalAttributesName( 'repo/link', ZipArchive::OPSYS_UNIX, 0120777 << 16 );
+$crc_then_symlink_zip->close();
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Patch the first entry CRC so corruption precedes the later symlink.
+$crc_then_symlink_bytes   = (string) file_get_contents( $crc_then_symlink_path );
+$crc_then_symlink_central = strpos( $crc_then_symlink_bytes, "PK\x01\x02" );
+if ( false === $crc_then_symlink_central ) {
+	throw new RuntimeException( 'Missing first central entry for crc-then-symlink fixture.' );
+}
+$crc_then_symlink_local = unpack( 'Voffset', substr( $crc_then_symlink_bytes, $crc_then_symlink_central + 42, 4 ) );
+$crc_then_symlink_crc   = unpack( 'Vvalue', substr( $crc_then_symlink_bytes, $crc_then_symlink_central + 16, 4 ) );
+if ( ! is_array( $crc_then_symlink_local ) || ! is_int( $crc_then_symlink_local['offset'] ) || ! is_array( $crc_then_symlink_crc ) || ! is_int( $crc_then_symlink_crc['value'] ) ) {
+	throw new RuntimeException( 'Invalid offsets for crc-then-symlink fixture.' );
+}
+$crc_then_symlink_bytes = substr_replace( $crc_then_symlink_bytes, pack( 'V', $crc_then_symlink_crc['value'] ^ 1 ), $crc_then_symlink_central + 16, 4 );
+$crc_then_symlink_bytes = substr_replace( $crc_then_symlink_bytes, pack( 'V', $crc_then_symlink_crc['value'] ^ 1 ), $crc_then_symlink_local['offset'] + 14, 4 );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write synthetic bad-CRC-then-symlink fixture ZIP.
+file_put_contents( $crc_then_symlink_path, $crc_then_symlink_bytes );
+$crc_then_symlink_result = $inspect( $crc_then_symlink_path, 209715200 );
+$assert( FailureReason::ENTRY_UNSUPPORTED === $crc_then_symlink_result['reason'] && 'entry_type_special' === $crc_then_symlink_result['detail'] && 0 === $crc_then_symlink_result['bytes'], 'A later symlink must reject in the metadata scan before streaming an earlier corrupt entry.' );
+
+foreach ( array( 'valid', 'deflated', 'crc', 'size', 'compressed', 'zero-claimed', 'ratio-bomb', 'small-asset', 'below-floor', 'at-floor', 'valid-dir', 'bad-dir-crc', 'dir-payload', 'loose-only', 'root-file-collision', 'encrypted-symlink', 'crc-then-symlink' ) as $case ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only this proof's known synthetic ZIP paths.
 	unlink( $root . '/' . $case . '.zip' );
 }
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this proof's now-empty synthetic directory.
 rmdir( $root );
-echo "PASS expanded admission: 700045 entry-stream bytes read, final 700000-byte entry skipped; exact/over boundaries, corruption precedence and entry policy\n";
+echo "PASS expanded admission: 0 stream bytes read on rejected inventories; exact/over boundaries, 1-byte overshoot, corruption precedence and entry policy\n";

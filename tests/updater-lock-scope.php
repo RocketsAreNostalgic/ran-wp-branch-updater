@@ -63,8 +63,12 @@ class RAN_WP_Branch_Updater_LockScopeDatabase {
 	public string $last_error  = '';
 	/** Table whose next query fails. */
 	public ?string $failing_table = null;
+	/** Throwable raised by the next get_row() call. */
+	public ?Throwable $get_row_failure = null;
 	/** @var array<string, string> Lock row value by table. */
 	public array $rows = array();
+	/** @var array<string, string> Core upgrade lock value by table. */
+	public array $core_rows = array();
 	/** @var list<string> */
 	public array $tables = array();
 	public function prepare( string $query, string ...$arguments ): string {
@@ -90,11 +94,20 @@ class RAN_WP_Branch_Updater_LockScopeDatabase {
 		return 1;
 	}
 	public function get_row( string $sql ): ?object {
-		[ , $table ] = $this->decode( $sql );
-		if ( $this->fails( $table ) || ! isset( $this->rows[ $table ] ) ) {
+		if ( null !== $this->get_row_failure ) {
+			$failure               = $this->get_row_failure;
+			$this->get_row_failure = null;
+			throw $failure;
+		}
+		[ , $table, $name ] = $this->decode( $sql );
+		if ( $this->fails( $table ) ) {
 			return null;
 		}
-		return (object) array( 'option_value' => $this->rows[ $table ] );
+		$store = 'core_updater.lock' === $name ? $this->core_rows : $this->rows;
+		if ( ! isset( $store[ $table ] ) ) {
+			return null;
+		}
+		return (object) array( 'option_value' => $store[ $table ] );
 	}
 	private function fails( string $table ): bool {
 		$this->tables[] = $table;
@@ -186,13 +199,37 @@ $wpdb  = $database;
 $lock  = new WordPressUpdaterLock();
 $token = $lock->acquire();
 $assert( array( 'custom_options' => $token ) === $database->rows && $token === $lock->current_token(), 'single-site acquires and reads $wpdb->options' );
+$assert( $lock->verify( $token ) && ! $lock->verify( $stale ), 'single-site verify() accepts the active token and rejects an expired token' );
+$database->failing_table = 'custom_options';
+$failure                 = $fails( static fn () => $lock->verify( $token ) );
+$assert( null !== $failure && $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason, 'verify() translates database last_error into ambiguous LOCK_STORAGE' );
+$database->last_error      = '';
+$verify_cause              = new RuntimeException( 'Fixture verify query failure.' );
+$database->get_row_failure = $verify_cause;
+$failure                   = $fails( static fn () => $lock->verify( $token ) );
+$assert( null !== $failure && $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason && $verify_cause === $failure->getPrevious(), 'verify() translates thrown database errors into ambiguous LOCK_STORAGE' );
 $assert( $cached( 1 ) === RAN_WP_Branch_Updater_LockScopeState::$deleted, 'single-site invalidates the current cache scope' );
 $assert( ! $lock->release( $stale ) && $token === $lock->current_token(), 'single-site release needs the exact token' );
-$assert( $lock->release( $token ) && array() === $database->rows, 'single-site release removes the row' );
+$assert( $lock->release( $token ) && array() === $database->rows && ! $lock->verify( $token ), 'single-site release removes the row and verify() returns false' );
 $database->rows['custom_options'] = $stale;
 $token                            = $lock->acquire();
 $assert( $token !== $stale && $lock->release( $token ), 'single-site reclaims an expired row' );
 $assert( array( 'custom_options' ) === array_values( array_unique( $database->tables ) ), 'single-site touches only $wpdb->options' );
+
+// A live or corrupt core_updater.lock blocks acquisition without deleting Core's row; an expired core_updater.lock (>= 900s) is ignored.
+$read_rows                             = static fn (): array => $database->rows;
+$read_core                             = static fn (): array => $database->core_rows;
+$database->core_rows['custom_options'] = (string) time();
+$failure                               = $fails( static fn () => $lock->acquire() );
+$assert( null !== $failure && ! $failure->ambiguous && FailureReason::LOCK_HELD === $failure->reason && array() === $read_rows(), 'live core_updater.lock blocks acquisition' );
+$database->core_rows['custom_options'] = 'corrupt-core-lock';
+$failure                               = $fails( static fn () => $lock->acquire() );
+$assert( null !== $failure && ! $failure->ambiguous && FailureReason::LOCK_TOKEN_INVALID === $failure->reason && 'corrupt-core-lock' === ( $read_core()['custom_options'] ?? null ), 'corrupt core_updater.lock fails closed without deleting it' );
+$expired_core                          = (string) ( time() - WordPressUpdaterLock::CORE_TIMEOUT );
+$database->core_rows['custom_options'] = $expired_core;
+$token                                 = $lock->acquire();
+$assert( $lock->release( $token ) && hash_equals( $expired_core, (string) ( $read_core()['custom_options'] ?? '' ) ), 'expired core_updater.lock allows acquisition without deleting Core row' );
+unset( $database->core_rows['custom_options'] );
 
 // An object cache without a site switch still has the main-site cache cleared, through a full site switch.
 RAN_WP_Branch_Updater_LockScopeState::reset( true, 2, array( 1 => 5 ) );
@@ -460,9 +497,10 @@ foreach ( array(
 	RAN_WP_Branch_Updater_LockScopeState::$main_network    = $main_network;
 	RAN_WP_Branch_Updater_LockScopeState::$network_failure = $network_failure;
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
-	$wpdb = $database;
-	$lock = new WordPressUpdaterLock();
-	foreach ( array( static fn () => $lock->acquire(), static fn () => $lock->current_token(), static fn () => $lock->release( $stale ) ) as $operation ) {
+	$wpdb       = $database;
+	$lock       = new WordPressUpdaterLock();
+	$live_token = time() . '.' . str_repeat( '9', 27 );
+	foreach ( array( static fn () => $lock->acquire(), static fn () => $lock->current_token(), static fn () => $lock->verify( $live_token ), static fn () => $lock->release( $stale ) ) as $operation ) {
 		$failure = $fails( $operation );
 		$assert( null !== $failure && $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason, 'fails closed as ambiguous LOCK_STORAGE: ' . $label );
 	}

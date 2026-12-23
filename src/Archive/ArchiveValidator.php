@@ -7,6 +7,7 @@ namespace RAN\WPBranchUpdater\V1\Archive;
 use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\RuntimeVersion;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
+use RAN\UpdaterSupport\V1\ZipArchiveInspector;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
@@ -42,142 +43,68 @@ final class ArchiveValidator {
 		if ( $compressed_size > $compressed_limit ) {
 			$this->fail( FailureReason::COMPRESSED_TOO_LARGE, 'The archive size is invalid.' );
 		}
-		$zip = new ZipArchive();
-		if ( true !== $zip->open( $path, ZipArchive::CHECKCONS | ZipArchive::RDONLY ) ) {
-			$this->fail( FailureReason::ZIP_INVALID, 'The archive is not a readable ZIP file.' );
+		$open_failure = null;
+		$zip          = ZipArchiveInspector::open_checked( $path, $open_failure );
+		if ( null === $zip ) {
+			$this->fail(
+				'zip_unavailable' === $open_failure ? FailureReason::ZIP_UNAVAILABLE : FailureReason::ZIP_INVALID,
+				'zip_unavailable' === $open_failure ? 'The ZIP extension is unavailable.' : 'The archive is not a readable ZIP file.'
+			);
 		}
 		try {
-			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive::$numFiles is an externally imposed extension property.
-			$count_failure = ArchiveSafety::entry_count_failure( $zip->numFiles );
-			if ( null !== $count_failure ) {
-				$this->fail( 'archive_empty' === $count_failure ? FailureReason::LAYOUT_INVALID : FailureReason::ENTRY_LIMIT, 'archive_empty' === $count_failure ? 'The archive does not contain a package.' : 'The archive exceeds the entry limit.' );
+			$scan = ZipArchiveInspector::scan_inventory( $zip, max( 1, $expanded_limit ), allow_utf8: true );
+			if ( ! $scan['ok'] ) {
+				$this->fail_scan( $scan['code'], $scan['detail'] );
 			}
-			$entries           = array();
-			$seen_keys         = array();
-			$collision_entries = array();
-			$root              = null;
-			$expanded          = 0;
-			// phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- ZipArchive::$numFiles is an externally imposed extension property.
-			for ( $index = 0; $index < $zip->numFiles; ++$index ) {
-				$stat = $zip->statIndex( $index, ZipArchive::FL_UNCHANGED );
-				if ( false === $stat || ! is_string( $stat['name'] ?? null ) || ! is_int( $stat['size'] ?? null ) || $stat['size'] < 0
-					|| ! is_int( $stat['comp_size'] ?? null ) || $stat['comp_size'] < 0 || ! is_int( $stat['crc'] ?? null )
-					|| ! is_int( $stat['encryption_method'] ?? null ) || $stat['encryption_method'] < 0 ) {
-					$this->fail( FailureReason::ENTRY_INVALID, 'The archive contains invalid entry metadata.' );
+			$entries   = array();
+			$remaining = $expanded_limit;
+			foreach ( $scan['entries'] as $entry ) {
+				$stream = ZipArchiveInspector::stream_entry( $zip, $entry['index'], $entry['size'], $entry['crc'], $remaining );
+				if ( ! $stream['ok'] ) {
+					$this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.' );
 				}
-				$inspected = ArchiveSafety::inspect_path( $stat['name'], true );
-				if ( null === $inspected['entry'] ) {
-					$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', $this->closed_detail( $inspected['failure'], ArchiveSafety::PATH_FAILURES ) );
-				}
-				$normalized    = $inspected['entry']['path'];
-				$is_directory  = $inspected['entry']['directory'];
-				$collision_key = ArchiveSafety::collision_key( $normalized );
-				if ( null === $collision_key ) {
-					$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', 'path_unsafe_character' );
-				}
-				if ( isset( $entries[ $normalized ] ) || isset( $seen_keys[ $collision_key ] ) ) {
-					$this->fail( FailureReason::PATH_COLLISION, 'The archive contains duplicate paths.' );
-				}
-				$seen_keys[ $collision_key ] = true;
-				$entries[ $normalized ]      = array(
-					'index'     => $index,
-					'directory' => $is_directory,
+				$remaining                -= $stream['size'];
+				$entries[ $entry['path'] ] = array(
+					'index'     => $entry['index'],
+					'directory' => $entry['directory'],
 				);
-				$collision_entries[]         = array(
-					'path'      => $collision_key,
-					'directory' => $is_directory,
-				);
-				$entry_root                  = explode( '/', $normalized, 2 )[0];
-				$root                      ??= $entry_root;
-				if ( ! hash_equals( $root, $entry_root ) ) {
-					$this->fail( FailureReason::LAYOUT_INVALID, 'The archive must contain one package root.' );
-				}
-				$this->assert_safe_entry_type( $zip, $index, $stat['encryption_method'], $is_directory );
-				$this->assert_entry_policy( $stat, $is_directory, $expanded_limit - $expanded );
-				$expanded += $stat['size'];
-				$this->verify_entry_contents( $zip, $index, $stat['size'], $stat['crc'], $expanded_limit );
 			}
-			if ( null === $root ) {
-				$this->fail( FailureReason::LAYOUT_INVALID, 'The archive does not contain a package.' );
-			}
-			if ( null !== ArchiveSafety::collision_failure( $collision_entries ) ) {
-				$this->fail( FailureReason::PATH_COLLISION, 'The archive contains conflicting paths.' );
-			}
-			return array( 'expanded' => $expanded ) + $this->assert_package_identity( $zip, $target, $entries, $root, $wordpress_version, $php_version );
+			return array( 'expanded' => $scan['expanded'] ) + $this->assert_package_identity( $zip, $target, $entries, $scan['root'], $wordpress_version, $php_version );
 		} finally {
 			$zip->close();
 		}
 	}
 
-	private function assert_safe_entry_type( ZipArchive $zip, int $index, int $encryption_method, bool $named_directory ): void {
-		if ( ZipArchive::EM_NONE !== $encryption_method ) {
-			$this->fail( FailureReason::ENTRY_ENCRYPTED, 'Encrypted archive entries are unsupported.' );
+	/** @return never */
+	private function fail_scan( string $code, string $raw_detail ): never {
+		if ( 'path_unsafe' === $code ) {
+			$detail = $this->closed_detail( $raw_detail, ArchiveSafety::PATH_FAILURES ) ?? 'path_unsafe_character';
+			$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', $detail );
 		}
-		$operations = 0;
-		$attributes = 0;
-		$available  = $zip->getExternalAttributesIndex( $index, $operations, $attributes, ZipArchive::FL_UNCHANGED );
-		$failure    = ArchiveSafety::entry_type_reason( $available ? $operations : null, $available ? $attributes : null, $named_directory );
-		if ( null === $failure ) {
-			return;
+		if ( 'expanded_limit' === $code ) {
+			$detail = $this->closed_detail( $raw_detail, ArchiveSafety::ENTRY_POLICY_FAILURES );
+			$this->fail( FailureReason::EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.', $detail );
 		}
-		$detail = $this->closed_detail( $failure, ArchiveSafety::ENTRY_TYPE_REASONS );
-		if ( 'entry_metadata_unavailable' === $failure || 'entry_type_mismatch' === $failure ) {
+		if ( 'entry_type' === $code ) {
+			$detail = $this->closed_detail( $raw_detail, ArchiveSafety::ENTRY_TYPE_REASONS );
+			if ( 'entry_metadata_unavailable' === $raw_detail || 'entry_type_mismatch' === $raw_detail ) {
+				$this->fail( FailureReason::ENTRY_INVALID, 'The archive contains invalid entry metadata.', $detail );
+			}
+			$this->fail( FailureReason::ENTRY_UNSUPPORTED, 'The archive contains a link or device entry.', $detail );
+		}
+		if ( 'entry_invalid' === $code ) {
+			$detail = 'entry_size_invalid' === $raw_detail ? 'entry_size_invalid' : null;
 			$this->fail( FailureReason::ENTRY_INVALID, 'The archive contains invalid entry metadata.', $detail );
 		}
-		$this->fail( FailureReason::ENTRY_UNSUPPORTED, 'The archive contains a link or device entry.', $detail );
-	}
-
-	/** @param array<string,mixed> $stat */
-	private function assert_entry_policy( array $stat, bool $is_directory, int $remaining_expanded_bytes ): void {
-		$failure = ArchiveSafety::entry_policy_failure( $stat, $is_directory, max( 0, $remaining_expanded_bytes ) );
-		if ( null === $failure ) {
-			return;
-		}
-		match ( $failure ) {
-			'entry_policy_metadata_invalid' => $this->fail( FailureReason::ENTRY_INVALID, 'The archive contains invalid entry metadata.' ),
-			'entry_encrypted'               => $this->fail( FailureReason::ENTRY_ENCRYPTED, 'Encrypted archive entries are unsupported.' ),
-			'entry_size_invalid'            => $this->fail( FailureReason::ENTRY_INVALID, 'The archive contains invalid entry metadata.', 'entry_size_invalid' ),
-			'entry_directory_payload'       => $this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.', 'entry_directory_payload' ),
-			default                         => $this->fail( FailureReason::EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.', $this->closed_detail( $failure, ArchiveSafety::ENTRY_POLICY_FAILURES ) ),
+		match ( $code ) {
+			'archive_empty'       => $this->fail( FailureReason::LAYOUT_INVALID, 'The archive does not contain a package.' ),
+			'archive_entry_limit' => $this->fail( FailureReason::ENTRY_LIMIT, 'The archive exceeds the entry limit.' ),
+			'path_collision'      => $this->fail( FailureReason::PATH_COLLISION, 'The archive contains conflicting paths.' ),
+			'archive_root'        => $this->fail( FailureReason::LAYOUT_INVALID, 'The archive must contain one package root.' ),
+			'entry_encrypted'     => $this->fail( FailureReason::ENTRY_ENCRYPTED, 'Encrypted archive entries are unsupported.' ),
+			'entry_size'          => $this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.', 'entry_directory_payload' ),
+			default               => $this->fail( FailureReason::ENTRY_INVALID, 'The archive contains invalid entry metadata.' ),
 		};
-	}
-
-	private function verify_entry_contents( ZipArchive $zip, int $index, int $expected_size, int $expected_crc, int $expanded_limit ): void {
-		$stream = $zip->getStreamIndex( $index, ZipArchive::FL_UNCHANGED );
-		if ( false === $stream ) {
-			$this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.' );
-		}
-		$read = 0;
-		$hash = hash_init( 'crc32b' );
-		try {
-			while ( ! feof( $stream ) ) {
-				$remaining = $expected_size - $read;
-				$to_read   = $remaining >= 65536 ? 65536 : max( 1, $remaining + 1 );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Bounded ZIP-entry stream reads preserve expanded-byte and CRC verification.
-				$chunk = fread( $stream, $to_read );
-				if ( false === $chunk || ( '' === $chunk && ! feof( $stream ) ) ) {
-					$this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.' );
-				}
-				if ( '' === $chunk ) {
-					break;
-				}
-				$chunk_len = strlen( $chunk );
-				if ( $read > $expanded_limit - $chunk_len ) {
-					$this->fail( FailureReason::EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.', 'archive_expanded_limit' );
-				}
-				$read += $chunk_len;
-				if ( $read > $expected_size ) {
-					$this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.' );
-				}
-				hash_update( $hash, $chunk );
-			}
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the exact ZipArchive entry stream in the validation finally block.
-			fclose( $stream );
-		}
-		if ( $read !== $expected_size || ! hash_equals( sprintf( '%08x', $expected_crc ), hash_final( $hash ) ) ) {
-			$this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.' );
-		}
 	}
 
 	/**

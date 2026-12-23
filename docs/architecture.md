@@ -13,7 +13,7 @@ This page shows what each part of the update stack owns, how the package is laid
 | **Branch updater** | Checking branch ZIPs, keeping the downloaded file unchanged until install, running the deployment steps in `BranchDeploymentRunner`, holding the update lock, scoping the WordPress upgrader call, and checking the installed result. |
 | **WordPress Core** | Extracting ZIPs, writing plugin and theme files, temporary backups and rollback, and maintenance mode. |
 | **Booster** | Git providers, credentials, webhooks, scheduling, user confirmation, attempt history, site policy, and recovery after uncertain runs. |
-| **Updater support** | Shared low-level rules for ZIP safety, folder names, plugin identifiers, headers, working-copy checks, runtime versions, and failure-text screening. |
+| **Updater support** | Shared low-level rules for ZIP safety, ZIP opening, scanning, and reading, folder names, plugin identifiers, headers, working-copy checks, runtime versions, the update lock, direct-filesystem checks, and failure-text screening. |
 
 ## Package layout
 
@@ -24,7 +24,7 @@ Shipped code lives under `src/` in four namespaces beneath `RAN\WPBranchUpdater\
 | `Archive` | `ArchiveValidator`, `PreparedArchive` | Validates branch ZIPs, reads package headers, stages the downloaded file privately, and checks that it hasn't changed before use. |
 | `Contract` | `BranchHost`, `PreparedPackageArtifact` | Public interfaces for what Booster supplies to the runner and what the WordPress executor reads from a prepared ZIP. |
 | `Runtime` | `BranchDeploymentRunner`, `BranchDeploymentOptions`, `BranchTarget`, `BranchFailure`, `FailureReason`, `Outcome` | Runs deployments step by step, validates target and deployment options, and defines outcomes, failure reasons, and thrown errors. |
-| `WordPress` | `WordPressCorePackageExecutor`, `CorePackageExecutionResult`, `WordPressUpdaterLock` | Runs preflight checks, scopes WordPress Core's upgrader calls, and manages `auto_updater.lock`. |
+| `WordPress` | `WordPressCorePackageExecutor`, `CorePackageExecutionResult`, `WordPressUpdaterLock` | Runs preflight checks, scopes WordPress Core's upgrader calls, and extends updater support's update lock to translate its errors into `BranchFailure`. |
 
 ## How it differs from the release updater
 
