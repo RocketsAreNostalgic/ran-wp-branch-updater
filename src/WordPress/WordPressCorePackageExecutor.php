@@ -498,15 +498,18 @@ class WordPressCorePackageExecutor {
 	 */
 	private function pre_unzip_filter( string $action, PreparedPackageArtifact $artifact, ?Throwable &$custody_failure, ?string &$custody_refusal_detail, ?\WP_Upgrader &$captured_upgrader ): Closure {
 		return static function ( mixed $pre, mixed $file ) use ( $action, $artifact, &$custody_failure, &$custody_refusal_detail, &$captured_upgrader ): mixed {
-			try {
-				$archive_path = $artifact->get_path();
-			} catch ( Throwable $failure ) {
-				$custody_failure = $failure;
-				$error           = new WP_Error( self::CUSTODY_ERROR, '' );
+			$refuse = static function () use ( &$captured_upgrader ): WP_Error {
+				$error = new WP_Error( self::CUSTODY_ERROR, '' );
 				if ( $captured_upgrader instanceof \WP_Upgrader ) {
 					$captured_upgrader->result = $error;
 				}
 				return $error;
+			};
+			try {
+				$archive_path = $artifact->get_path();
+			} catch ( Throwable $failure ) {
+				$custody_failure = $failure;
+				return $refuse();
 			}
 			if ( ! is_string( $file ) || ! hash_equals( $archive_path, $file ) ) {
 				return $pre;
@@ -519,38 +522,22 @@ class WordPressCorePackageExecutor {
 					return $pre;
 				}
 				$custody_refusal_detail = 'unverified_pre_unzip_result';
-				$error                  = new WP_Error( self::CUSTODY_ERROR, '' );
-				if ( $captured_upgrader instanceof \WP_Upgrader ) {
-					$captured_upgrader->result = $error;
-				}
-				return $error;
+				return $refuse();
 			}
 			try {
 				$artifact->assert_unchanged();
 			} catch ( Throwable $failure ) {
 				$custody_failure = $failure;
-				$error           = new WP_Error( self::CUSTODY_ERROR, '' );
-				if ( $captured_upgrader instanceof \WP_Upgrader ) {
-					$captured_upgrader->result = $error;
-				}
-				return $error;
+				return $refuse();
 			}
 			if ( ! class_exists( \ZipArchive::class ) ) {
 				$custody_refusal_detail = 'zip_unavailable';
-				$error                  = new WP_Error( self::CUSTODY_ERROR, '' );
-				if ( $captured_upgrader instanceof \WP_Upgrader ) {
-					$captured_upgrader->result = $error;
-				}
-				return $error;
+				return $refuse();
 			}
 			$zip = new \ZipArchive();
 			if ( true !== $zip->open( $archive_path, \ZipArchive::CHECKCONS | \ZipArchive::RDONLY ) ) {
 				$custody_refusal_detail = 'archive_inconsistent';
-				$error                  = new WP_Error( self::CUSTODY_ERROR, '' );
-				if ( $captured_upgrader instanceof \WP_Upgrader ) {
-					$captured_upgrader->result = $error;
-				}
-				return $error;
+				return $refuse();
 			}
 			$zip->close();
 			return null;

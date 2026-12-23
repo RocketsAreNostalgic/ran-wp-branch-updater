@@ -574,18 +574,22 @@ try {
 	$uz_tamper_res  = $uz_tamper_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
 	$assert( FailureReason::CORE_INVALID_REQUEST === $uz_tamper_res->get_failure() && 'archive_changed_digest' === $uz_tamper_res->get_detail(), 'in-place tamper between pre_download and pre_unzip_file is caught as archive_changed_digest' );
 
-	// Inconsistent two-view ZIP (local vs central filename mismatch) is refused at pre_unzip_file before WordPress can fall back to PclZip, and non-PreparedArchive header lookup refuses it too.
-	$polyglot_path    = $root . '/polyglot-pre-unzip.zip';
-	$polyglot_payload = "<?php\n/* Plugin Name: Demo\n * Version: 1.2.3 */\n";
-	$polyglot_local   = 'repository/demo/CON.php';
-	$polyglot_central = 'repository/demo/ok1.php';
-	$polyglot_crc     = crc32( $polyglot_payload );
-	$polyglot_len     = strlen( $polyglot_payload );
-	$polyglot_lfh     = pack( 'VvvvvvVVVvv', 0x04034b50, 20, 0, 0, 0, 0, $polyglot_crc, $polyglot_len, $polyglot_len, strlen( $polyglot_local ), 0 ) . $polyglot_local . $polyglot_payload;
-	$polyglot_cdh     = pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 0x0314, 20, 0, 0, 0, 0, $polyglot_crc, $polyglot_len, $polyglot_len, strlen( $polyglot_central ), 0, 0, 0, 0, 0100644 << 16, 0 ) . $polyglot_central;
-	$polyglot_eocd    = pack( 'VvvvvVVv', 0x06054b50, 0, 0, 1, 1, strlen( $polyglot_cdh ), strlen( $polyglot_lfh ), 0 );
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated synthetic polyglot ZIP fixture for pre_unzip_file refusal proof.
-	file_put_contents( $polyglot_path, $polyglot_lfh . $polyglot_cdh . $polyglot_eocd );
+	// Inconsistent two-view ZIP (local vs central filename mismatch) is refused at pre_unzip_file before WordPress can fall back to PclZip, and non-PreparedArchive header lookup refuses a theme ZIP whose central name is style.css.
+	$make_polyglot_zip      = static function ( string $local_name, string $central_name, string $payload ): string {
+		$crc  = crc32( $payload );
+		$len  = strlen( $payload );
+		$lfh  = pack( 'VvvvvvVVVvv', 0x04034b50, 20, 0, 0, 0, 0, $crc, $len, $len, strlen( $local_name ), 0 ) . $local_name . $payload;
+		$cdh  = pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 0x0314, 20, 0, 0, 0, 0, $crc, $len, $len, strlen( $central_name ), 0, 0, 0, 0, 0100644 << 16, 0 ) . $central_name;
+		$eocd = pack( 'VvvvvVVv', 0x06054b50, 0, 0, 1, 1, strlen( $cdh ), strlen( $lfh ), 0 );
+		return $lfh . $cdh . $eocd;
+	};
+	$polyglot_path          = $root . '/polyglot-pre-unzip.zip';
+	$polyglot_theme_path    = $root . '/polyglot-theme-header.zip';
+	$polyglot_theme_payload = "/*\nTheme Name: Demo\nVersion: 1.2.3\n*/\n";
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated synthetic polyglot ZIP fixtures for pre_unzip_file and archive_header refusal proofs.
+	file_put_contents( $polyglot_path, $make_polyglot_zip( 'repository/demo/CON.php', 'repository/demo/ok1.php', "<?php\n/* Plugin Name: Demo\n * Version: 1.2.3 */\n" ) );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated synthetic theme polyglot ZIP fixture with valid central style.css entry.
+	file_put_contents( $polyglot_theme_path, $make_polyglot_zip( 'repository/demo/CON.1.css', 'repository/demo/style.css', $polyglot_theme_payload ) );
 	try {
 		$polyglot_art  = $raw_artifact( $polyglot_path );
 		$polyglot_exec = new WordPressCorePackageExecutor(
@@ -597,12 +601,20 @@ try {
 		);
 		$polyglot_res  = $polyglot_exec->update_plugin( $polyglot_art, 'demo', 'demo', 'demo/demo.php' );
 		$assert( FailureReason::CORE_INVALID_REQUEST === $polyglot_res->get_failure() && 'archive_inconsistent' === $polyglot_res->get_detail(), 'inconsistent ZIP is refused at pre_unzip_file with archive_inconsistent' );
-		$polyglot_theme_res = $polyglot_exec->install_theme( $polyglot_art, 'demo', 'demo' );
-		$assert( FailureReason::CORE_INVALID_REQUEST === $polyglot_theme_res->get_failure() && 'theme_archive_invalid' === $polyglot_theme_res->get_detail(), 'non-PreparedArchive header lookup refuses inconsistent ZIP with theme_archive_invalid' );
+		// Verify the theme polyglot opens without CHECKCONS and exposes style.css, then confirm archive_header() refuses it under CHECKCONS.
+		$theme_probe = new ZipArchive();
+		$assert( true === $theme_probe->open( $polyglot_theme_path, ZipArchive::RDONLY ), 'theme polyglot fixture opens without CHECKCONS' );
+		$assert( 'repository/demo/style.css' === $theme_probe->getNameIndex( 0, ZipArchive::FL_UNCHANGED ), 'theme polyglot central directory exposes style.css' );
+		$theme_probe->close();
+		$polyglot_theme_art = $raw_artifact( $polyglot_theme_path );
+		$polyglot_theme_res = $polyglot_exec->install_theme( $polyglot_theme_art, 'demo', 'demo' );
+		$assert( FailureReason::CORE_INVALID_REQUEST === $polyglot_theme_res->get_failure() && 'theme_archive_invalid' === $polyglot_theme_res->get_detail(), 'non-PreparedArchive header lookup refuses inconsistent theme ZIP with theme_archive_invalid' );
 	} finally {
-		if ( is_file( $polyglot_path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean synthetic polyglot ZIP fixture.
-			unlink( $polyglot_path );
+		foreach ( array( $polyglot_path, $polyglot_theme_path ) as $poly_file ) {
+			if ( is_file( $poly_file ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean synthetic polyglot ZIP fixture.
+				unlink( $poly_file );
+			}
 		}
 	}
 
