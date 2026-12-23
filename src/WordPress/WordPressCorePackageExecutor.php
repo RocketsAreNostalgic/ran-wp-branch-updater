@@ -106,7 +106,9 @@ class WordPressCorePackageExecutor {
 	 * is true (real WordPress execution), WordPress filesystem APIs must also be available.
 	 */
 	public static function is_direct_filesystem_available( bool $require_wordpress = false ): bool {
-		return WordPressDirectFilesystem::is_available( $require_wordpress, false );
+		$available  = WordPressDirectFilesystem::is_available( $require_wordpress, false );
+		$filesystem = $GLOBALS['wp_filesystem'] ?? null;
+		return $available && ( null === $filesystem || self::is_direct_filesystem_instance( $filesystem ) );
 	}
 
 	private static function is_direct_filesystem_instance( mixed $filesystem ): bool {

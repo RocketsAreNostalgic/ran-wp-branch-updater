@@ -61,9 +61,6 @@ final class ArchiveValidator {
 			foreach ( $scan['entries'] as $entry ) {
 				$stream = ZipArchiveInspector::stream_entry( $zip, $entry['index'], $entry['size'], $entry['crc'], $remaining );
 				if ( ! $stream['ok'] ) {
-					if ( 'archive_expanded_limit' === $stream['reason'] ) {
-						$this->fail( FailureReason::EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.', 'archive_expanded_limit' );
-					}
 					$this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.' );
 				}
 				$remaining                -= $stream['size'];

@@ -136,6 +136,11 @@ foreach ( array(
 	$assert( FailureReason::ARCHIVE_CORRUPT === $corrupt['reason'] && $corrupt['bytes'] > 0, 'Admitted corrupt entry must retain actual-length/CRC refusal: ' . $field );
 	$oversized = $inspect( $corrupt_path, 1048576 );
 	$assert( FailureReason::EXPANDED_TOO_LARGE === $oversized['reason'] && 'archive_expanded_limit' === $oversized['detail'] && 0 === $oversized['bytes'], 'Declared-size refusal must precede corruption inspection and read 0 bytes: ' . $field );
+	if ( 'size' === $field ) {
+		// When an entry's declared size equals its exact remaining budget and its actual stream is longer, report ARCHIVE_CORRUPT rather than EXPANDED_TOO_LARGE.
+		$at_budget = $inspect( $corrupt_path, $total - 1 );
+		$assert( FailureReason::ARCHIVE_CORRUPT === $at_budget['reason'] && $total === $at_budget['bytes'], 'Stream overshoot at exact remaining-budget boundary must fail as ARCHIVE_CORRUPT.' );
+	}
 }
 
 // Entry policy checks via ArchiveSafety::entry_policy_failure().

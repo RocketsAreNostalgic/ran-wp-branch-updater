@@ -20,10 +20,11 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test-only WordPress hook state holder.
 final class RAN_WP_Branch_Updater_WordPressState {
-	public static int $hook_calls     = 0;
-	public static int|false $priority = false;
-	public static bool $maintenance   = false;
-	public static string $fs_method   = 'direct';
+	public static int $hook_calls            = 0;
+	public static int|false $priority        = false;
+	public static bool $maintenance          = false;
+	public static string $fs_method          = 'direct';
+	public static ?object $fs_mutated_global = null;
 	/** @var array<string,callable> */
 	public static array $filters = array();
 	/** @var list<string> */
@@ -120,6 +121,10 @@ function trailingslashit( string $value ): string {
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress filesystem method stub.
 function get_filesystem_method(): string {
+	if ( null !== RAN_WP_Branch_Updater_WordPressState::$fs_mutated_global ) {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Model a filesystem_method filter replacing $wp_filesystem during get_filesystem_method().
+		$GLOBALS['wp_filesystem'] = RAN_WP_Branch_Updater_WordPressState::$fs_mutated_global;
+	}
 	return RAN_WP_Branch_Updater_WordPressState::$fs_method;
 }
 
@@ -709,6 +714,13 @@ try {
 		)
 	);
 	$assert( $source_res instanceof WP_Error && 'ran_branch_deployment_invalid_package_source' === $source_res->get_error_code() && 'filesystem_unsupported' === $source_res->get_error_data(), 'source_selection_filter() refuses non-WP_Filesystem_Direct with filesystem_unsupported' );
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Clear standalone fixture $wp_filesystem global.
+	$GLOBALS['wp_filesystem'] = null;
+
+	// A filesystem_method callback replacing $wp_filesystem with a non-direct instance during get_filesystem_method() must still fail closed.
+	RAN_WP_Branch_Updater_WordPressState::$fs_mutated_global = new stdClass();
+	$assert( ! WordPressCorePackageExecutor::is_direct_filesystem_available( true ), 'non-direct $wp_filesystem introduced during get_filesystem_method() is refused' );
+	RAN_WP_Branch_Updater_WordPressState::$fs_mutated_global = null;
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Clear standalone fixture $wp_filesystem global.
 	$GLOBALS['wp_filesystem'] = null;
 
