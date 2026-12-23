@@ -169,6 +169,10 @@ class WordPressCorePackageExecutor {
 		return $this->execute_operation( 'update', 'theme', $artifact, $package_slug, $subdirectory, $stylesheet, $allow_parent_vcs_checkout );
 	}
 
+	/**
+	 * @param 'install'|'update' $action
+	 * @param 'plugin'|'theme'   $type
+	 */
 	private function execute_operation(
 		string $action,
 		string $type,
@@ -371,7 +375,11 @@ class WordPressCorePackageExecutor {
 		return 'archive_changed';
 	}
 
-	private function update_offer( string $type, PreparedPackageArtifact $artifact, string $slug, string $identifier, ?string $subdirectory ): object {
+	/**
+	 * @param 'plugin'|'theme' $type
+	 * @return (object{id:string,slug:string,plugin:string,new_version:string,package:string,autoupdate:bool,requires_php?:string}&\stdClass)|(object{id:string,slug:string,theme:string,new_version:string,package:string,autoupdate:bool,requires_php?:string}&\stdClass)
+	 */
+	private function update_offer( string $type, PreparedPackageArtifact $artifact, string $slug, string $identifier, ?string $subdirectory ): \stdClass {
 		if ( $artifact instanceof PreparedArchive ) {
 			$requires_php = $artifact->requires_php;
 		} else {
@@ -389,8 +397,9 @@ class WordPressCorePackageExecutor {
 		if ( null !== $requires_php && '' !== $requires_php ) {
 			$offer['requires_php'] = $requires_php;
 		}
-		$offer[ $type ] = $identifier;
-		return (object) $offer;
+		return 'plugin' === $type
+			? (object) ( $offer + array( 'plugin' => $identifier ) )
+			: (object) ( $offer + array( 'theme' => $identifier ) );
 	}
 
 	private function transient_filter( string $type, object $offer, string $identifier ): Closure {
@@ -915,7 +924,12 @@ class WordPressCorePackageExecutor {
 		return true;
 	}
 
-	private function run_core_operation( string $action, string $type, string $archive_path, ?object $offer ): mixed {
+	/**
+	 * @param 'install'|'update'                                                                                                                                                                                                                                   $action
+	 * @param 'plugin'|'theme'                                                                                                                                                                                                                                     $type
+	 * @param (object{id:string,slug:string,plugin:string,new_version:string,package:string,autoupdate:bool,requires_php?:string}&\stdClass)|(object{id:string,slug:string,theme:string,new_version:string,package:string,autoupdate:bool,requires_php?:string}&\stdClass)|null $offer
+	 */
+	private function run_core_operation( string $action, string $type, string $archive_path, ?\stdClass $offer ): mixed {
 		if ( null !== $this->core_operation ) {
 			return ( $this->core_operation )( $action, $type, $archive_path, $offer );
 		}
