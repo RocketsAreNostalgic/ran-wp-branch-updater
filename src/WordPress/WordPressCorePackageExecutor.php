@@ -535,6 +535,24 @@ class WordPressCorePackageExecutor {
 				}
 				return $error;
 			}
+			if ( ! class_exists( \ZipArchive::class ) ) {
+				$custody_refusal_detail = 'zip_unavailable';
+				$error                  = new WP_Error( self::CUSTODY_ERROR, '' );
+				if ( $captured_upgrader instanceof \WP_Upgrader ) {
+					$captured_upgrader->result = $error;
+				}
+				return $error;
+			}
+			$zip = new \ZipArchive();
+			if ( true !== $zip->open( $archive_path, \ZipArchive::CHECKCONS | \ZipArchive::RDONLY ) ) {
+				$custody_refusal_detail = 'archive_inconsistent';
+				$error                  = new WP_Error( self::CUSTODY_ERROR, '' );
+				if ( $captured_upgrader instanceof \WP_Upgrader ) {
+					$captured_upgrader->result = $error;
+				}
+				return $error;
+			}
+			$zip->close();
 			return null;
 		};
 	}
@@ -688,7 +706,7 @@ class WordPressCorePackageExecutor {
 			return false;
 		}
 		$zip = new \ZipArchive();
-		if ( true !== $zip->open( $artifact->get_path(), \ZipArchive::RDONLY ) ) {
+		if ( true !== $zip->open( $artifact->get_path(), \ZipArchive::CHECKCONS | \ZipArchive::RDONLY ) ) {
 			return false;
 		}
 		$subdirectory_segments = null === $subdirectory ? array() : explode( '/', $subdirectory );

@@ -331,6 +331,23 @@ foreach ( array( 0x0420, 0x0040 ) as $ntfs_special_attr ) {
 	$reject( FailureReason::ENTRY_UNSUPPORTED, $origin_zip( ZipArchive::OPSYS_WINDOWS_NTFS, 0x2010, 0x2020, $ntfs_special_attr ), $target(), 'entry_type_special' );
 }
 
+// Inconsistent local/central ZIP headers (two-view archive) fail closed under ZipArchive::CHECKCONS.
+$polyglot_zip = $root . '/polyglot.zip';
+$poly_payload = $plugin();
+$poly_local   = 'repository/demo/CON.php';
+$poly_central = 'repository/demo/ok1.php';
+$poly_crc     = crc32( $poly_payload );
+$poly_len     = strlen( $poly_payload );
+$poly_lfh     = pack( 'VvvvvvVVVvv', 0x04034b50, 20, 0, 0, 0, 0, $poly_crc, $poly_len, $poly_len, strlen( $poly_local ), 0 ) . $poly_local . $poly_payload;
+$poly_cdh     = pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 0x0314, 20, 0, 0, 0, 0, $poly_crc, $poly_len, $poly_len, strlen( $poly_central ), 0, 0, 0, 0, 0100644 << 16, 0 ) . $poly_central;
+$poly_eocd    = pack( 'VvvvvVVv', 0x06054b50, 0, 0, 1, 1, strlen( $poly_cdh ), strlen( $poly_lfh ), 0 );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated synthetic polyglot ZIP fixture.
+file_put_contents( $polyglot_zip, $poly_lfh . $poly_cdh . $poly_eocd );
+$poly_probe = new ZipArchive();
+$assert( true === $poly_probe->open( $polyglot_zip, ZipArchive::RDONLY ), 'inconsistent ZIP fixture opens without CHECKCONS' );
+$poly_probe->close();
+$reject( FailureReason::ZIP_INVALID, $polyglot_zip, $target() );
+
 // Encrypted entry fails with ENTRY_ENCRYPTED and null detail.
 $encrypted_zip = $root . '/encrypted.zip';
 $enc_arch      = new ZipArchive();

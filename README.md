@@ -29,6 +29,22 @@ For each deployment, Booster passes a `BranchTarget` and a `BranchHost` to `Bran
 
 ## Using it on a site you run yourself
 
+This package is intentionally distributed from GitHub rather than Packagist. To install it in a site you manage yourself, declare the GitHub VCS repository and require an exact beta version in `composer.json`:
+
+```json
+{
+	"repositories": [
+		{
+			"type": "vcs",
+			"url": "https://github.com/RocketsAreNostalgic/ran-wp-branch-updater.git"
+		}
+	],
+	"require": {
+		"rocketsarenostalgic/wp-branch-updater": "1.0.0-beta.24"
+	}
+}
+```
+
 You can also deploy a branch from your own script, for example from the command line, on a single site you control:
 
 ```php

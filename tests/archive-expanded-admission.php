@@ -94,14 +94,28 @@ $assert( FailureReason::EXPANDED_TOO_LARGE === $one_over['reason'] && $over['byt
 $first_over = $inspect( $archive_path, strlen( $header ) - 1 );
 $assert( FailureReason::EXPANDED_TOO_LARGE === $first_over['reason'] && 0 === $first_over['bytes'], 'An over-limit first entry must be refused before any stream read.' );
 
-// Modify the final classic ZIP member's matching local/central fields, retaining a readable ZIP directory.
+// Modify the final classic deflated ZIP member's matching local/central fields, retaining a CHECKCONS-readable ZIP directory.
+$deflated_path = $root . '/deflated.zip';
+$deflated_zip  = new ZipArchive();
+$assert( true === $deflated_zip->open( $deflated_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Deflated fixture ZIP must open.' );
+$deflated_zip->addFromString( 'repo/demo.php', $header );
+$deflated_zip->addFromString( 'repo/a.txt', str_repeat( 'a', 700000 ) );
+$deflated_zip->setCompressionName( 'repo/a.txt', ZipArchive::CM_STORE );
+// Deterministic low-compressibility payload keeps the deflated ratio well below 100:1.
+$incompressible = '';
+for ( $block = 0; $block < 21875; ++$block ) {
+	$incompressible .= hash( 'sha256', 'ran-expanded-admission-' . $block, true );
+}
+$deflated_zip->addFromString( 'repo/b.txt', $incompressible );
+$deflated_zip->setCompressionName( 'repo/b.txt', ZipArchive::CM_DEFLATE );
+$deflated_zip->close();
 foreach ( array(
 	'crc'        => array( 16, 14, 1 ),
 	'size'       => array( 24, 22, -1 ),
 	'compressed' => array( 20, 18, -1 ),
 ) as $field => [$central_offset, $local_offset, $delta] ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Patch only synthetic ZIP bytes in this isolated fixture directory.
-	$bytes   = (string) file_get_contents( $archive_path );
+	$bytes   = (string) file_get_contents( $deflated_path );
 	$central = strrpos( $bytes, "PK\x01\x02" );
 	if ( false === $central ) {
 		throw new RuntimeException( 'Missing fixture central entry.' );
@@ -176,7 +190,7 @@ $zero_zip          = new ZipArchive();
 $assert( true === $zero_zip->open( $zero_claimed_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'Zero-claimed fixture ZIP must open.' );
 $zero_zip->addFromString( 'repo/demo.php', $header );
 $zero_zip->addFromString( 'repo/boom.txt', str_repeat( 'z', 200000 ) );
-$zero_zip->setCompressionName( 'repo/boom.txt', ZipArchive::CM_STORE );
+$zero_zip->setCompressionName( 'repo/boom.txt', ZipArchive::CM_DEFLATE );
 $zero_zip->close();
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Patch synthetic ZIP central and local size to 0.
 $zero_bytes   = (string) file_get_contents( $zero_claimed_path );
@@ -280,7 +294,7 @@ $dir_zip->close();
 $dir_result = $inspect( $dir_payload_path, 209715200 );
 $assert( FailureReason::ARCHIVE_CORRUPT === $dir_result['reason'] && 'entry_directory_payload' === $dir_result['detail'], 'Directory entry carrying payload bytes must fail integrity validation with entry_directory_payload detail.' );
 
-foreach ( array( 'valid', 'crc', 'size', 'compressed', 'zero-claimed', 'ratio-bomb', 'small-asset', 'below-floor', 'at-floor', 'valid-dir', 'bad-dir-crc', 'dir-payload' ) as $case ) {
+foreach ( array( 'valid', 'deflated', 'crc', 'size', 'compressed', 'zero-claimed', 'ratio-bomb', 'small-asset', 'below-floor', 'at-floor', 'valid-dir', 'bad-dir-crc', 'dir-payload' ) as $case ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delete only this proof's known synthetic ZIP paths.
 	unlink( $root . '/' . $case . '.zip' );
 }

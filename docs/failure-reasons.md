@@ -58,7 +58,7 @@ A failure reason refines an outcome; it never replaces it.
 | --- | --- | --- |
 | `archive_prepare_failed` | The private folder or temporary file for the ZIP couldn't be created, or isn't safe to use. | None |
 | `zip_unavailable` | PHP's `ZipArchive` extension isn't loaded. | None |
-| `zip_invalid` | The file is missing, unreadable, empty, or not a valid ZIP. | None |
+| `zip_invalid` | The file is missing, unreadable, empty, inconsistent (`ZipArchive::CHECKCONS`), or not a valid ZIP. | None |
 | `entry_limit` | The ZIP has over 10,000 entries. | None |
 | `entry_invalid` | An entry has invalid metadata, size, or type info. | Entry-type or size rule name, or none |
 | `path_unsafe` | A path breaks the path rules or can't be normalized. | Path rule name |
@@ -128,7 +128,7 @@ Rule names come from updater support's `ArchiveSafety`:
 | `core_wordpress_uncertain` | Unexpected return, thrown error, temporary-backup restore failure, or hook-removal failure. | `exception`, `php_error`, `temp_backup_restore_failed`, `hook_removal_failed`, or none |
 | `core_operation_mismatch` | Completion hook didn't match this single run. | None |
 
-Request and theme causes for `core_invalid_request`: `input_invalid`, `identifier_mismatch`, `archive_changed`, `archive_changed_cleaned`, `archive_changed_identity`, `archive_changed_digest`, `unverified_pre_download_result`, `unverified_pre_unzip_result`, `theme_archive_invalid`, `theme_parent_invalid`, and `theme_parent_missing`.
+Request and theme causes for `core_invalid_request`: `input_invalid`, `identifier_mismatch`, `archive_changed`, `archive_changed_cleaned`, `archive_changed_identity`, `archive_changed_digest`, `archive_inconsistent`, `zip_unavailable`, `unverified_pre_download_result`, `unverified_pre_unzip_result`, `theme_archive_invalid`, `theme_parent_invalid`, and `theme_parent_missing`.
 
 Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePackageExecutor::UPGRADER_ERROR_CODES`, plus `source_invalid`, `subdirectory_missing`, `destination_exists`, and `move_failed`.
 
