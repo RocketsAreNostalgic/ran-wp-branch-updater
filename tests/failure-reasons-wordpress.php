@@ -50,6 +50,8 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 	public array $deletes = array();
 	/** @var list<string|null> */
 	public array $stored = array();
+	/** @var list<string|null> */
+	public array $core_stored = array();
 	/** @var list<string> */
 	public array $queries = array();
 	public function current_last_error(): string {
@@ -79,7 +81,7 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 			$this->get_row_failure = null;
 			throw $failure;
 		}
-		$value = array_shift( $this->stored );
+		$value = str_contains( $sql, 'core_updater.lock' ) ? array_shift( $this->core_stored ) : array_shift( $this->stored );
 		return null === $value ? null : (object) array( 'option_value' => $value );
 	}
 }
@@ -421,9 +423,10 @@ foreach ( array(
 	'stale release failed'  => array( array( $stale, $stale, $stale, $stale ), array( 0, 0, 0 ), array( 0, 0, 0 ), FailureReason::LOCK_STALE_RELEASE_FAIL ),
 	'stale reinsert failed' => array( array( $stale, $stale, $stale, $stale ), array( 0, 0, 0, 0, 0, 0 ), array( 1, 1, 1 ), FailureReason::LOCK_STALE_REINSERT_FAIL ),
 ) as $label => [$stored, $inserts, $deletes, $expected_reason] ) {
-	$database->stored  = $stored;
-	$database->inserts = $inserts;
-	$database->deletes = $deletes;
+	$database->stored      = $stored;
+	$database->core_stored = array();
+	$database->inserts     = $inserts;
+	$database->deletes     = $deletes;
 	try {
 		( new WordPressUpdaterLock() )->acquire();
 		$assert( false, 'contention must refuse: ' . $label );
@@ -431,6 +434,24 @@ foreach ( array(
 		$assert( ! $failure->ambiguous && $expected_reason === $failure->reason && 'WordPress updater is already running.' === $failure->getMessage(), 'updater lock ' . $label );
 	}
 }
+
+// Live or malformed core_updater.lock blocks acquisition with LOCK_HELD / LOCK_TOKEN_INVALID before any insert.
+foreach ( array(
+	'live core lock'    => array( (string) time(), FailureReason::LOCK_HELD ),
+	'corrupt core lock' => array( 'not-a-token', FailureReason::LOCK_TOKEN_INVALID ),
+) as $label => [ $core_value, $expected_reason ] ) {
+	$database->stored      = array();
+	$database->core_stored = array( $core_value );
+	$database->inserts     = array();
+	$database->deletes     = array();
+	try {
+		( new WordPressUpdaterLock() )->acquire();
+		$assert( false, 'core_updater.lock must refuse: ' . $label );
+	} catch ( BranchFailure $failure ) {
+		$assert( ! $failure->ambiguous && $expected_reason === $failure->reason && 'WordPress updater is already running.' === $failure->getMessage(), 'updater lock ' . $label );
+	}
+}
+$database->core_stored = array();
 
 // Lost lock ownership -> ambiguous BranchFailure(LOCK_RELEASE); DB error -> ambiguous BranchFailure(LOCK_STORAGE).
 $primary           = new RuntimeException( 'Primary fixture failure.' );

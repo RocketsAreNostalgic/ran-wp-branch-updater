@@ -8,7 +8,9 @@ use Closure;
 use InvalidArgumentException;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\RepositoryRelativePath;
+use RAN\UpdaterSupport\V1\WordPressDirectFilesystem;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
+use RAN\UpdaterSupport\V1\ZipArchiveInspector;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
@@ -104,30 +106,11 @@ class WordPressCorePackageExecutor {
 	 * is true (real WordPress execution), WordPress filesystem APIs must also be available.
 	 */
 	public static function is_direct_filesystem_available( bool $require_wordpress = false ): bool {
-		if ( defined( 'FS_METHOD' ) && 'direct' !== constant( 'FS_METHOD' ) ) {
-			return false;
-		}
-		if ( ! function_exists( 'get_filesystem_method' )
-			&& defined( 'ABSPATH' ) && '' !== trim( ABSPATH ) && is_file( ABSPATH . 'wp-admin/includes/file.php' ) ) {
-			require_once ABSPATH . 'wp-admin/includes/file.php';
-		}
-		if ( function_exists( 'get_filesystem_method' ) ) {
-			if ( 'direct' !== get_filesystem_method() ) {
-				return false;
-			}
-		} elseif ( $require_wordpress ) {
-			return false;
-		}
-		$filesystem = $GLOBALS['wp_filesystem'] ?? null;
-		if ( null !== $filesystem && ! self::is_direct_filesystem_instance( $filesystem ) ) {
-			return false;
-		}
-		return true;
+		return WordPressDirectFilesystem::is_available( $require_wordpress, false );
 	}
 
 	private static function is_direct_filesystem_instance( mixed $filesystem ): bool {
-		return $filesystem instanceof \WP_Filesystem_Direct
-			&& ( '' === $filesystem->method || 'direct' === $filesystem->method );
+		return WordPressDirectFilesystem::is_direct_instance( $filesystem );
 	}
 
 	/**
@@ -530,16 +513,11 @@ class WordPressCorePackageExecutor {
 				$custody_failure = $failure;
 				return $refuse();
 			}
-			if ( ! class_exists( \ZipArchive::class ) ) {
-				$custody_refusal_detail = 'zip_unavailable';
+			$open_failure = ZipArchiveInspector::verify_readable( $archive_path );
+			if ( null !== $open_failure ) {
+				$custody_refusal_detail = 'zip_unavailable' === $open_failure ? 'zip_unavailable' : 'archive_inconsistent';
 				return $refuse();
 			}
-			$zip = new \ZipArchive();
-			if ( true !== $zip->open( $archive_path, \ZipArchive::CHECKCONS | \ZipArchive::RDONLY ) ) {
-				$custody_refusal_detail = 'archive_inconsistent';
-				return $refuse();
-			}
-			$zip->close();
 			return null;
 		};
 	}

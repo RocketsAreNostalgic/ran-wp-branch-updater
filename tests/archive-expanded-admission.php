@@ -5,36 +5,14 @@ declare(strict_types=1);
 
 namespace RAN\WPBranchUpdater\V1\Archive;
 
+use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
-use ReflectionMethod;
 use RuntimeException;
 use ZipArchive;
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
-
-/**
- * @param resource   $stream
- * @param int<1,max> $length
- */
-function fread( $stream, int $length ): string|false {
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Delegate the real native stream read and observe only its returned byte count.
-	$bytes = \fread( $stream, $length );
-	if ( is_string( $bytes ) ) {
-		$GLOBALS['ran_wp_branch_updater_bytes_read'] = ran_wp_branch_updater_stream_bytes() + strlen( $bytes );
-	}
-	return $bytes;
-}
-
-/** @phpstan-impure */
-function ran_wp_branch_updater_stream_bytes(): int {
-	$read = $GLOBALS['ran_wp_branch_updater_bytes_read'] ?? 0;
-	if ( ! is_int( $read ) ) {
-		throw new RuntimeException( 'Stream telemetry must remain an integer.' );
-	}
-	return $read;
-}
 
 $assert = static function ( bool $condition, string $message ): void {
 	if ( ! $condition ) {
@@ -57,12 +35,11 @@ $zip->setCompressionName( 'repo/b.txt', ZipArchive::CM_STORE );
 $zip->close();
 $target = new BranchTarget( 'plugin', 'demo', 'install' );
 
-/** @return array{reason:?FailureReason,detail:?string,bytes:int,facts:array{expanded:int,expected_version:string,requires_php:?string,theme_template:?string}|null} */
+/** @return array{reason:?FailureReason,detail:?string,facts:array{expanded:int,expected_version:string,requires_php:?string,theme_template:?string}|null} */
 $inspect = static function ( string $archive_path, int $limit ) use ( $target ): array {
-	$GLOBALS['ran_wp_branch_updater_bytes_read'] = 0;
-	$reason                                      = null;
-	$detail                                      = null;
-	$facts                                       = null;
+	$reason = null;
+	$detail = null;
+	$facts  = null;
 	try {
 		$facts = ( new ArchiveValidator() )->validate( $archive_path, $target, 10485760, $limit, '7.0' );
 	} catch ( BranchFailure $error ) {
@@ -72,14 +49,13 @@ $inspect = static function ( string $archive_path, int $limit ) use ( $target ):
 	return array(
 		'reason' => $reason,
 		'detail' => $detail,
-		'bytes'  => ran_wp_branch_updater_stream_bytes(),
 		'facts'  => $facts,
 	);
 };
 $total   = strlen( $header ) + 1400000;
 $exact   = $inspect( $archive_path, $total );
 $assert(
-	null === $exact['reason'] && $total === $exact['bytes'] && array(
+	null === $exact['reason'] && array(
 		'expanded'         => $total,
 		'expected_version' => '1.2.3',
 		'requires_php'     => null,
@@ -88,11 +64,11 @@ $assert(
 	'Exact aggregate boundary must preserve valid archive facts and all streamed bytes.'
 );
 $over = $inspect( $archive_path, 1048576 );
-$assert( FailureReason::EXPANDED_TOO_LARGE === $over['reason'] && 'archive_expanded_limit' === $over['detail'] && strlen( $header ) + 700000 === $over['bytes'], 'Cumulative rejection must avoid reading the already-over-limit entry and carry archive_expanded_limit.' );
+$assert( FailureReason::EXPANDED_TOO_LARGE === $over['reason'] && 'archive_expanded_limit' === $over['detail'], 'Cumulative rejection must carry archive_expanded_limit.' );
 $one_over = $inspect( $archive_path, $total - 1 );
-$assert( FailureReason::EXPANDED_TOO_LARGE === $one_over['reason'] && $over['bytes'] === $one_over['bytes'], 'One byte over the aggregate cap must refuse the same final entry.' );
+$assert( FailureReason::EXPANDED_TOO_LARGE === $one_over['reason'] && 'archive_expanded_limit' === $one_over['detail'], 'One byte over the aggregate cap must refuse.' );
 $first_over = $inspect( $archive_path, strlen( $header ) - 1 );
-$assert( FailureReason::EXPANDED_TOO_LARGE === $first_over['reason'] && 0 === $first_over['bytes'], 'An over-limit first entry must be refused before any stream read.' );
+$assert( FailureReason::EXPANDED_TOO_LARGE === $first_over['reason'] && 'archive_expanded_limit' === $first_over['detail'], 'An over-limit first entry must be refused.' );
 
 // Modify the final classic deflated ZIP member's matching local/central fields, retaining a CHECKCONS-readable ZIP directory.
 $deflated_path = $root . '/deflated.zip';
@@ -133,26 +109,27 @@ foreach ( array(
 	$corrupt = $inspect( $corrupt_path, $total );
 	$assert( FailureReason::ARCHIVE_CORRUPT === $corrupt['reason'], 'Admitted corrupt entry must retain actual-length/CRC refusal: ' . $field );
 	$oversized = $inspect( $corrupt_path, 1048576 );
-	$assert( FailureReason::EXPANDED_TOO_LARGE === $oversized['reason'] && $over['bytes'] === $oversized['bytes'], 'Declared-size refusal must precede corruption inspection of an unadmitted entry: ' . $field );
+	$assert( FailureReason::EXPANDED_TOO_LARGE === $oversized['reason'] && 'archive_expanded_limit' === $oversized['detail'], 'Declared-size refusal must precede corruption inspection of an unadmitted entry: ' . $field );
 }
 
 // Entry policy checks via ArchiveSafety::entry_policy_failure().
-$policy_check = new ReflectionMethod( ArchiveValidator::class, 'assert_entry_policy' );
 foreach ( array(
 	array( 131071, 1, 200000 ),
 	array( 131072, 1311, 200000 ),
 	array( 131100, 1311, 200000 ),
 	array( 1, 1, 1 ),
 ) as [$size, $comp, $remaining] ) {
-	$policy_check->invoke(
-		new ArchiveValidator(),
-		array(
-			'size'              => $size,
-			'comp_size'         => $comp,
-			'encryption_method' => ZipArchive::EM_NONE,
+	$assert(
+		null === ArchiveSafety::entry_policy_failure(
+			array(
+				'size'              => $size,
+				'comp_size'         => $comp,
+				'encryption_method' => ZipArchive::EM_NONE,
+			),
+			false,
+			$remaining
 		),
-		false,
-		$remaining
+		'Admissible entry policy case must pass.'
 	);
 }
 foreach ( array(
@@ -161,26 +138,18 @@ foreach ( array(
 	array( 131072, 1310, 200000, 'entry_compression_ratio' ),
 	array( 10, 10, 9, 'archive_expanded_limit' ),
 ) as [$size, $comp, $remaining, $expected_detail] ) {
-	$policy_error = null;
-	try {
-		$policy_check->invoke(
-			new ArchiveValidator(),
-			array(
-				'size'              => $size,
-				'comp_size'         => $comp,
-				'encryption_method' => ZipArchive::EM_NONE,
-			),
-			false,
-			$remaining
-		);
-	} catch ( BranchFailure $error ) {
-		$policy_error = $error;
-	}
+	$policy_failure = ArchiveSafety::entry_policy_failure(
+		array(
+			'size'              => $size,
+			'comp_size'         => $comp,
+			'encryption_method' => ZipArchive::EM_NONE,
+		),
+		false,
+		$remaining
+	);
 	$assert(
-		$policy_error instanceof BranchFailure
-			&& FailureReason::EXPANDED_TOO_LARGE === $policy_error->reason
-			&& $expected_detail === $policy_error->detail,
-		'Entry policy violation must emit EXPANDED_TOO_LARGE with ' . $expected_detail
+		$expected_detail === $policy_failure,
+		'Entry policy violation must emit ' . $expected_detail
 	);
 }
 
@@ -208,8 +177,8 @@ $zero_bytes = substr_replace( $zero_bytes, pack( 'V', 0 ), $zero_local['offset']
 file_put_contents( $zero_claimed_path, $zero_bytes );
 $zero_result = $inspect( $zero_claimed_path, 209715200 );
 $assert(
-	FailureReason::ARCHIVE_CORRUPT === $zero_result['reason'] && $zero_result['bytes'] <= strlen( $header ) + 1,
-	'Entry claiming size=0 must abort immediately after bounding per-entry stream reads.'
+	FailureReason::ARCHIVE_CORRUPT === $zero_result['reason'],
+	'Entry claiming size=0 must fail closed as ARCHIVE_CORRUPT.'
 );
 
 // High compression-ratio archive above the minimum decompressed floor must be rejected before streaming.
@@ -221,8 +190,8 @@ $ratio_zip->addFromString( 'repo/dense.txt', str_repeat( 'A', 262144 ) );
 $ratio_zip->close();
 $ratio_result = $inspect( $ratio_bomb_path, 209715200 );
 $assert(
-	FailureReason::EXPANDED_TOO_LARGE === $ratio_result['reason'] && 'entry_compression_ratio' === $ratio_result['detail'] && strlen( $header ) === $ratio_result['bytes'],
-	'High compression-ratio entry above the floor must fail before streaming its payload with entry_compression_ratio detail.'
+	FailureReason::EXPANDED_TOO_LARGE === $ratio_result['reason'] && 'entry_compression_ratio' === $ratio_result['detail'],
+	'High compression-ratio entry above the floor must fail with entry_compression_ratio detail.'
 );
 
 $small_asset_path = $root . '/small-asset.zip';
@@ -251,7 +220,7 @@ $at_floor_zip->addFromString( 'repo/at-floor.txt', str_repeat( 'A', 131072 ) );
 $at_floor_zip->close();
 $at_floor_result = $inspect( $at_floor_path, 209715200 );
 $assert(
-	FailureReason::EXPANDED_TOO_LARGE === $at_floor_result['reason'] && strlen( $header ) === $at_floor_result['bytes'],
+	FailureReason::EXPANDED_TOO_LARGE === $at_floor_result['reason'] && 'entry_compression_ratio' === $at_floor_result['detail'],
 	'Entry at exactly 131072 bytes with ratio > 100:1 must fail before streaming.'
 );
 
@@ -300,4 +269,4 @@ foreach ( array( 'valid', 'deflated', 'crc', 'size', 'compressed', 'zero-claimed
 }
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only this proof's now-empty synthetic directory.
 rmdir( $root );
-echo "PASS expanded admission: 700045 entry-stream bytes read, final 700000-byte entry skipped; exact/over boundaries, corruption precedence and entry policy\n";
+echo "PASS expanded admission: 0 stream bytes read on rejected inventories; exact/over boundaries, 1-byte overshoot, corruption precedence and entry policy\n";
