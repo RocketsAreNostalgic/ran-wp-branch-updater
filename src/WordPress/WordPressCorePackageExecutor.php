@@ -146,13 +146,11 @@ class WordPressCorePackageExecutor {
 		return $this->execute_operation( 'install', 'theme', $artifact, $package_slug, $subdirectory, null );
 	}
 
-	public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file, bool $allow_parent_vcs_checkout = false ): CorePackageExecutionResult {
-		unset( $allow_parent_vcs_checkout );
+	public function update_plugin( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $plugin_file ): CorePackageExecutionResult {
 		return $this->execute_operation( 'update', 'plugin', $artifact, $package_slug, $subdirectory, $plugin_file );
 	}
 
-	public function update_theme( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $stylesheet, bool $allow_parent_vcs_checkout = false ): CorePackageExecutionResult {
-		unset( $allow_parent_vcs_checkout );
+	public function update_theme( PreparedPackageArtifact $artifact, string $package_slug, ?string $subdirectory, string $stylesheet ): CorePackageExecutionResult {
 		return $this->execute_operation( 'update', 'theme', $artifact, $package_slug, $subdirectory, $stylesheet );
 	}
 
@@ -244,7 +242,7 @@ class WordPressCorePackageExecutor {
 		try {
 			$result             = $this->run_core_operation( $action, $type, $inputs['path'], $offer, $identifier, $captured_upgrader );
 			$finalization_state = 'running';
-			$restored_ok        = $this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, false, $live_target_dir, $target_existed_before );
+			$restored_ok        = $this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, false, $live_target_dir, $target_existed_before, $finalization_state );
 			$finalization_state = 'done';
 			$shutdown_armed     = false;
 			if ( ( null !== $custody_failure || null !== $custody_refusal_detail ) && ! ( true === $result || $this->is_canonical_installation_result( $result ) ) ) {
@@ -262,7 +260,7 @@ class WordPressCorePackageExecutor {
 		} catch ( Throwable $failure ) {
 			if ( 'pending' === $finalization_state ) {
 				$finalization_state = 'running';
-				$this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, true, $live_target_dir, $target_existed_before );
+				$this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, true, $live_target_dir, $target_existed_before, $finalization_state );
 				$finalization_state = 'done';
 			}
 			$shutdown_armed = false;
@@ -756,7 +754,7 @@ class WordPressCorePackageExecutor {
 				return;
 			}
 			$finalization_state = 'done';
-			$restored_ok        = $this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, true, $live_target_dir, $target_existed_before );
+			$restored_ok        = $this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, true, $live_target_dir, $target_existed_before, $finalization_state );
 			if ( ! $restored_ok ) {
 				WordPressUpdaterLock::retain_lock_on_shutdown();
 			}
@@ -777,11 +775,16 @@ class WordPressCorePackageExecutor {
 		bool $source_admitted,
 		?WP_Error $install_package_error,
 		bool $threw,
-		?string $live_target_dir = null,
-		bool $target_existed_before = false
+		?string $live_target_dir,
+		bool $target_existed_before,
+		string &$finalization_state
 	): bool {
 		if ( null === $upgrader ) {
-			return ! ( $target_existed_before && null !== $live_target_dir && ! self::live_target_exists( $live_target_dir ) );
+			$ok = ! ( $target_existed_before && null !== $live_target_dir && ! self::live_target_exists( $live_target_dir ) );
+			if ( $ok ) {
+				$finalization_state = 'done';
+			}
+			return $ok;
 		}
 		$restore_scheduled = false !== has_action( 'shutdown', array( $upgrader, 'restore_temp_backup' ) );
 		$delete_scheduled  = false !== has_action( 'shutdown', array( $upgrader, 'delete_temp_backup' ) );
@@ -815,14 +818,20 @@ class WordPressCorePackageExecutor {
 			if ( $restored_ok && $target_existed_before && null !== $live_target_dir && ! self::live_target_exists( $live_target_dir ) ) {
 				$restored_ok = false;
 			}
-			if ( $restored_ok && ( $delete_scheduled || $needs_throw_restore ) ) {
-				try {
-					$upgrader->delete_temp_backup();
-				} catch ( Throwable $cleanup_error ) {
-					// Best-effort temp-backup cleanup; preserve the primary execution result.
-					unset( $cleanup_error );
+			if ( $restored_ok ) {
+				// Restore/live-target confirmation is settled; a crash during best-effort backup cleanup must not lock out a healthy site.
+				$finalization_state = 'done';
+				if ( $delete_scheduled || $needs_throw_restore ) {
+					try {
+						$upgrader->delete_temp_backup();
+					} catch ( Throwable $cleanup_error ) {
+						// Best-effort temp-backup cleanup; preserve the primary execution result.
+						unset( $cleanup_error );
+					}
 				}
 			}
+		} else {
+			$finalization_state = 'done';
 		}
 		if ( 'update' === $action && defined( 'ABSPATH' ) ) {
 			if ( ! $restored_ok ) {
@@ -939,8 +948,7 @@ class WordPressCorePackageExecutor {
 	/** @param list<array<array-key,mixed>> $completions */
 	private function map_result( mixed $result, string $type, string $action, ?string $identifier, array $completions ): CorePackageExecutionResult {
 		$successful_installation = $this->is_canonical_installation_result( $result );
-		$restored_plugin         = 'plugin' === $type && $result instanceof WP_Error && 'plugin_update_fatal_error_rollback_successful' === $result->get_error_code();
-		if ( array() !== $completions || true === $result || $successful_installation || $restored_plugin ) {
+		if ( array() !== $completions || true === $result || $successful_installation ) {
 			$match = 1 === count( $completions ) && self::matches_completion( $completions[0], $type, $action, $identifier );
 			if ( ! $match ) {
 				return CorePackageExecutionResult::failed( FailureReason::CORE_OPERATION_MISMATCH );
@@ -951,9 +959,6 @@ class WordPressCorePackageExecutor {
 		}
 		if ( false === $result ) {
 			return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_REFUSED );
-		}
-		if ( $restored_plugin ) {
-			return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_RESTORED );
 		}
 		if ( $result instanceof WP_Error ) {
 			if ( self::SOURCE_ERROR === $result->get_error_code() && 'filesystem_unsupported' === $result->get_error_data() ) {

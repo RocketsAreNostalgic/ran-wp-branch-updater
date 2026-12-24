@@ -482,9 +482,18 @@ final class BranchDeploymentRunner {
 		$result          = match ( array( $target->operation, $target->package_type ) ) {
 			array( 'install', 'plugin' ) => $this->executor->install_plugin( $artifact, $target->slug, $target->subdirectory ),
 			array( 'install', 'theme' )  => $this->executor->install_theme( $artifact, $target->slug, $target->subdirectory ),
-			array( 'update', 'plugin' )  => $this->executor->update_plugin( $artifact, $target->slug, $target->subdirectory, (string) $target->installed_identifier, $target->allow_parent_vcs_checkout ),
-			default                      => $this->executor->update_theme( $artifact, $target->slug, $target->subdirectory, (string) $target->installed_identifier, $target->allow_parent_vcs_checkout ),
+			array( 'update', 'plugin' )  => $this->executor->update_plugin( $artifact, $target->slug, $target->subdirectory, (string) $target->installed_identifier ),
+			default                      => $this->executor->update_theme( $artifact, $target->slug, $target->subdirectory, (string) $target->installed_identifier ),
 		};
+		if (
+			! $result->is_successful()
+			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $result->get_failure()
+			&& 'temp_backup_restore_failed' === $result->get_detail()
+		) {
+			$state['reason'] = $result->get_failure();
+			$state['detail'] = $result->get_detail();
+			return Outcome::RESTORATION_UNCERTAIN;
+		}
 		if ( $this->is_maintenance_active() ) {
 			return Outcome::MAINTENANCE_REMAINING;
 		}
@@ -592,7 +601,6 @@ final class BranchDeploymentRunner {
 		return match ( $failure ) {
 			FailureReason::CORE_INVALID_REQUEST,
 			FailureReason::FILESYSTEM_UNSUPPORTED,
-			FailureReason::CORE_WORDPRESS_RESTORED,
 			FailureReason::CORE_WORDPRESS_REFUSED,
 			FailureReason::CORE_WORDPRESS_FAILED => Outcome::UPGRADER_FAILED,
 			default                              => Outcome::RESTORATION_UNCERTAIN,

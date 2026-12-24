@@ -60,7 +60,6 @@ enum FailureReason: string {
 	case CORE_INVALID_REQUEST     = 'core_invalid_request';
 	case CORE_WORDPRESS_REFUSED   = 'core_wordpress_refused';
 	case CORE_WORDPRESS_FAILED    = 'core_wordpress_failed';
-	case CORE_WORDPRESS_RESTORED  = 'core_wordpress_restored';
 	case CORE_WORDPRESS_UNCERTAIN = 'core_wordpress_uncertain';
 	case CORE_OPERATION_MISMATCH  = 'core_operation_mismatch';
 	// Postcondition and restoration checks.
