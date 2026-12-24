@@ -1298,10 +1298,15 @@ final class InstalledWordPressProof {
 				wp_delete_file( $v2_clean_zip );
 			}
 
-			// 3b. Real child-process PHP fatal crash mid-update after move_to_temp_backup_dir() must restore v2.0.0, clear .maintenance, unlink staged archive, and release auto_updater.lock.
+			// 3b. Child-process abrupt termination mid-update after move_to_temp_backup_dir() must restore v2.0.0, clear .maintenance, unlink staged archive, and release auto_updater.lock.
 			$fatal_crash_zip = $make_zip( "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 3.0.0\n*/\nfunction ran_branch_crash_proof_version(): string { return '3.0.0'; }\n" );
+			$crash_receipt   = get_temp_dir() . 'ran-branch-crash-receipt-' . wp_generate_uuid4() . '.txt';
 			try {
-				self::run_child_probe( array( '--fatal-crash-probe', $identifier, $slug, $fatal_crash_zip, $staging ), true );
+				$crash_status = 0;
+				self::run_child_probe( array( '--fatal-crash-probe', $identifier, $slug, $fatal_crash_zip, $staging, $crash_receipt ), true, $crash_status );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local crash-hook receipt written immediately before child termination.
+				$receipt_body = is_file( $crash_receipt ) ? trim( (string) file_get_contents( $crash_receipt ) ) : '';
+				self::check( 1 === $crash_status && 'crash_hook_reached' === $receipt_body, 'Fatal crash probe must reach upgrader_clear_destination and terminate with exit status 1.' );
 				self::check( false === get_option( 'auto_updater.lock' ) && ! file_exists( ABSPATH . '.maintenance' ), 'Fatal mid-update crash must clear .maintenance and release auto_updater.lock at shutdown.' );
 				self::check( ! is_dir( $decoy_dir ), 'Fatal mid-update crash must clean up upgrade-temp-backup after shutdown:9 restore.' );
 				self::check( array() === glob( $staging . '/*' ), 'Fatal mid-update crash must unlink staged archive at shutdown:PHP_INT_MAX-2.' );
@@ -1311,6 +1316,9 @@ final class InstalledWordPressProof {
 				self::check( 'healthy:2.0.0' === self::run_child_probe( array( '--boot-check' ) ), 'Next request after fatal mid-update crash must boot healthy at v2.0.0.' );
 			} finally {
 				wp_delete_file( $fatal_crash_zip );
+				if ( is_file( $crash_receipt ) ) {
+					wp_delete_file( $crash_receipt );
+				}
 			}
 		} finally {
 			wp_delete_file( $v1_zip );
@@ -1325,14 +1333,17 @@ final class InstalledWordPressProof {
 		}
 	}
 
-	/** @param list<string> $arguments */
-	private static function run_child_probe( array $arguments, bool $allow_nonzero = false ): string {
+	/**
+	 * @param list<string> $arguments
+	 * @param-out int      $exit_status
+	 */
+	private static function run_child_probe( array $arguments, bool $allow_nonzero = false, ?int &$exit_status = null ): string {
 		$descriptors = array(
 			0 => array( 'pipe', 'r' ),
 			1 => array( 'pipe', 'w' ),
 			2 => array( 'pipe', 'w' ),
 		);
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh PHP process proves next-request WordPress boot and loopback fatal-error scraping.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh PHP process proves next-request WordPress boot and mid-update shutdown recovery.
 		$process = proc_open( array_merge( array( PHP_BINARY, __FILE__ ), $arguments ), $descriptors, $pipes );
 		if ( ! is_resource( $process ) ) {
 			throw new RuntimeException( 'Cannot start child WordPress probe.' );
@@ -1345,7 +1356,8 @@ final class InstalledWordPressProof {
 		fclose( $pipes[1] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close stderr pipe.
 		fclose( $pipes[2] );
-		$status = proc_close( $process );
+		$status      = proc_close( $process );
+		$exit_status = $status;
 		if ( ! $allow_nonzero && 0 !== $status ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI proof diagnostics only.
 			throw new RuntimeException( 'Child WordPress probe failed with exit ' . $status . ': ' . ( is_string( $stderr ) ? trim( $stderr ) : '' ) );
@@ -1409,11 +1421,16 @@ if ( '--fatal-crash-probe' === $ran_wp_branch_updater_mode ) {
 	$ran_wp_branch_updater_slug    = is_string( $ran_wp_branch_updater_args[3] ?? null ) ? $ran_wp_branch_updater_args[3] : '';
 	$ran_wp_branch_updater_zip     = is_string( $ran_wp_branch_updater_args[4] ?? null ) ? $ran_wp_branch_updater_args[4] : '';
 	$ran_wp_branch_updater_staging = is_string( $ran_wp_branch_updater_args[5] ?? null ) ? $ran_wp_branch_updater_args[5] : '';
+	$ran_wp_branch_updater_receipt = is_string( $ran_wp_branch_updater_args[6] ?? null ) ? $ran_wp_branch_updater_args[6] : '';
 	add_filter(
 		'upgrader_clear_destination',
-		static function ( mixed $removed, string $local_destination, string $remote_destination, array $extra ) use ( $ran_wp_branch_updater_id ): mixed {
+		static function ( mixed $removed, string $local_destination, string $remote_destination, array $extra ) use ( $ran_wp_branch_updater_id, $ran_wp_branch_updater_receipt ): mixed {
 			unset( $removed, $local_destination, $remote_destination );
 			if ( ( $extra['plugin'] ?? null ) === $ran_wp_branch_updater_id ) {
+				if ( '' !== $ran_wp_branch_updater_receipt ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Record crash-hook receipt immediately before controlled abrupt termination.
+					file_put_contents( $ran_wp_branch_updater_receipt, 'crash_hook_reached' );
+				}
 				exit( 1 );
 			}
 			return true;

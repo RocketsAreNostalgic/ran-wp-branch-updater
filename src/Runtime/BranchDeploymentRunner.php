@@ -626,8 +626,12 @@ final class BranchDeploymentRunner {
 		if ( ! is_string( $contents ) || strlen( $contents ) > 512 || 1 !== preg_match( '/\A<\?php\s+\$upgrading\s*=\s*([1-9][0-9]{0,18})\s*;\s*(?:\?>\s*)?\z/', $contents, $matches ) ) {
 			return true;
 		}
-		$upgrading = (int) $matches[1];
-		return (string) $upgrading !== $matches[1] || ( time() - $upgrading ) < 600;
+		$raw = $matches[1];
+		$max = (string) PHP_INT_MAX;
+		if ( strlen( $raw ) > strlen( $max ) || ( strlen( $raw ) === strlen( $max ) && strcmp( $raw, $max ) > 0 ) ) {
+			return true;
+		}
+		return ( time() - (int) $raw ) < 600;
 	}
 
 	private function resolve_target_directory( BranchTarget $target ): ?string {

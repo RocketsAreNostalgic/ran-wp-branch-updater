@@ -226,6 +226,10 @@ file_put_contents( $root . '/.maintenance-on', '<?php $upgrading = ' . time() . 
 file_put_contents( $root . '/.maintenance-expired', '<?php $upgrading = ' . ( time() - 601 ) . ';' );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create malformed maintenance marker to prove fail-closed handling.
 file_put_contents( $root . '/.maintenance-malformed', '<?php $upgrading = "invalid";' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create int64-overflow maintenance marker to prove fail-closed handling.
+file_put_contents( $root . '/.maintenance-overflow', '<?php $upgrading = 9999999999999999999;' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create oversized (>512 byte) maintenance marker to prove fail-closed handling.
+file_put_contents( $root . '/.maintenance-oversized', str_repeat( ' ', 520 ) . '<?php $upgrading = ' . ( time() - 601 ) . ';' );
 symlink( $root . '/.maintenance-expired', $root . '/.maintenance-symlink' );
 
 // 1. Unconditional working-copy refusal for all 4 VCS markers (file, dir, symlink, dangling) on plugin & theme.
@@ -413,6 +417,8 @@ $assert( Outcome::DEPLOYED === $m_exp_out, 'expired maintenance file (>600s) doe
 
 foreach ( array(
 	'malformed' => $root . '/.maintenance-malformed',
+	'overflow'  => $root . '/.maintenance-overflow',
+	'oversized' => $root . '/.maintenance-oversized',
 	'symlinked' => $root . '/.maintenance-symlink',
 ) as $maint_label => $maint_file ) {
 	[$m_bad_out, $m_bad_host] = $run_scenario( array( 'maintenance_path' => $maint_file ) );
