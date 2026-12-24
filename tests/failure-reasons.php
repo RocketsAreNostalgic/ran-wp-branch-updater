@@ -228,8 +228,8 @@ file_put_contents( $root . '/.maintenance-expired', '<?php $upgrading = ' . ( ti
 file_put_contents( $root . '/.maintenance-malformed', '<?php $upgrading = "invalid";' );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create int64-overflow maintenance marker to prove fail-closed handling.
 file_put_contents( $root . '/.maintenance-overflow', '<?php $upgrading = 9999999999999999999;' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create oversized (>512 byte) maintenance marker to prove fail-closed handling.
-file_put_contents( $root . '/.maintenance-oversized', str_repeat( ' ', 520 ) . '<?php $upgrading = ' . ( time() - 601 ) . ';' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create oversized (>512 byte) expired maintenance marker with trailing whitespace so the >512-byte bound itself is exercised.
+file_put_contents( $root . '/.maintenance-oversized', '<?php $upgrading = ' . ( time() - 601 ) . ';' . str_repeat( ' ', 520 ) );
 symlink( $root . '/.maintenance-expired', $root . '/.maintenance-symlink' );
 
 // 1. Unconditional working-copy refusal for all 4 VCS markers (file, dir, symlink, dangling) on plugin & theme.
@@ -415,14 +415,25 @@ $assert( Outcome::DEPLOYMENT_MAINTENANCE_ACTIVE === $m_out && FailureReason::PRE
 [$m_exp_out] = $run_scenario( array( 'maintenance_path' => $root . '/.maintenance-expired' ) );
 $assert( Outcome::DEPLOYED === $m_exp_out, 'expired maintenance file (>600s) does not block deployment' );
 
-foreach ( array(
-	'malformed' => $root . '/.maintenance-malformed',
-	'overflow'  => $root . '/.maintenance-overflow',
-	'oversized' => $root . '/.maintenance-oversized',
-	'symlinked' => $root . '/.maintenance-symlink',
-) as $maint_label => $maint_file ) {
-	[$m_bad_out, $m_bad_host] = $run_scenario( array( 'maintenance_path' => $maint_file ) );
-	$assert( Outcome::DEPLOYMENT_MAINTENANCE_ACTIVE === $m_bad_out && FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE === $m_bad_host->reason, $maint_label . ' maintenance file fails closed as PREFLIGHT_MAINTENANCE_ACTIVE' );
+// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Fail on any PHP 8.5 float-string cast warning during overflow marker checks.
+set_error_handler(
+	static function ( int $severity, string $message, string $file, int $line ): bool {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI test diagnostic only.
+		throw new ErrorException( $message, 0, $severity, $file, $line );
+	}
+);
+try {
+	foreach ( array(
+		'malformed' => $root . '/.maintenance-malformed',
+		'overflow'  => $root . '/.maintenance-overflow',
+		'oversized' => $root . '/.maintenance-oversized',
+		'symlinked' => $root . '/.maintenance-symlink',
+	) as $maint_label => $maint_file ) {
+		[$m_bad_out, $m_bad_host] = $run_scenario( array( 'maintenance_path' => $maint_file ) );
+		$assert( Outcome::DEPLOYMENT_MAINTENANCE_ACTIVE === $m_bad_out && FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE === $m_bad_host->reason, $maint_label . ' maintenance file fails closed as PREFLIGHT_MAINTENANCE_ACTIVE' );
+	}
+} finally {
+	restore_error_handler();
 }
 
 [$id_out, $id_host] = $run_scenario(

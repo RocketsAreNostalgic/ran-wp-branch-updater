@@ -1098,7 +1098,7 @@ final class InstalledWordPressProof {
 
 	/**
 	 * Prove pre-move temp_restores disarm, synchronous post-move rollback under the lock,
-	 * and (on WP 6.6+) active-plugin fatal-error rollback with next-request healthy WordPress boot.
+	 * zero-HTTP-loopback active-plugin update, and mid-update PHP crash shutdown recovery.
 	 */
 	private function active_plugin_crash_recovery(): void {
 		$slug       = 'ran-crash-recovery-plugin';
@@ -1204,7 +1204,7 @@ final class InstalledWordPressProof {
 				wp_delete_file( $v2_post_zip );
 			}
 
-			// 2b. Foreign pre_unzip_file refusal must propagate WP_Error so WP 6.6+ never runs loopback rollback over a decoy backup.
+			// 2b. Foreign pre_unzip_file refusal must propagate WP_Error and leave any decoy temp backup untouched.
 			self::check( wp_mkdir_p( $decoy_dir ), 'Decoy temp-backup directory must be created for pre_unzip refusal proof.' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create decoy backup to prove custody refusal never restores it.
 			file_put_contents( $decoy_dir . '/' . $slug . '.php', "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 0.0.1\n*/\n" );

@@ -127,7 +127,7 @@ Rule names come from updater support's `ArchiveSafety`:
 | `core_invalid_request` | Bad inputs, changed ZIP, `ZipArchive` unavailable or disabled via `unzip_file_use_ziparchive`, another plugin took over the download or unpacking step, or invalid/missing parent theme. | Request or theme cause |
 | `core_wordpress_refused` | WordPress's upgrader returned `false`. | None |
 | `core_wordpress_failed` | WordPress's upgrader returned a `WP_Error`. | Upgrader or source cause, or none |
-| `core_wordpress_restored` | WordPress rolled back a plugin update after a fatal error. | None |
+| `core_wordpress_restored` | Reserved 1.x reason for a WordPress post-update fatal-error rollback (`plugin_update_fatal_error_rollback_successful`). Kept for backwards compatibility; direct `Plugin_Upgrader` and `Theme_Upgrader` runs do not perform loopback rollback and do not emit it. | None |
 | `core_wordpress_uncertain` | Unexpected return, thrown error, or temporary-backup restore failure. | `exception`, `php_error`, `temp_backup_restore_failed`, or none |
 | `core_operation_mismatch` | Completion hook didn't match this single run. | None |
 

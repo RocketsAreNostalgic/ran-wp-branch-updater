@@ -51,11 +51,11 @@ With plugins and themes, it checks that:
 - a package in a subfolder is found
 - an install stops, and isn't reported as a success, if another plugin blocks the download
 - we don't report success if WordPress says a different update finished at the same time
-- the WordPress hooks we add are removed afterwards, along with the setting that tells
-  WordPress it's running a scheduled task
-- pre-move failures disarm WordPress's temporary backup restore, post-move failures restore
-  synchronously before the lock is released, and on WordPress 6.6+ a broken active plugin
-  update rolls back so a fresh PHP request still boots cleanly
+- the WordPress hooks we add are removed afterwards, and unrelated update transients are preserved
+- active plugin updates make no loopback HTTP calls, pre-move failures disarm WordPress's
+  temporary backup restore, post-move failures restore synchronously before the lock is
+  released, and a mid-update PHP crash restores moved backups, clears `.maintenance`, unlinks
+  the staged ZIP, and releases `auto_updater.lock` on shutdown
 - the update lock handles two processes, an abandoned lock, and a database error
 
 ## What doesn't it prove?
