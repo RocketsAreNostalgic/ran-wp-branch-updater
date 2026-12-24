@@ -192,15 +192,17 @@ try {
 		$root . '/.maintenance'
 	);
 
-	// 1. Install pre-lock refusal over non-package folder, working copy (.git), dangling symlink, case collision, and already-installed package.
+	// 1. Install pre-lock refusal over non-package folder, working copy (.git), dangling/live symlink, case collision, and already-installed package.
 	foreach ( array(
 		array( 'plugin', 'demo', 'folder', $root . '/plugins/demo', null ),
 		array( 'plugin', 'demo', 'vcs', $root . '/plugins/demo', FailureReason::TARGET_IS_WORKING_COPY ),
-		array( 'plugin', 'demo', 'dangling', $root . '/plugins/demo', null ),
+		array( 'plugin', 'demo', 'dangling', $root . '/plugins/demo', FailureReason::TARGET_IS_SYMLINK ),
+		array( 'plugin', 'demo', 'symlink_dir', $root . '/plugins/demo', FailureReason::TARGET_IS_SYMLINK ),
 		array( 'plugin', 'demo', 'case_alias', $root . '/plugins/Demo', null ),
 		array( 'plugin', 'demo', 'installed', $root . '/plugins/demo', null ),
 		array( 'theme', 'alt', 'folder', $root . '/themes/alt', null ),
 		array( 'theme', 'alt', 'vcs', $root . '/themes/alt', FailureReason::TARGET_IS_WORKING_COPY ),
+		array( 'theme', 'alt', 'symlink_dir', $root . '/themes/alt', FailureReason::TARGET_IS_SYMLINK ),
 		array( 'theme', 'alt', 'installed', $root . '/themes/alt', null ),
 	) as [$pkg_type, $slug, $case, $target_path, $expected_reason] ) {
 		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
@@ -213,6 +215,10 @@ try {
 			}
 		} elseif ( 'dangling' === $case ) {
 			symlink( $root . '/missing-target', $target_path );
+		} elseif ( 'symlink_dir' === $case ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create live target directory behind symlink.
+			mkdir( $root . '/symlink-real-' . $slug, 0700, true );
+			symlink( $root . '/symlink-real-' . $slug, $target_path );
 		} elseif ( 'plugin' === $pkg_type ) {
 			RAN_WP_Branch_Updater_GuardState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
 		} else {
@@ -236,6 +242,11 @@ try {
 		} elseif ( 'dangling' === $case ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean dangling symlink.
 			unlink( $target_path );
+		} elseif ( 'symlink_dir' === $case ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean live target symlink.
+			unlink( $target_path );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean symlink target directory.
+			rmdir( $root . '/symlink-real-' . $slug );
 		}
 	}
 

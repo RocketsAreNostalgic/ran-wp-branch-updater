@@ -44,11 +44,14 @@ enum FailureReason: string {
 	case PREFLIGHT_MAINTENANCE_ACTIVE = 'preflight_maintenance_active';
 	case FILESYSTEM_UNSUPPORTED       = 'filesystem_unsupported';
 	// Target policy.
+	case TARGET_IS_SYMLINK      = 'target_is_symlink';
 	case TARGET_IS_WORKING_COPY = 'target_is_working_copy';
 	case PARENT_VCS_CHECKOUT    = 'parent_vcs_checkout';
 	// Mutation lock.
 	case LOCK_HELD                = 'lock_held';
 	case LOCK_TOKEN_INVALID       = 'lock_token_invalid';
+	case CORE_LOCK_HELD           = 'core_lock_held';
+	case CORE_LOCK_INVALID        = 'core_lock_invalid';
 	case LOCK_STALE_RELEASE_FAIL  = 'lock_stale_release_failed';
 	case LOCK_STALE_REINSERT_FAIL = 'lock_stale_reinsert_failed';
 	case LOCK_STORAGE             = 'lock_storage';

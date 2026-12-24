@@ -42,11 +42,11 @@ The steps below are the ones Booster uses, through `run()`. [`deploy_plugin()` a
 | 10 | Read what's installed again, and repeat the check for a new install. Booster can refuse here if site policy blocks the run, such as a new install it already manages. | `policy_blocked` or a Booster code |
 | 11 | Repeat the downgrade check against the fresh installed version. | `downgrade_blocked` |
 | 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
-| 13 | Stop if WordPress is already in maintenance mode. | `deployment_maintenance_active` |
+| 13 | Stop if WordPress is already in active maintenance mode (`.maintenance` less than 10 minutes old, symlinked, or unreadable/malformed; expired `.maintenance` files are ignored). | `deployment_maintenance_active` |
 | 14 | Check again that the site can modify files, and repeat step 6. | `policy_blocked`, `preflight_failed`, `archive_integrity_failed`, or a Booster code |
-| 15 | Work out the target folder's path. Stop if that isn't possible, if the folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (no override), or if an ancestor folder contains one and `allow_parent_vcs_checkout` isn't enabled. | `policy_blocked` |
+| 15 | Work out the target folder's path. Stop if that isn't possible, if the folder itself is a symlink or directly contains `.git`, `.svn`, `.hg`, or `.bzr` (no override), or if a logical or resolved ancestor folder contains one and `allow_parent_vcs_checkout` isn't enabled. | `policy_blocked` |
 | 16 | Record that file changes are about to begin. | `lock_unavailable` if the lock was lost, `policy_blocked` or another Booster code, or throws `BranchFailure` if saving is uncertain |
-| 17 | Hand the ZIP to WordPress to install or update the files. Its SHA-256 hash is checked before download handoff and again right before WordPress unpacks it, and temporary-backup restore or cleanup runs synchronously before the lock is released. | Continues to step 18, or `interrupted` on an error |
+| 17 | Hand the ZIP to WordPress's `Plugin_Upgrader::bulk_upgrade()` / `Theme_Upgrader::upgrade()` (or `install()`) directly with a quiet skin. Its SHA-256 hash and `ZipArchive` availability (`unzip_file_use_ziparchive`) are checked before download/unpacking, temporary-backup restore or cleanup runs synchronously before the lock is released, and disarmed-on-success `shutdown` guards recover moved backups, clear `.maintenance`, unlink the temporary ZIP, and conditionally release `auto_updater.lock` if a PHP fatal error interrupts execution. | Continues to step 18, or `interrupted` on an error |
 
 ### After WordPress runs
 
@@ -67,7 +67,7 @@ The update lock (`WordPressUpdaterLock`) makes sure only one package change runs
 
 A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database, cache, and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
 
-`acquire()` also stops while WordPress itself is being updated. It checks WordPress's `core_updater.lock` before and after taking its own lock. A valid Core lock counts as active for 15 minutes; after that it's ignored, but never deleted. A malformed Core lock also stops the run.
+`acquire()` also stops while WordPress itself is being updated. It checks WordPress's `core_updater.lock` before and after taking its own lock. A valid Core lock counts as active for 15 minutes (`core_lock_held`); after that it's ignored, but never deleted. A malformed Core lock also stops the run (`core_lock_invalid`).
 
 The lock row lives in the site's own options table. On a multisite, the lock uses one row for every site: the one on the main network's main site, where WordPress takes the same lock. That alone doesn't make multisite supported, and deployments still refuse it.
 

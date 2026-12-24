@@ -17,13 +17,13 @@ Checks that run before files can change may also return a custom outcome string 
 | Code (`Outcome` value) | What happened |
 | --- | --- |
 | `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` wasn't enabled with a `selected_commit`. |
-| `policy_blocked` | A new install's package or folder is already there, the target or a parent folder is a version-control checkout (unless `allow_parent_vcs_checkout` is enabled for parent folders), the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `deploy_plugin()` and `deploy_theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs, or a plugin install folder that already holds multiple plugin files. |
+| `policy_blocked` | A new install's package or folder is already there, the target is a symlink, the target or a parent folder is a version-control checkout (unless `allow_parent_vcs_checkout` is enabled for parent folders), the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `deploy_plugin()` and `deploy_theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs, or a plugin install folder that already holds multiple plugin files. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
 | `preflight_failed` | The ZIP or site wasn't ready for WordPress, such as when the site doesn't use the `direct` filesystem method or a child theme's parent isn't installed. |
 | `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
 | `lock_unavailable` | The runner couldn't take WordPress's update lock. |
 | `archive_integrity_failed` | The local ZIP changed on disk before WordPress could use it. |
-| `deployment_maintenance_active` | WordPress's `.maintenance` file already existed before the run. |
+| `deployment_maintenance_active` | WordPress's `.maintenance` file was already active before the run (less than 10 minutes old, symlinked, or unreadable/malformed). |
 | `upgrader_failed` | WordPress refused, failed, or restored the old version, and prior state is confirmed intact. |
 
 ### Files may have changed
@@ -101,17 +101,20 @@ Rule names come from updater support's `ArchiveSafety`:
 | Reason | What it means | Detail |
 | --- | --- | --- |
 | `ref_mismatch` | ZIP commit didn't match `selected_commit`. | None |
-| `preflight_maintenance_active` | WordPress's `.maintenance` file was already present. | None |
+| `preflight_maintenance_active` | WordPress's `.maintenance` file was already active (less than 10 minutes old, symlinked, or unreadable/malformed). | None |
 | `filesystem_unsupported` | WordPress isn't using the `direct` filesystem method (`FS_METHOD`, `get_filesystem_method()`, or `$wp_filesystem`). | None |
+| `target_is_symlink` | Target folder itself is a symbolic link (live or dangling). Never overridden by `allow_parent_vcs_checkout`. | None |
 | `target_is_working_copy` | Target folder directly holds a version-control marker. | None |
-| `parent_vcs_checkout` | An ancestor folder above the target (or WordPress root) holds a version-control marker and `allow_parent_vcs_checkout` wasn't enabled. | None |
+| `parent_vcs_checkout` | An ancestor folder above the target (including resolved symlinked ancestors or WordPress root) holds a version-control marker and `allow_parent_vcs_checkout` wasn't enabled. | None |
 
 ### The update lock
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
-| `lock_held` | Another process holds an unexpired lock, or WordPress itself is being updated (`core_updater.lock` is less than 15 minutes old). | None |
-| `lock_token_invalid` | The stored `auto_updater.lock` or `core_updater.lock` value is malformed. | None |
+| `lock_held` | Another process holds an unexpired `auto_updater.lock`. | None |
+| `lock_token_invalid` | The stored `auto_updater.lock` value is malformed. | None |
+| `core_lock_held` | WordPress itself is being updated (`core_updater.lock` is less than 15 minutes old). | None |
+| `core_lock_invalid` | The stored `core_updater.lock` value is malformed. This package never deletes `core_updater.lock`. | None |
 | `lock_stale_release_failed` | An expired lock couldn't be removed. | None |
 | `lock_stale_reinsert_failed` | An expired lock was removed, but the new one couldn't be saved. | None |
 | `lock_storage` | The lock row couldn't be found, read, or changed, or its cached copy couldn't be cleared. | None |
@@ -121,11 +124,11 @@ Rule names come from updater support's `ArchiveSafety`:
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
-| `core_invalid_request` | Bad inputs, changed ZIP, another plugin took over the download or unpacking step, or invalid/missing parent theme. | Request or theme cause |
+| `core_invalid_request` | Bad inputs, changed ZIP, `ZipArchive` unavailable or disabled via `unzip_file_use_ziparchive`, another plugin took over the download or unpacking step, or invalid/missing parent theme. | Request or theme cause |
 | `core_wordpress_refused` | WordPress's upgrader returned `false`. | None |
 | `core_wordpress_failed` | WordPress's upgrader returned a `WP_Error`. | Upgrader or source cause, or none |
 | `core_wordpress_restored` | WordPress rolled back a plugin update after a fatal error. | None |
-| `core_wordpress_uncertain` | Unexpected return, thrown error, temporary-backup restore failure, or hook-removal failure. | `exception`, `php_error`, `temp_backup_restore_failed`, `hook_removal_failed`, or none |
+| `core_wordpress_uncertain` | Unexpected return, thrown error, or temporary-backup restore failure. | `exception`, `php_error`, `temp_backup_restore_failed`, or none |
 | `core_operation_mismatch` | Completion hook didn't match this single run. | None |
 
 Request and theme causes for `core_invalid_request`: `input_invalid`, `identifier_mismatch`, `archive_changed`, `archive_changed_cleaned`, `archive_changed_identity`, `archive_changed_digest`, `archive_inconsistent`, `zip_unavailable`, `unverified_pre_download_result`, `unverified_pre_unzip_result`, `theme_archive_invalid`, `theme_parent_invalid`, and `theme_parent_missing`.

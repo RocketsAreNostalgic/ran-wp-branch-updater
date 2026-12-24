@@ -44,7 +44,7 @@ final class BranchDeploymentRunner {
 	 * @throws BranchFailure When lock storage, lock release, or durability is ambiguous ($ambiguous = true).
 	 */
 	public function run( BranchTarget $target, BranchHost $host ): Outcome|string {
-		$state = array(
+		$state                   = array(
 			'artifact'          => null,
 			'fenced'            => false,
 			'cleanup_attempted' => false,
@@ -53,8 +53,26 @@ final class BranchDeploymentRunner {
 			'reason'            => null,
 			'detail'            => null,
 		);
+		$shutdown_artifact_armed = false;
+		$shutdown_artifact_clean = null;
 		try {
-			$artifact       = $this->prepare_before_lock( $target, $host, $state );
+			$artifact = $this->prepare_before_lock( $target, $host, $state );
+			if ( function_exists( 'add_action' ) ) {
+				$shutdown_artifact_armed = true;
+				$shutdown_artifact_clean = static function () use ( $artifact, &$state, &$shutdown_artifact_armed ): void {
+					if ( ! $shutdown_artifact_armed || $state['cleanup_attempted'] ) {
+						return;
+					}
+					$shutdown_artifact_armed = false;
+					try {
+						$artifact->cleanup();
+					} catch ( Throwable ) {
+						// Best-effort archive unlink on fatal shutdown; never mask the engine fatal.
+						return;
+					}
+				};
+				add_action( 'shutdown', $shutdown_artifact_clean, PHP_INT_MAX - 2, 0 );
+			}
 			$state['stage'] = Outcome::LOCK_UNAVAILABLE;
 			$outcome        = $host->with_lock(
 				function () use ( $target, $host, $artifact, &$state ): Outcome {
@@ -71,6 +89,10 @@ final class BranchDeploymentRunner {
 		} catch ( Throwable $failure ) {
 			$outcome = $this->handle_failure( $failure, $state );
 		} finally {
+			$shutdown_artifact_armed = false;
+			if ( null !== $shutdown_artifact_clean && function_exists( 'remove_action' ) ) {
+				remove_action( 'shutdown', $shutdown_artifact_clean, PHP_INT_MAX - 2 );
+			}
 			$state['artifact'] = null;
 		}
 		if ( $state['cleanup_failed'] && null === $state['reason'] ) {
@@ -197,13 +219,29 @@ final class BranchDeploymentRunner {
 		$maximum_artifact_bytes = $options->maximum_artifact_bytes;
 		$acquire                = static fn (): PreparedArchive => PreparedArchive::download_and_validate( $resolved_ref, $download, $target, $staging_directory, $maximum_artifact_bytes );
 		$host                   = new StandaloneWordPressHost( $target, $acquire, $options->lock ?? new WordPressUpdaterLock() );
+		$shutdown_dir_armed     = null !== $owned_dir && function_exists( 'add_action' );
+		$shutdown_dir_clean     = static function () use ( &$owned_dir, &$shutdown_dir_armed ): void {
+			if ( ! $shutdown_dir_armed ) {
+				return;
+			}
+			$shutdown_dir_armed = false;
+			self::remove_owned_staging_directory( $owned_dir );
+		};
+		if ( $shutdown_dir_armed ) {
+			add_action( 'shutdown', $shutdown_dir_clean, PHP_INT_MAX - 1, 0 );
+		}
 		try {
 			$this->run( $target, $host );
 		} catch ( BranchFailure $failure ) {
-			$dir_failed = self::remove_owned_staging_directory( $owned_dir );
-			$owned_dir  = null;
+			$shutdown_dir_armed = false;
+			$dir_failed         = self::remove_owned_staging_directory( $owned_dir );
+			$owned_dir          = null;
 			throw $dir_failed && ! $failure->cleanup_failed ? $failure->with_cleanup_failed() : $failure;
 		} finally {
+			$shutdown_dir_armed = false;
+			if ( function_exists( 'remove_action' ) ) {
+				remove_action( 'shutdown', $shutdown_dir_clean, PHP_INT_MAX - 1 );
+			}
 			if ( self::remove_owned_staging_directory( $owned_dir ) ) {
 				$host->result['cleanup_failed'] = true;
 				$host->result['reason']       ??= FailureReason::CLEANUP_ALSO_FAILED;
@@ -429,12 +467,14 @@ final class BranchDeploymentRunner {
 		if ( null === $target_directory ) {
 			return Outcome::POLICY_BLOCKED;
 		}
-		if ( TargetWorkingCopy::is_working_copy( $target_directory ) ) {
-			$state['reason'] = FailureReason::TARGET_IS_WORKING_COPY;
-			return Outcome::POLICY_BLOCKED;
-		}
-		if ( ! $target->allow_parent_vcs_checkout && self::has_parent_vcs_checkout( $target_directory ) ) {
-			$state['reason'] = FailureReason::PARENT_VCS_CHECKOUT;
+		$extra_roots    = defined( 'ABSPATH' ) && '' !== trim( ABSPATH ) ? array( ABSPATH ) : array();
+		$target_refusal = TargetWorkingCopy::target_refusal( $target_directory, $target->allow_parent_vcs_checkout, $extra_roots );
+		if ( null !== $target_refusal ) {
+			$state['reason'] = match ( $target_refusal ) {
+				'target_symlink'      => FailureReason::TARGET_IS_SYMLINK,
+				'target_working_copy' => FailureReason::TARGET_IS_WORKING_COPY,
+				default               => FailureReason::PARENT_VCS_CHECKOUT,
+			};
 			return Outcome::POLICY_BLOCKED;
 		}
 		$host->mark_mutation_started();
@@ -467,9 +507,14 @@ final class BranchDeploymentRunner {
 		if ( null === $baseline && ! $present ) {
 			return;
 		}
-		$reason = null !== $target_directory && TargetWorkingCopy::is_working_copy( $target_directory )
-			? FailureReason::TARGET_IS_WORKING_COPY
-			: null;
+		$reason = null;
+		if ( null !== $target_directory ) {
+			if ( TargetWorkingCopy::is_symlinked_target( $target_directory ) ) {
+				$reason = FailureReason::TARGET_IS_SYMLINK;
+			} elseif ( TargetWorkingCopy::is_working_copy( $target_directory ) ) {
+				$reason = FailureReason::TARGET_IS_WORKING_COPY;
+			}
+		}
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
 		throw new BranchFailure( 'Install target already exists.', $reason, Outcome::POLICY_BLOCKED );
 	}
@@ -554,7 +599,13 @@ final class BranchDeploymentRunner {
 		};
 	}
 
-	/** @phpstan-impure */
+	/**
+	 * Report whether WordPress maintenance mode is actively in effect, honoring Core's 10-minute $upgrading expiry.
+	 *
+	 * Missing .maintenance returns false; symlinks, unreadable files, or malformed markers fail closed as active.
+	 *
+	 * @phpstan-impure
+	 */
 	private function is_maintenance_active(): bool {
 		$path = $this->maintenance_path;
 		if ( null === $path ) {
@@ -564,7 +615,19 @@ final class BranchDeploymentRunner {
 			$path = rtrim( ABSPATH, '/\\' ) . '/.maintenance';
 		}
 		clearstatcache( true, $path );
-		return file_exists( $path ) || is_link( $path );
+		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
+			return false;
+		}
+		if ( is_link( $path ) || ! is_file( $path ) ) {
+			return true;
+		}
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded read of local .maintenance timestamp without executing PHP.
+		$contents = @file_get_contents( $path, false, null, 0, 513 );
+		if ( ! is_string( $contents ) || strlen( $contents ) > 512 || 1 !== preg_match( '/\A<\?php\s+\$upgrading\s*=\s*([1-9][0-9]{0,18})\s*;\s*(?:\?>\s*)?\z/', $contents, $matches ) ) {
+			return true;
+		}
+		$upgrading = (int) $matches[1];
+		return (string) $upgrading !== $matches[1] || ( time() - $upgrading ) < 600;
 	}
 
 	private function resolve_target_directory( BranchTarget $target ): ?string {
@@ -580,54 +643,6 @@ final class BranchDeploymentRunner {
 		}
 		$root = get_theme_root( $target->installed_identifier ?? $target->slug );
 		return '' === trim( $root ) ? null : rtrim( $root, '/\\' ) . '/' . $target->slug;
-	}
-
-	/**
-	 * Detect a VCS checkout in any ancestor directory above the target folder (or ABSPATH and its ancestors).
-	 *
-	 * @phpstan-impure
-	 */
-	private static function has_parent_vcs_checkout( string $raw_target_directory ): bool {
-		$target = rtrim( $raw_target_directory, '/\\' );
-		if ( '' === $target ) {
-			return false;
-		}
-		$starts = array();
-		$parent = dirname( $target );
-		if ( '' !== $parent && $parent !== $target ) {
-			$starts[]    = $parent;
-			$real_parent = realpath( $parent );
-			if ( false !== $real_parent && $real_parent !== $parent ) {
-				$starts[] = $real_parent;
-			}
-		}
-		if ( defined( 'ABSPATH' ) && '' !== trim( ABSPATH ) ) {
-			$abspath = rtrim( ABSPATH, '/\\' );
-			if ( '' !== $abspath && $abspath !== $target ) {
-				$starts[] = $abspath;
-				$real_abs = realpath( $abspath );
-				if ( false !== $real_abs && $real_abs !== $abspath && $real_abs !== $target ) {
-					$starts[] = $real_abs;
-				}
-			}
-		}
-		$visited = array();
-		foreach ( $starts as $start ) {
-			$current = $start;
-			while ( '' !== $current && ! isset( $visited[ $current ] ) ) {
-				$visited[ $current ] = true;
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Ancestors above open_basedir emit warnings while returning false cleanly.
-				if ( @TargetWorkingCopy::is_working_copy( $current ) ) {
-					return true;
-				}
-				$next = dirname( $current );
-				if ( $next === $current ) {
-					break;
-				}
-				$current = $next;
-			}
-		}
-		return false;
 	}
 
 	/**

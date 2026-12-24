@@ -38,7 +38,7 @@ too.
 ## If it isn't a support question
 
 - **For a security problem,** don't put any details in an issue, a pull request, or a
-  commit. [Tell us privately](SECURITY.md).
+  commit. [Tell us privately](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/SECURITY.md).
 - **For someone's behavior,** use the private contact in our [Code of Conduct](https://github.com/RocketsAreNostalgic/.github/blob/main/CODE_OF_CONDUCT.md).
 - **To give your own plugin or theme updates,** use the [release updater](https://github.com/RocketsAreNostalgic/ran-wp-release-updater).
   This library isn't made for that.

@@ -24,7 +24,11 @@
     "ext-hash": "*",
     "ext-json": "*",
     "ext-zip": "*",
-    "rocketsarenostalgic/updater-support": "^1.0.0-beta.20"
+    "rocketsarenostalgic/updater-support": "^1.0.0-beta.21"
+  },
+  "suggest": {
+    "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII ZIP paths that need Unicode normalization, such as combining accents.",
+    "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII ZIP paths."
   },
   "require-dev": {
     "phpcompatibility/php-compatibility": "10.0.0-alpha2",
