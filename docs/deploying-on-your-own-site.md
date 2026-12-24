@@ -199,11 +199,15 @@ Two kinds of error are thrown instead:
 
 If `BranchFailure` is thrown, or the outcome is one where [files may have changed](failure-reasons.md#files-may-have-changed), **don't try again automatically**.
 
-During an update, WordPress moves the old files to `wp-content/upgrade-temp-backup/`. On failure, this package runs WordPress's temporary-backup restore or cleanup synchronously before releasing the update lock instead of waiting for PHP shutdown. If another plugin throws an error just after an update succeeds, the old version is put back, and the result is still uncertain. Even so, inspect the site before retrying or repairing anything:
+During an update, WordPress moves the old files to `wp-content/upgrade-temp-backup/`. On failure, this package runs WordPress's temporary-backup restore or cleanup synchronously before releasing the update lock instead of waiting for PHP shutdown. If another plugin throws an error just after an update succeeds, the old version is put back, and the result is still uncertain. If synchronous restoration fails, this package deliberately puts the whole site in maintenance mode (which WordPress ignores after 10 minutes), even if the package was inactive, and reports `restoration_uncertain` (`core_wordpress_uncertain` / `temp_backup_restore_failed`).
+
+If PHP crashes or hits a fatal error mid-update, shutdown recovery tries to restore the old files, clear `.maintenance`, and unlink the staged ZIP. If restoration fails or the live target cannot be confirmed, this package keeps or turns `.maintenance` back on (ignored by WordPress after 10 minutes, even if the package was inactive) and keeps `auto_updater.lock` on purpose for up to an hour.
+
+Because updates run directly through WordPress's plugin and theme upgraders instead of `WP_Automatic_Updater`, WordPress 6.6+'s post-update loopback check does not run: a new active plugin version that installs cleanly and then crashes on a later request stays installed and can be reported as deployed. Even so, inspect the site before retrying or repairing anything:
 
 1. **The site loads.** If it's stuck in maintenance mode, look for a `.maintenance` file in WordPress's root folder.
 2. **The plugin or theme is complete.** Check its files, its version, and whether it's active. If files are missing or restoration failed, look in `wp-content/upgrade-temp-backup/` for the old ones.
-3. **The update lock is free,** if the reason was `lock_storage` or `lock_release`. A lock that's left behind expires after an hour.
+3. **The update lock is free,** if the reason was `lock_storage` or `lock_release`, or if PHP crashed mid-update and shutdown restoration failed (in which case the lock is kept on purpose). A lock that's left behind expires after an hour.
 4. **No temporary files are left behind,** if `cleanup_failed` is `true`. Look in the staging folder.
 
 ## What Booster adds

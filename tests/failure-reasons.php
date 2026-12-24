@@ -171,7 +171,7 @@ $run_scenario = static function ( array $o = array() ) use ( $root, $valid_plugi
 	$operation = (string) ( $o['operation'] ?? 'update' );
 	$subdir    = array_key_exists( 'subdirectory', $o ) ? $o['subdirectory'] : 'demo';
 	$id        = 'update' === $operation ? (string) ( $o['declared_identifier'] ?? ( 'theme' === $pkg_type ? 'demo' : 'demo/demo.php' ) ) : null;
-	$target    = new BranchTarget( $pkg_type, 'demo', $operation, is_string( $subdir ) ? $subdir : null, $id, $o['expected_identifier'] ?? null, $o['selected_commit'] ?? null );
+	$target    = new BranchTarget( $pkg_type, 'demo', $operation, is_string( $subdir ) ? $subdir : null, $id, $o['expected_identifier'] ?? null, $o['selected_commit'] ?? null, false, (bool) ( $o['allow_parent_vcs_checkout'] ?? false ) );
 	$fixture   = (string) ( $o['zip'] ?? ( 'theme' === $pkg_type ? $valid_theme : $valid_plugin ) );
 	$limit     = (int) ( $o['limit'] ?? 10485760 );
 	$ref       = (string) ( $o['ref'] ?? 'abc123' );
@@ -208,17 +208,29 @@ $run_scenario = static function ( array $o = array() ) use ( $root, $valid_plugi
 	};
 	$executor = new WordPressCorePackageExecutor( $core_op );
 	$target_d = isset( $o['target_directory'] ) && is_string( $o['target_directory'] ) ? $o['target_directory'] : $root . '/plugins/demo';
+	$maint_p  = isset( $o['maintenance_path'] ) && is_string( $o['maintenance_path'] )
+		? $o['maintenance_path']
+		: ( (bool) ( $o['maintenance_active'] ?? false ) ? $root . '/.maintenance-on' : $root . '/.maintenance-off' );
 	$runner   = new BranchDeploymentRunner(
 		$executor,
-		(bool) ( $o['maintenance_active'] ?? false ) ? $root . '/.maintenance-on' : $root . '/.maintenance-off',
+		$maint_p,
 		static fn (): string => $target_d
 	);
 	$outcome  = $runner->run( $target, $host );
 	return array( $outcome, $host );
 };
 
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create active maintenance marker for preflight maintenance check.
-file_put_contents( $root . '/.maintenance-on', '<?php $upgrading = time();' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create active maintenance marker with literal timestamp matching WordPress Core's .maintenance format.
+file_put_contents( $root . '/.maintenance-on', '<?php $upgrading = ' . time() . ';' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create expired maintenance marker (> 600s old) to prove Core 10-minute expiry parity.
+file_put_contents( $root . '/.maintenance-expired', '<?php $upgrading = ' . ( time() - 601 ) . ';' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create malformed maintenance marker to prove fail-closed handling.
+file_put_contents( $root . '/.maintenance-malformed', '<?php $upgrading = "invalid";' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create int64-overflow maintenance marker to prove fail-closed handling.
+file_put_contents( $root . '/.maintenance-overflow', '<?php $upgrading = 9999999999999999999;' );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create oversized (>512 byte) expired maintenance marker with trailing whitespace so the >512-byte bound itself is exercised.
+file_put_contents( $root . '/.maintenance-oversized', '<?php $upgrading = ' . ( time() - 601 ) . ';' . str_repeat( ' ', 520 ) );
+symlink( $root . '/.maintenance-expired', $root . '/.maintenance-symlink' );
 
 // 1. Unconditional working-copy refusal for all 4 VCS markers (file, dir, symlink, dangling) on plugin & theme.
 $working_root = $root . '/working-copy';
@@ -261,6 +273,70 @@ foreach ( array( 'plugin', 'theme' ) as $pkg_type ) {
 rmdir( $working_root . '/demo' );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove empty working-copy root.
 rmdir( $working_root );
+
+// 1b. Symlinked target directories are refused unconditionally (even with allow_parent_vcs_checkout: true); symlinked ancestors resolving inside a VCS checkout report PARENT_VCS_CHECKOUT unless opted in.
+$symlink_real = $root . '/symlink-real-demo';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directory target for symlink proof.
+mkdir( $symlink_real, 0700, true );
+$symlink_target = $root . '/symlink-link-demo';
+symlink( $symlink_real, $symlink_target );
+try {
+	foreach ( array( false, true ) as $allow_parent ) {
+		[$sym_out, $sym_host] = $run_scenario(
+			array(
+				'target_directory'          => $symlink_target,
+				'allow_parent_vcs_checkout' => $allow_parent,
+			)
+		);
+		$assert(
+			Outcome::POLICY_BLOCKED === $sym_out && FailureReason::TARGET_IS_SYMLINK === $sym_host->reason && 0 === $sym_host->fences,
+			'symlinked target refused unconditionally as TARGET_IS_SYMLINK (allow_parent=' . ( $allow_parent ? 'true' : 'false' ) . ')'
+		);
+	}
+} finally {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove target symlink fixture.
+	unlink( $symlink_target );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove real symlink target directory.
+	rmdir( $symlink_real );
+}
+
+$vcs_parent = $root . '/vcs-parent-repo';
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create VCS-marked parent directory and nested target.
+mkdir( $vcs_parent . '/nested/demo', 0700, true );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create ancestor .git marker.
+file_put_contents( $vcs_parent . '/.git', 'gitdir: /tmp/fake' );
+$parent_alias = $root . '/alias-parent';
+symlink( $vcs_parent . '/nested', $parent_alias );
+try {
+	[$anc_blocked_out, $anc_blocked_host] = $run_scenario(
+		array(
+			'target_directory'          => $parent_alias . '/demo',
+			'allow_parent_vcs_checkout' => false,
+		)
+	);
+	$assert(
+		Outcome::POLICY_BLOCKED === $anc_blocked_out && FailureReason::PARENT_VCS_CHECKOUT === $anc_blocked_host->reason && 0 === $anc_blocked_host->fences,
+		'symlinked ancestor resolving inside VCS checkout is refused as PARENT_VCS_CHECKOUT'
+	);
+	[$anc_allowed_out] = $run_scenario(
+		array(
+			'target_directory'          => $parent_alias . '/demo',
+			'allow_parent_vcs_checkout' => true,
+		)
+	);
+	$assert( Outcome::DEPLOYED === $anc_allowed_out, 'symlinked ancestor inside VCS checkout proceeds when allow_parent_vcs_checkout is true' );
+} finally {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove ancestor symlink fixture.
+	unlink( $parent_alias );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove ancestor .git marker.
+	unlink( $vcs_parent . '/.git' );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove nested demo directory.
+	rmdir( $vcs_parent . '/nested/demo' );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove nested parent directory.
+	rmdir( $vcs_parent . '/nested' );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove VCS parent root.
+	rmdir( $vcs_parent );
+}
 
 // 2. Core execution failures & restoration classification (including positive target-absence check for failed fresh installs).
 foreach ( array(
@@ -332,9 +408,33 @@ $assert( Outcome::RESTORATION_UNCERTAIN === $unreadable_out && FailureReason::BA
 );
 $assert( Outcome::RESTORATION_UNCERTAIN === $changed_out && FailureReason::BASELINE_CHANGED === $changed_host->reason && 'remove_old_failed' === $changed_host->detail, 'changed baseline retains core detail' );
 
-// Maintenance active, identifier mismatch, adopt failed, ref mismatch.
+// Maintenance active (fresh, malformed, symlinked), expired (>600s allowed), identifier mismatch, ref mismatch.
 [$m_out, $m_host] = $run_scenario( array( 'maintenance_active' => true ) );
-$assert( Outcome::DEPLOYMENT_MAINTENANCE_ACTIVE === $m_out && FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE === $m_host->reason, 'pre-mutation maintenance records PREFLIGHT_MAINTENANCE_ACTIVE' );
+$assert( Outcome::DEPLOYMENT_MAINTENANCE_ACTIVE === $m_out && FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE === $m_host->reason, 'fresh maintenance file records PREFLIGHT_MAINTENANCE_ACTIVE' );
+
+[$m_exp_out] = $run_scenario( array( 'maintenance_path' => $root . '/.maintenance-expired' ) );
+$assert( Outcome::DEPLOYED === $m_exp_out, 'expired maintenance file (>600s) does not block deployment' );
+
+// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Fail on any PHP 8.5 float-string cast warning during overflow marker checks.
+set_error_handler(
+	static function ( int $severity, string $message, string $file, int $line ): bool {
+		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI test diagnostic only.
+		throw new ErrorException( $message, 0, $severity, $file, $line );
+	}
+);
+try {
+	foreach ( array(
+		'malformed' => $root . '/.maintenance-malformed',
+		'overflow'  => $root . '/.maintenance-overflow',
+		'oversized' => $root . '/.maintenance-oversized',
+		'symlinked' => $root . '/.maintenance-symlink',
+	) as $maint_label => $maint_file ) {
+		[$m_bad_out, $m_bad_host] = $run_scenario( array( 'maintenance_path' => $maint_file ) );
+		$assert( Outcome::DEPLOYMENT_MAINTENANCE_ACTIVE === $m_bad_out && FailureReason::PREFLIGHT_MAINTENANCE_ACTIVE === $m_bad_host->reason, $maint_label . ' maintenance file fails closed as PREFLIGHT_MAINTENANCE_ACTIVE' );
+	}
+} finally {
+	restore_error_handler();
+}
 
 [$id_out, $id_host] = $run_scenario(
 	array(
@@ -357,6 +457,17 @@ file_put_contents( $raw_not_zip, 'not a zip' );
 foreach ( array(
 	'not a zip'                => array( $raw_not_zip, FailureReason::ZIP_INVALID, null, array( 'operation' => 'install' ) ),
 	'unsafe path'              => array( $make_zip( array( 'repository/../demo/demo.php' => $plugin_source() ) ), FailureReason::PATH_UNSAFE, 'path_dot_segment', array( 'operation' => 'install' ) ),
+	'root vcs marker'          => array(
+		$make_zip(
+			array(
+				'repository/demo/demo.php' => $plugin_source(),
+				'repository/.git/config'   => '[core]',
+			)
+		),
+		FailureReason::PATH_UNSAFE,
+		'path_root_vcs_marker',
+		array( 'operation' => 'install' ),
+	),
 	'missing subdirectory'     => array( $make_zip( array( 'repository/other/demo.php' => $plugin_source() ) ), FailureReason::SUBDIRECTORY_MISSING, null, array( 'operation' => 'install' ) ),
 	'package dir missing'      => array(
 		$make_zip( array( 'repository/' => '' ) ),

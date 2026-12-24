@@ -84,7 +84,7 @@ The runner skips the downgrade check and requires the ZIP's `resolved_ref` to ma
 
 The runner always stops with `policy_blocked` (`target_is_working_copy`) if the target folder directly contains `.git`, `.svn`, `.hg`, or `.bzr` (file, folder, symlink, or broken link). There is no override.
 
-If an ancestor folder above the target (or WordPress's root folder) contains one of those markers, the runner also stops by default with `policy_blocked` (`parent_vcs_checkout`). Sites intentionally managed under a parent repository can opt in by setting `allow_parent_vcs_checkout: true` on `BranchTarget` (or `BranchDeploymentOptions`), which also tells WordPress's automatic updater to allow updates inside that parent checkout for this run. The deployment then changes files inside that checkout, so Git may show them as uncommitted changes, and a later checkout or reset there can undo the deployment. Composer files don't trigger either check.
+If an ancestor folder above the target (or WordPress's root folder) contains one of those markers, the runner also stops by default with `policy_blocked` (`parent_vcs_checkout`). Sites intentionally managed under a parent repository can opt in by setting `allow_parent_vcs_checkout: true` on `BranchTarget` (or `BranchDeploymentOptions`). The deployment then changes files inside that checkout, so Git may show them as uncommitted changes, and a later checkout or reset there can undo the deployment. Composer files don't trigger either check.
 
 ## Classes Booster uses by themselves
 

@@ -1,3 +1,5 @@
+*.php text eol=lf
+
 /.agents export-ignore
 /.gitattributes export-ignore
 /.github export-ignore
@@ -6,8 +8,10 @@
 /.phpcs.xml export-ignore
 /.release-please-manifest.json export-ignore
 /AGENTS.md export-ignore
+/CHANGELOG.md export-ignore
 /CONTRIBUTING.md export-ignore
 /RELEASING.md export-ignore
+/SECURITY.md export-ignore
 /composer.lock export-ignore
 /docs export-ignore
 /phpstan-maintained.neon export-ignore
@@ -15,3 +19,4 @@
 /release-please-config.json export-ignore
 /scripts export-ignore
 /tests export-ignore
+/vendor export-ignore

@@ -20,12 +20,24 @@ use Throwable;
 class WordPressUpdaterLock extends SharedUpdaterLock {
 
 	private ?FailureReason $contention_reason = null;
+	private static bool $retain_on_shutdown   = false;
+
+	/**
+	 * Signal an active run() shutdown guard to retain auto_updater.lock after a failed crash recovery.
+	 *
+	 * @internal
+	 */
+	public static function retain_lock_on_shutdown(): void {
+		self::$retain_on_shutdown = true;
+	}
 
 	/**
 	 * Execute one callback while holding the exact auto_updater.lock token.
 	 *
 	 * Preserves storage failures (LOCK_STORAGE) rather than collapsing them to
 	 * release failures (LOCK_RELEASE), keeping any operation failure as cause.
+	 * Registers a disarmed-on-normal-exit shutdown callback at PHP_INT_MAX so a
+	 * fatal error bypassing finally releases the lock unless crash recovery failed.
 	 *
 	 * @template T
 	 * @param callable(): T $operation
@@ -33,14 +45,40 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @throws BranchFailure When the lock is held/invalid, or lock storage/release is ambiguous.
 	 */
 	public function run( callable $operation ): mixed {
-		$token             = $this->acquire();
-		$operation_failure = null;
+		self::$retain_on_shutdown = false;
+		$token                    = $this->acquire();
+		$operation_failure        = null;
+		$shutdown_armed           = true;
+		$shutdown_release         = function () use ( $token, &$shutdown_armed ): void {
+			if ( ! $shutdown_armed ) {
+				return;
+			}
+			$shutdown_armed = false;
+			if ( self::$retain_on_shutdown ) {
+				self::$retain_on_shutdown = false;
+				return;
+			}
+			try {
+				$this->release( $token );
+			} catch ( Throwable ) {
+				// Best-effort release on fatal shutdown; never mask the engine fatal.
+				return;
+			}
+		};
+		if ( function_exists( 'add_action' ) ) {
+			add_action( 'shutdown', $shutdown_release, PHP_INT_MAX, 0 );
+		}
 		try {
 			return $operation();
 		} catch ( Throwable $failure ) {
 			$operation_failure = $failure;
 			throw $failure;
 		} finally {
+			$shutdown_armed           = false;
+			self::$retain_on_shutdown = false;
+			if ( function_exists( 'remove_action' ) ) {
+				remove_action( 'shutdown', $shutdown_release, PHP_INT_MAX );
+			}
 			try {
 				$released = $this->release( $token );
 			} catch ( BranchFailure $failure ) {
@@ -102,6 +140,8 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 			}
 			$this->contention_reason = match ( $failure->reason() ) {
 				'lock_token_invalid'         => FailureReason::LOCK_TOKEN_INVALID,
+				'core_lock_held'             => FailureReason::CORE_LOCK_HELD,
+				'core_lock_invalid'          => FailureReason::CORE_LOCK_INVALID,
 				'lock_stale_release_failed'  => FailureReason::LOCK_STALE_RELEASE_FAIL,
 				'lock_stale_reinsert_failed' => FailureReason::LOCK_STALE_REINSERT_FAIL,
 				default                      => FailureReason::LOCK_HELD,

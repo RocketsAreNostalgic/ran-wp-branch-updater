@@ -169,7 +169,7 @@ $root = ( is_string( $tmp ) ? $tmp : sys_get_temp_dir() ) . '/ran-branch-arch-ru
 mkdir( $root . '/custody', 0700, true );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated plugins root.
 mkdir( $root . '/plugins', 0700, true );
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_PLUGIN_DIR; needed by WordPressCorePackageExecutor::vcs_filter().
+// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines WP_PLUGIN_DIR for standalone target-path proofs.
 define( 'WP_PLUGIN_DIR', $root . '/plugins' );
 
 $source_zip = $root . '/plugin.zip';

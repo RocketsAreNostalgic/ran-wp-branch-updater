@@ -20,7 +20,7 @@ use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 final class RAN_WP_Branch_Updater_GuardState {
 	/** @var array<string,callable> */
 	public static array $filters = array();
-	/** @var array<string,callable> */
+	/** @var array<string,array<int,list<callable>>> */
 	public static array $actions = array();
 	/** @var array<string,array<string,string>> */
 	public static array $disk_plugins = array();
@@ -28,6 +28,8 @@ final class RAN_WP_Branch_Updater_GuardState {
 	public static array $disk_themes = array();
 	public static string $theme_root = '';
 	public static string $temp_dir   = '';
+	public static string $probe_dir  = '';
+	public static string $probe_file = '';
 	public static int $executes      = 0;
 
 	public static function reset( string $theme_root, string $temp_dir ): void {
@@ -39,6 +41,16 @@ final class RAN_WP_Branch_Updater_GuardState {
 		self::$theme_root   = $theme_root;
 		self::$temp_dir     = $temp_dir;
 		self::$executes     = 0;
+	}
+
+	public static function run_action_hook( string $hook_name ): void {
+		$priorities = array_keys( self::$actions[ $hook_name ] ?? array() );
+		sort( $priorities );
+		foreach ( $priorities as $priority ) {
+			foreach ( self::$actions[ $hook_name ][ $priority ] ?? array() as $callback ) {
+				$callback();
+			}
+		}
 	}
 }
 
@@ -71,18 +83,35 @@ function remove_filter( string $hook_name, callable $callback, int $priority = 1
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
 function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-	RAN_WP_Branch_Updater_GuardState::$actions[ $hook_name ] = $callback;
+	RAN_WP_Branch_Updater_GuardState::$actions[ $hook_name ][ $priority ][] = $callback;
 	return true;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
 function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool {
-	unset( RAN_WP_Branch_Updater_GuardState::$actions[ $hook_name ] );
+	if ( isset( RAN_WP_Branch_Updater_GuardState::$actions[ $hook_name ][ $priority ] ) ) {
+		RAN_WP_Branch_Updater_GuardState::$actions[ $hook_name ][ $priority ] = array_values(
+			array_filter(
+				RAN_WP_Branch_Updater_GuardState::$actions[ $hook_name ][ $priority ],
+				static fn ( callable $entry ): bool => $entry !== $callback
+			)
+		);
+	}
 	return true;
 }
 /** @param callable|string|array<int,mixed>|false $callback */
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
 function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
-	return isset( RAN_WP_Branch_Updater_GuardState::$actions[ $hook_name ] ) ? 10 : false;
+	foreach ( RAN_WP_Branch_Updater_GuardState::$actions[ $hook_name ] ?? array() as $priority => $entries ) {
+		if ( false === $callback ) {
+			return array() !== $entries ? $priority : false;
+		}
+		foreach ( $entries as $entry ) {
+			if ( $entry === $callback ) {
+				return $priority;
+			}
+		}
+	}
+	return false;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress temp-dir stub.
 function get_temp_dir(): string {
@@ -183,8 +212,10 @@ try {
 					( RAN_WP_Branch_Updater_GuardState::$filters['upgrader_pre_download'] )( false, $archive_path, null, $extra );
 				}
 				RAN_WP_Branch_Updater_GuardState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
-				if ( is_callable( RAN_WP_Branch_Updater_GuardState::$actions['upgrader_process_complete'] ?? null ) ) {
-					( RAN_WP_Branch_Updater_GuardState::$actions['upgrader_process_complete'] )( new stdClass(), $extra );
+				foreach ( RAN_WP_Branch_Updater_GuardState::$actions['upgrader_process_complete'] ?? array() as $callbacks ) {
+					foreach ( $callbacks as $callback ) {
+						$callback( new stdClass(), $extra );
+					}
 				}
 				return true;
 			}
@@ -192,15 +223,65 @@ try {
 		$root . '/.maintenance'
 	);
 
-	// 1. Install pre-lock refusal over non-package folder, working copy (.git), dangling symlink, case collision, and already-installed package.
+	$cli_args = is_array( $argv ?? null ) ? $argv : array();
+	if ( isset( $cli_args[1] ) && '--fatal-owned-staging-probe' === $cli_args[1] && is_string( $cli_args[2] ?? null ) ) {
+		$report_path = $cli_args[2];
+		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
+		RAN_WP_Branch_Updater_GuardState::$probe_dir  = '';
+		RAN_WP_Branch_Updater_GuardState::$probe_file = '';
+		register_shutdown_function(
+			static function () use ( $report_path, $root ): void {
+				RAN_WP_Branch_Updater_GuardState::run_action_hook( 'shutdown' );
+				$owned_dir = RAN_WP_Branch_Updater_GuardState::$probe_dir;
+				$seen_file = RAN_WP_Branch_Updater_GuardState::$probe_file;
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist child owned-staging cleanup proof for parent assertion.
+				file_put_contents(
+					$report_path,
+					implode(
+						',',
+						array(
+							'' !== $owned_dir ? 1 : 0,
+							'' !== $seen_file && is_file( $seen_file ) ? 1 : 0,
+							'' !== $owned_dir && is_dir( $owned_dir ) ? 1 : 0,
+						)
+					)
+				);
+				if ( is_dir( $root ) ) {
+					foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean isolated child fixture tree.
+						( $entry->isLink() || ! $entry->isDir() ) ? unlink( $entry->getPathname() ) : rmdir( $entry->getPathname() );
+					}
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean isolated child fixture root.
+					rmdir( $root );
+				}
+			}
+		);
+		$fatal_runner = new BranchDeploymentRunner(
+			new WordPressCorePackageExecutor(
+				static function ( string $action, string $type, string $archive_path ): mixed {
+					unset( $action, $type );
+					RAN_WP_Branch_Updater_GuardState::$probe_file = $archive_path;
+					RAN_WP_Branch_Updater_GuardState::$probe_dir  = dirname( $archive_path );
+					exit( 1 );
+				}
+			),
+			$root . '/.maintenance'
+		);
+		$fatal_runner->deploy_plugin( 'demo', 'ref-fatal-dir', $copy_zip( $plugin_zip ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_GuardLock() ) );
+		exit( 0 );
+	}
+
+	// 1. Install pre-lock refusal over non-package folder, working copy (.git), dangling/live symlink, case collision, and already-installed package.
 	foreach ( array(
 		array( 'plugin', 'demo', 'folder', $root . '/plugins/demo', null ),
 		array( 'plugin', 'demo', 'vcs', $root . '/plugins/demo', FailureReason::TARGET_IS_WORKING_COPY ),
-		array( 'plugin', 'demo', 'dangling', $root . '/plugins/demo', null ),
+		array( 'plugin', 'demo', 'dangling', $root . '/plugins/demo', FailureReason::TARGET_IS_SYMLINK ),
+		array( 'plugin', 'demo', 'symlink_dir', $root . '/plugins/demo', FailureReason::TARGET_IS_SYMLINK ),
 		array( 'plugin', 'demo', 'case_alias', $root . '/plugins/Demo', null ),
 		array( 'plugin', 'demo', 'installed', $root . '/plugins/demo', null ),
 		array( 'theme', 'alt', 'folder', $root . '/themes/alt', null ),
 		array( 'theme', 'alt', 'vcs', $root . '/themes/alt', FailureReason::TARGET_IS_WORKING_COPY ),
+		array( 'theme', 'alt', 'symlink_dir', $root . '/themes/alt', FailureReason::TARGET_IS_SYMLINK ),
 		array( 'theme', 'alt', 'installed', $root . '/themes/alt', null ),
 	) as [$pkg_type, $slug, $case, $target_path, $expected_reason] ) {
 		RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
@@ -213,6 +294,10 @@ try {
 			}
 		} elseif ( 'dangling' === $case ) {
 			symlink( $root . '/missing-target', $target_path );
+		} elseif ( 'symlink_dir' === $case ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create live target directory behind symlink.
+			mkdir( $root . '/symlink-real-' . $slug, 0700, true );
+			symlink( $root . '/symlink-real-' . $slug, $target_path );
 		} elseif ( 'plugin' === $pkg_type ) {
 			RAN_WP_Branch_Updater_GuardState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
 		} else {
@@ -236,6 +321,11 @@ try {
 		} elseif ( 'dangling' === $case ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean dangling symlink.
 			unlink( $target_path );
+		} elseif ( 'symlink_dir' === $case ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean live target symlink.
+			unlink( $target_path );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean symlink target directory.
+			rmdir( $root . '/symlink-real-' . $slug );
 		}
 	}
 
@@ -387,6 +477,37 @@ try {
 	} finally {
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore standalone fixture $wp_filesystem global.
 		$GLOBALS['wp_filesystem'] = null;
+	}
+	// 6. Abrupt termination during deploy_plugin() runs BranchDeploymentRunner's shutdown:PHP_INT_MAX-1 owned staging-dir cleanup after PreparedArchive's shutdown:PHP_INT_MAX-2 archive unlink.
+	$owned_report = $root . '/owned-staging-report.txt';
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh child PHP process proves real deploy_plugin() default staging-dir shutdown cleanup.
+	$owned_proc = proc_open(
+		array( PHP_BINARY, __FILE__, '--fatal-owned-staging-probe', $owned_report ),
+		array(
+			0 => array( 'pipe', 'r' ),
+			1 => array( 'pipe', 'w' ),
+			2 => array( 'pipe', 'w' ),
+		),
+		$owned_pipes
+	);
+	$assert( is_resource( $owned_proc ), 'can start owned-staging shutdown probe' );
+	if ( is_resource( $owned_proc ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
+		fclose( $owned_pipes[0] );
+		stream_get_contents( $owned_pipes[1] );
+		stream_get_contents( $owned_pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe.
+		fclose( $owned_pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe.
+		fclose( $owned_pipes[2] );
+		$owned_exit = proc_close( $owned_proc );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local report written by child shutdown handler.
+		$owned_raw = is_file( $owned_report ) ? file_get_contents( $owned_report ) : false;
+		if ( is_file( $owned_report ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove child probe report.
+			unlink( $owned_report );
+		}
+		$assert( 0 !== $owned_exit && '1,0,0' === trim( (string) $owned_raw ), 'abrupt termination during deploy_plugin() removes both staged archive and default owned staging directory on shutdown' );
 	}
 } finally {
 	if ( is_dir( $root ) ) {

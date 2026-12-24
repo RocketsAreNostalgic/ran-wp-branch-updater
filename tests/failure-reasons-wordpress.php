@@ -25,8 +25,11 @@ final class RAN_WP_Branch_Updater_WordPressState {
 	public static bool $maintenance          = false;
 	public static string $fs_method          = 'direct';
 	public static ?object $fs_mutated_global = null;
+	public static bool $use_ziparchive       = true;
 	/** @var array<string,callable> */
 	public static array $filters = array();
+	/** @var array<string,array<int,list<callable>>> */
+	public static array $actions = array();
 	/** @var list<string> */
 	public static array $current_filters = array();
 	public static function in_maintenance(): bool {
@@ -36,6 +39,86 @@ final class RAN_WP_Branch_Updater_WordPressState {
 	public static function active_filters(): array {
 		return self::$current_filters;
 	}
+	public static function run_action_hook( string $hook_name ): void {
+		$priorities = array_keys( self::$actions[ $hook_name ] ?? array() );
+		sort( $priorities );
+		foreach ( $priorities as $priority ) {
+			foreach ( self::$actions[ $hook_name ][ $priority ] ?? array() as $callback ) {
+				$callback();
+			}
+		}
+	}
+}
+
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Standalone unit-test stand-in aliased to WP_Upgrader at runtime for temp-backup shutdown recovery.
+class RAN_WP_Branch_Updater_FatalUpgrader {
+	public mixed $result = null;
+	/** @var list<array{slug:string,src:string,dir:string}> */
+	protected array $temp_backups = array();
+	/** @var list<array{slug:string,src:string,dir:string}> */
+	protected array $temp_restores   = array();
+	public bool $restore_should_fail = false;
+	public bool $restore_should_exit = false;
+	public bool $delete_should_exit  = false;
+	public int $restore_calls        = 0;
+	public int $delete_calls         = 0;
+	public int $maintenance_clears   = 0;
+	public int $maintenance_enables  = 0;
+	/** @var list<string> */
+	public array $events = array();
+
+	/** @param list<array{slug:string,src:string,dir:string}> $backups */
+	public function seed_temp_backups( array $backups ): void {
+		$this->temp_backups = $backups;
+	}
+
+	/** @param array<int,array<string,string>> $temp_backups */
+	public function restore_temp_backup( array $temp_backups = array() ): bool|WP_Error {
+		++$this->restore_calls;
+		$this->events[] = 'restore';
+		if ( $this->restore_should_exit ) {
+			exit( 1 );
+		}
+		$targets = array() === $temp_backups ? $this->temp_restores : $temp_backups;
+		if ( array() === $targets ) {
+			return false;
+		}
+		if ( $this->restore_should_fail ) {
+			return new WP_Error( 'temp_backup_restore_failed', 'simulated failure' );
+		}
+		return true;
+	}
+
+	/** @param array<int,array<string,string>> $temp_backups */
+	public function delete_temp_backup( array $temp_backups = array() ): bool|WP_Error {
+		unset( $temp_backups );
+		++$this->delete_calls;
+		$this->events[] = 'delete';
+		if ( $this->delete_should_exit ) {
+			exit( 1 );
+		}
+		return true;
+	}
+
+	public function maintenance_mode( bool $enable = false ): void {
+		if ( ! defined( 'ABSPATH' ) ) {
+			return;
+		}
+		if ( $enable ) {
+			++$this->maintenance_enables;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Re-create synthetic fixture maintenance marker.
+			file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' );
+			return;
+		}
+		if ( is_file( ABSPATH . '.maintenance' ) ) {
+			++$this->maintenance_clears;
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clear synthetic fixture maintenance marker.
+			unlink( ABSPATH . '.maintenance' );
+		}
+	}
+}
+if ( ! class_exists( 'WP_Upgrader', false ) ) {
+	class_alias( RAN_WP_Branch_Updater_FatalUpgrader::class, 'WP_Upgrader' );
 }
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test-only database double.
@@ -102,17 +185,42 @@ function remove_filter( string $hook_name, callable $callback, int $priority = 1
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs.
 function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 	++RAN_WP_Branch_Updater_WordPressState::$hook_calls;
+	RAN_WP_Branch_Updater_WordPressState::$actions[ $hook_name ][ $priority ][] = $callback;
 	return true;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs.
 function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool {
 	++RAN_WP_Branch_Updater_WordPressState::$hook_calls;
+	if ( isset( RAN_WP_Branch_Updater_WordPressState::$actions[ $hook_name ][ $priority ] ) ) {
+		RAN_WP_Branch_Updater_WordPressState::$actions[ $hook_name ][ $priority ] = array_values(
+			array_filter(
+				RAN_WP_Branch_Updater_WordPressState::$actions[ $hook_name ][ $priority ],
+				static fn ( callable $entry ): bool => $entry !== $callback
+			)
+		);
+	}
 	return true;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress filter stub for unzip_file_use_ziparchive.
+function apply_filters( string $hook_name, mixed $value, mixed ...$args ): mixed {
+	if ( 'unzip_file_use_ziparchive' === $hook_name ) {
+		return RAN_WP_Branch_Updater_WordPressState::$use_ziparchive;
+	}
+	return $value;
 }
 /** @param callable|string|array<int,mixed>|false $callback */
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs.
 function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
 	++RAN_WP_Branch_Updater_WordPressState::$hook_calls;
+	if ( false !== $callback ) {
+		foreach ( RAN_WP_Branch_Updater_WordPressState::$actions[ $hook_name ] ?? array() as $prio => $entries ) {
+			foreach ( $entries as $entry ) {
+				if ( $entry === $callback ) {
+					return $prio;
+				}
+			}
+		}
+	}
 	return RAN_WP_Branch_Updater_WordPressState::$priority;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress function stub.
@@ -171,6 +279,173 @@ $prepared   = static function ( string $type, array $entries, string $operation 
 };
 $plugin_zip = array( 'repository/demo/demo.php' => "<?php\n/*\nPlugin Name: Demo\nVersion: 1.2.3\n*/\n" );
 $theme_zip  = static fn( string $extra = '' ): array => array( 'repository/demo/style.css' => "/*\nTheme Name: Demo\nVersion: 1.2.3\n" . $extra . "*/\n" );
+
+$cli_args = is_array( $argv ?? null ) ? $argv : array();
+if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli_args[1], '--fatal-probe=' ) ) {
+	$probe_mode        = substr( $cli_args[1], strlen( '--fatal-probe=' ) );
+	$report_path       = is_string( $cli_args[2] ?? null ) ? $cli_args[2] : '';
+	$probe_db          = new RAN_WP_Branch_Updater_WordPressDatabase();
+	$probe_db->inserts = array( 1 );
+	$probe_db->deletes = array( 1 );
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI child fixture models WordPress $wpdb global.
+	$GLOBALS['wpdb']                     = $probe_db;
+	$probe_lock                          = new WordPressUpdaterLock();
+	$probe_upgrader                      = new RAN_WP_Branch_Updater_FatalUpgrader();
+	$probe_upgrader->restore_should_fail = ( 'fail' === $probe_mode );
+	$probe_upgrader->restore_should_exit = ( 'mid_finalize' === $probe_mode );
+	$probe_upgrader->delete_should_exit  = ( 'mid_delete' === $probe_mode );
+	$probe_live_dir                      = WP_PLUGIN_DIR . '/demo';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create synthetic live plugin directory for missing-target and shutdown probes.
+	mkdir( $probe_live_dir, 0700, true );
+	register_shutdown_function(
+		static function () use ( $probe_upgrader, $probe_db, $report_path, $root ): void {
+			RAN_WP_Branch_Updater_WordPressState::run_action_hook( 'shutdown' );
+			$delete_queries = 0;
+			foreach ( $probe_db->queries as $sql ) {
+				if ( str_starts_with( $sql, 'DELETE' ) ) {
+					++$delete_queries;
+				}
+			}
+			$remaining_custody = glob( $root . '/custody/*' );
+			$summary           = implode(
+				',',
+				array(
+					$probe_upgrader->restore_calls,
+					$probe_upgrader->delete_calls,
+					is_file( ABSPATH . '.maintenance' ) ? 1 : 0,
+					is_array( $remaining_custody ) && array() !== $remaining_custody ? 1 : 0,
+					$delete_queries,
+					implode( '>', $probe_upgrader->events ),
+				)
+			);
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist child shutdown summary for parent assertion.
+			file_put_contents( $report_path, $summary );
+			foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
+				if ( $entry->isDir() ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove child fixture directories.
+					rmdir( $entry->getPathname() );
+				} else {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove child fixture files.
+					unlink( $entry->getPathname() );
+				}
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove child fixture root.
+			rmdir( $root );
+		}
+	);
+	$probe_target = new BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php' );
+	$probe_zip    = $make_zip( $plugin_zip );
+	$probe_exec   = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $probe_upgrader, $root, $probe_mode, $probe_live_dir ): mixed {
+			unset( $action, $type );
+			$extra = array( 'plugin' => 'demo/demo.php' );
+			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre( false, $archive_path, $probe_upgrader, $extra );
+			}
+			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
+			if ( is_callable( $observe_src ) ) {
+				$observe_src( $root . '/src', $root, $probe_upgrader, $extra );
+			}
+			// Simulate WordPress Core scheduling delete_temp_backup at shutdown:100 after move_to_temp_backup_dir().
+			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][100][] = array( $probe_upgrader, 'delete_temp_backup' );
+			if ( 'mid_delete' === $probe_mode ) {
+				// Simulate a healthy update that completes and only dies during best-effort delete_temp_backup() cleanup.
+				foreach ( RAN_WP_Branch_Updater_WordPressState::$actions['upgrader_process_complete'][100] ?? array() as $collector ) {
+					$collector(
+						$probe_upgrader,
+						array(
+							'type'    => 'plugin',
+							'action'  => 'update',
+							'bulk'    => true,
+							'plugins' => array( 'demo/demo.php' ),
+						)
+					);
+				}
+				return true;
+			}
+			if ( 'mid_finalize' === $probe_mode ) {
+				// Simulate bulk_upgrade() returning WP_Error after clearing .maintenance and scheduling shutdown:10 restore, then crashing mid-restore inside finalize_temp_backup().
+				RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $probe_upgrader, 'restore_temp_backup' );
+				$probe_upgrader->seed_temp_backups(
+					array(
+						array(
+							'slug' => 'demo',
+							'src'  => WP_PLUGIN_DIR,
+							'dir'  => 'plugins',
+						),
+					)
+				);
+				return new WP_Error( 'copy_failed', 'simulated copy failure before mid-restore crash' );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Simulate WordPress enabling .maintenance before abrupt termination.
+			file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . ';' );
+			if ( 'missing_target' === $probe_mode ) {
+				// Simulate crash after Core moved the live plugin directory away but before appending $temp_backups[].
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Simulate live plugin directory already moved before temp_backups[] push.
+				rmdir( $probe_live_dir );
+				exit( 1 );
+			}
+			$probe_upgrader->seed_temp_backups(
+				array(
+					array(
+						'slug' => 'demo',
+						'src'  => WP_PLUGIN_DIR,
+						'dir'  => 'plugins',
+					),
+				)
+			);
+			if ( 'timeout' === $probe_mode ) {
+				// Trigger a genuine PHP engine max_execution_time fatal error (CPU-bound so Linux ITIMER_PROF fires reliably in 1s).
+				set_time_limit( 1 );
+				$digest = 'spin';
+				for ( $spin = 0; $spin < 100000000; ++$spin ) {
+					$digest = hash( 'sha256', $digest );
+				}
+				exit( 0 === strlen( $digest ) ? 0 : 1 );
+			}
+			exit( 1 );
+		}
+	);
+	$probe_host   = new class( $probe_zip, $probe_target, $root, $probe_lock ) implements BranchHost {
+		public function __construct(
+			private string $zip,
+			private BranchTarget $target,
+			private string $root,
+			private WordPressUpdaterLock $lock
+		) {}
+		public function acquire_archive(): PreparedArchive {
+			$provider = new GitHubFixtureProvider( $this->zip, 'abc123' );
+			return PreparedArchive::download_and_validate( $provider->resolved_ref(), $provider->acquire(), $this->target, $this->root . '/custody' );
+		}
+		public function verify_current_head(): void {}
+		public function read_target( string $phase ): array {
+			unset( $phase );
+			return array(
+				'identifier' => 'demo/demo.php',
+				'version'    => '1.0.0',
+				'active'     => true,
+			);
+		}
+		public function assert_mutation_allowed(): void {}
+		public function adopt_managed( string $identifier ): bool {
+			unset( $identifier );
+			return true;
+		}
+		public function with_lock( callable $operation ): mixed {
+			return $this->lock->run( $operation );
+		}
+		public function record_resolved_ref( string $ref ): void {
+			unset( $ref );
+		}
+		public function mark_mutation_started(): void {}
+		public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+			unset( $outcome, $reason, $detail, $cleanup_failed );
+		}
+	};
+	( new BranchDeploymentRunner( $probe_exec, ABSPATH . '.maintenance', static fn (): string => $root . '/plugins/demo' ) )->run( $probe_target, $probe_host );
+	return;
+}
 
 // 1. WordPress Core execution results and closed UPGRADER_ERROR_CODES screening.
 $secret       = '/var/www/private/wp-content/upgrade/' . hash( 'sha256', 'x' ) . ' https://user:token@example.test';
@@ -440,10 +715,10 @@ foreach ( array(
 	}
 }
 
-// Live or malformed core_updater.lock blocks acquisition with LOCK_HELD / LOCK_TOKEN_INVALID before any insert.
+// Live or malformed core_updater.lock blocks acquisition with CORE_LOCK_HELD / CORE_LOCK_INVALID before any insert, and surfaces through BranchDeploymentRunner::run() as LOCK_UNAVAILABLE with zero mutation fences.
 foreach ( array(
-	'live core lock'    => array( (string) time(), FailureReason::LOCK_HELD ),
-	'corrupt core lock' => array( 'not-a-token', FailureReason::LOCK_TOKEN_INVALID ),
+	'live core lock'    => array( (string) time(), FailureReason::CORE_LOCK_HELD ),
+	'corrupt core lock' => array( 'not-a-token', FailureReason::CORE_LOCK_INVALID ),
 ) as $label => [ $core_value, $expected_reason ] ) {
 	$database->stored      = array();
 	$database->core_stored = array( $core_value );
@@ -455,6 +730,59 @@ foreach ( array(
 	} catch ( BranchFailure $failure ) {
 		$assert( ! $failure->ambiguous && $expected_reason === $failure->reason && 'WordPress updater is already running.' === $failure->getMessage(), 'updater lock ' . $label );
 	}
+	// Verify the same refusal through the public BranchDeploymentRunner::run() entrypoint.
+	$database->stored      = array();
+	$database->core_stored = array( $core_value );
+	$database->inserts     = array();
+	$database->deletes     = array();
+	$core_lock_target      = new BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php' );
+	$core_lock_zip         = $make_zip( $plugin_zip );
+	$core_lock_host        = new class( $core_lock_zip, $core_lock_target, $root ) implements BranchHost {
+		public int $fences              = 0;
+		public Outcome|string|null $out = null;
+		public ?FailureReason $reason   = null;
+		public function __construct( private string $zip, private BranchTarget $target, private string $root ) {}
+		public function acquire_archive(): PreparedArchive {
+			$provider = new GitHubFixtureProvider( $this->zip, 'abc123' );
+			return PreparedArchive::download_and_validate( $provider->resolved_ref(), $provider->acquire(), $this->target, $this->root . '/custody' );
+		}
+		public function verify_current_head(): void {}
+		public function read_target( string $phase ): array {
+			unset( $phase );
+			return array(
+				'identifier' => 'demo/demo.php',
+				'version'    => '1.0.0',
+				'active'     => false,
+			);
+		}
+		public function assert_mutation_allowed(): void {}
+		public function adopt_managed( string $identifier ): bool {
+			unset( $identifier );
+			return true;
+		}
+		public function with_lock( callable $operation ): mixed {
+			return ( new WordPressUpdaterLock() )->run( $operation );
+		}
+		public function record_resolved_ref( string $ref ): void {
+			unset( $ref );
+		}
+		public function mark_mutation_started(): void {
+			++$this->fences;
+		}
+		public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+			unset( $detail, $cleanup_failed );
+			$this->out    = $outcome;
+			$this->reason = $reason;
+		}
+	};
+	$core_lock_out         = ( new BranchDeploymentRunner( new WordPressCorePackageExecutor( static fn (): bool => true ), $root . '/.maintenance-absent', static fn (): string => $root . '/plugins/demo' ) )->run( $core_lock_target, $core_lock_host );
+	$assert(
+		Outcome::LOCK_UNAVAILABLE === $core_lock_out
+			&& Outcome::LOCK_UNAVAILABLE === $core_lock_host->out
+			&& $expected_reason === $core_lock_host->reason
+			&& 0 === $core_lock_host->fences,
+		'public runner reports LOCK_UNAVAILABLE with ' . $expected_reason->value . ' and zero mutation fences: ' . $label
+	);
 }
 $database->core_stored = array();
 
@@ -524,27 +852,27 @@ try {
 	$hijack_uz_res  = $hijack_uz_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
 	$assert( FailureReason::CORE_INVALID_REQUEST === $hijack_uz_res->get_failure() && 'unverified_pre_unzip_result' === $hijack_uz_res->get_detail(), 'foreign pre_unzip_file bypass fails with unverified_pre_unzip_result' );
 
-	// Transient filter clones without mutating cached transient, detaches on pre_download handoff; auto-update is scoped to exact offer; vcs_filter only attaches with opt-in.
+	// Transient filter clones without mutating cached transient and detaches on pre_download handoff; async_update_translation is suppressed; retired automatic-updater hooks are never registered.
 	$transient_observed = false;
 	$transient_detached = false;
-	$auto_scoped        = false;
-	$vcs_attached_off   = false;
+	$translations_off   = false;
+	$no_auto_hooks      = false;
 	$scope_exec         = new WordPressCorePackageExecutor(
-		static function ( string $action, string $type, string $archive_path, ?object $offer ) use ( &$transient_observed, &$transient_detached, &$auto_scoped, &$vcs_attached_off ): mixed {
-			$vcs_attached_off = isset( RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updates_is_vcs_checkout'] );
-			$tf               = RAN_WP_Branch_Updater_WordPressState::$filters['site_transient_update_plugins'] ?? null;
+		static function ( string $action, string $type, string $archive_path ) use ( &$transient_observed, &$transient_detached, &$translations_off, &$no_auto_hooks ): mixed {
+			unset( $action, $type );
+			$no_auto_hooks = ! isset( RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updater_disabled'] )
+				&& ! isset( RAN_WP_Branch_Updater_WordPressState::$filters['auto_update_plugin'] )
+				&& ! isset( RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updates_is_vcs_checkout'] )
+				&& ! isset( RAN_WP_Branch_Updater_WordPressState::$filters['wp_doing_cron'] );
+			$tf            = RAN_WP_Branch_Updater_WordPressState::$filters['site_transient_update_plugins'] ?? null;
 			if ( is_callable( $tf ) ) {
 				$cached             = (object) array( 'response' => array( 'other/other.php' => (object) array( 'new_version' => '9.0.0' ) ) );
 				$filtered           = $tf( $cached );
 				$transient_observed = $filtered !== $cached && isset( $filtered->response['demo/demo.php'], $filtered->response['other/other.php'] ) && ! isset( $cached->response['demo/demo.php'] );
 			}
-			$auto_disabled = RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updater_disabled'] ?? null;
-			$auto_plugin   = RAN_WP_Branch_Updater_WordPressState::$filters['auto_update_plugin'] ?? null;
-			if ( is_callable( $auto_disabled ) && is_callable( $auto_plugin ) && null !== $offer ) {
-				$auto_scoped = false === $auto_disabled()
-					&& true === $auto_plugin( false, $offer )
-					&& false === $auto_plugin( false, (object) array( 'slug' => 'other' ) );
-			}
+			$tr               = RAN_WP_Branch_Updater_WordPressState::$filters['async_update_translation'] ?? null;
+			$translations_off = is_callable( $tr ) && false === $tr();
+			// Simulate Plugin_Upgrader::bulk_upgrade() hook_extra omitting 'type' and 'action'.
 			$pre = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
 			if ( is_callable( $pre ) ) {
 				$pre(
@@ -552,28 +880,419 @@ try {
 					$archive_path,
 					null,
 					array(
-						'type'   => $type,
-						'action' => $action,
 						'plugin' => 'demo/demo.php',
 					)
 				);
 			}
 			$transient_detached = ! isset( RAN_WP_Branch_Updater_WordPressState::$filters['site_transient_update_plugins'] );
-			return false;
+			// Simulate Plugin_Upgrader::bulk_upgrade() plural 'plugins' completion payload.
+			foreach ( RAN_WP_Branch_Updater_WordPressState::$actions['upgrader_process_complete'][100] ?? array() as $collector ) {
+				$collector(
+					new stdClass(),
+					array(
+						'type'    => 'plugin',
+						'action'  => 'update',
+						'bulk'    => true,
+						'plugins' => array( 'demo/demo.php' ),
+					)
+				);
+			}
+			return true;
 		}
 	);
-	$scope_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
-	$assert( $transient_observed && $transient_detached && $auto_scoped && ! $vcs_attached_off, 'transient clones & detaches on handoff, auto_update scopes to exact offer, and vcs_filter stays off by default' );
+	$scope_res          = $scope_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert( $scope_res->is_successful() && $transient_observed && $transient_detached && $translations_off && $no_auto_hooks, 'transient clones & detaches on bulk_upgrade handoff, translations stay off, and retired auto-updater hooks never attach' );
 
-	$vcs_attached_on = false;
-	$vcs_exec        = new WordPressCorePackageExecutor(
-		static function () use ( &$vcs_attached_on ): mixed {
-			$vcs_attached_on = isset( RAN_WP_Branch_Updater_WordPressState::$filters['automatic_updates_is_vcs_checkout'] );
-			return false;
+	// unzip_file_use_ziparchive=false fails closed at BOTH pre_download_filter (blocking WP 6.5-6.9 PclZip where pre_unzip_file receives an array) and pre_unzip_file even when bulk_upgrade() still fires upgrader_process_complete on error.
+	RAN_WP_Branch_Updater_WordPressState::$use_ziparchive = false;
+	try {
+		$no_zip_pre_dl_exec = new WordPressCorePackageExecutor(
+			static function ( string $action, string $type, string $archive_path ): mixed {
+				unset( $action, $type );
+				$pre = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+				$err = is_callable( $pre ) ? $pre( false, $archive_path, null, array( 'plugin' => 'demo/demo.php' ) ) : null;
+				foreach ( RAN_WP_Branch_Updater_WordPressState::$actions['upgrader_process_complete'][100] ?? array() as $collector ) {
+					$collector(
+						new stdClass(),
+						array(
+							'type'    => 'plugin',
+							'action'  => 'update',
+							'bulk'    => true,
+							'plugins' => array( 'demo/demo.php' ),
+						)
+					);
+				}
+				return $err;
+			}
+		);
+		$no_zip_pre_dl_res  = $no_zip_pre_dl_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+		$assert( FailureReason::CORE_INVALID_REQUEST === $no_zip_pre_dl_res->get_failure() && 'zip_unavailable' === $no_zip_pre_dl_res->get_detail(), 'unzip_file_use_ziparchive=false fails closed at pre_download_filter with zip_unavailable' );
+
+		$no_zip_exec = new WordPressCorePackageExecutor(
+			static function ( string $action, string $type, string $archive_path ): mixed {
+				unset( $action, $type );
+				$uz  = RAN_WP_Branch_Updater_WordPressState::$filters['pre_unzip_file'] ?? null;
+				$err = is_callable( $uz ) ? $uz( null, $archive_path ) : null;
+				foreach ( RAN_WP_Branch_Updater_WordPressState::$actions['upgrader_process_complete'][100] ?? array() as $collector ) {
+					$collector(
+						new stdClass(),
+						array(
+							'type'    => 'plugin',
+							'action'  => 'update',
+							'bulk'    => true,
+							'plugins' => array( 'demo/demo.php' ),
+						)
+					);
+				}
+				return $err;
+			}
+		);
+		$no_zip_res  = $no_zip_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+		$assert( FailureReason::CORE_INVALID_REQUEST === $no_zip_res->get_failure() && 'zip_unavailable' === $no_zip_res->get_detail(), 'unzip_file_use_ziparchive=false fails closed at pre_unzip_file with zip_unavailable even when bulk_upgrade fires completion' );
+	} finally {
+		RAN_WP_Branch_Updater_WordPressState::$use_ziparchive = true;
+	}
+
+	// Failed synchronous restore in finalize_temp_backup() re-enables .maintenance when bulk_upgrade() already removed it.
+	$sync_fail_upgrader                      = new RAN_WP_Branch_Updater_FatalUpgrader();
+	$sync_fail_upgrader->restore_should_fail = true;
+	$sync_fail_exec                          = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $sync_fail_upgrader, $root ): mixed {
+			unset( $action, $type );
+			$extra = array( 'plugin' => 'demo/demo.php' );
+			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre( false, $archive_path, $sync_fail_upgrader, $extra );
+			}
+			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
+			if ( is_callable( $observe_src ) ) {
+				$observe_src( $root . '/src', $root, $sync_fail_upgrader, $extra );
+			}
+			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $sync_fail_upgrader, 'restore_temp_backup' );
+			$sync_fail_upgrader->seed_temp_backups(
+				array(
+					array(
+						'slug' => 'demo',
+						'src'  => WP_PLUGIN_DIR,
+						'dir'  => 'plugins',
+					),
+				)
+			);
+			return new WP_Error( 'copy_failed', 'simulated bulk_upgrade failure after clearing .maintenance' );
 		}
 	);
-	$vcs_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php', true );
-	$assert( $vcs_attached_on, 'vcs_filter attaches when allow_parent_vcs_checkout is true' );
+	if ( is_file( ABSPATH . '.maintenance' ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Ensure .maintenance starts absent as after bulk_upgrade().
+		unlink( ABSPATH . '.maintenance' );
+	}
+	$sync_fail_res = $sync_fail_exec->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
+	$assert(
+		FailureReason::CORE_WORDPRESS_UNCERTAIN === $sync_fail_res->get_failure()
+			&& 'temp_backup_restore_failed' === $sync_fail_res->get_detail()
+			&& 1 === $sync_fail_upgrader->maintenance_enables
+			&& is_file( ABSPATH . '.maintenance' ),
+		'failed synchronous restore re-enables .maintenance and returns temp_backup_restore_failed'
+	);
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
+	unlink( ABSPATH . '.maintenance' );
+
+	// Runner-level failed synchronous restore proof: BranchDeploymentRunner::run() must return RESTORATION_UNCERTAIN with CORE_WORDPRESS_UNCERTAIN / temp_backup_restore_failed (not MAINTENANCE_REMAINING) even though .maintenance was re-enabled.
+	$sync_fail_runner_db          = new RAN_WP_Branch_Updater_WordPressDatabase();
+	$sync_fail_runner_db->inserts = array( 1 );
+	$sync_fail_runner_db->deletes = array( 1 );
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
+	$GLOBALS['wpdb']                                = $sync_fail_runner_db;
+	$sync_fail_runner_lock                          = new WordPressUpdaterLock();
+	$sync_fail_runner_upgrader                      = new RAN_WP_Branch_Updater_FatalUpgrader();
+	$sync_fail_runner_upgrader->restore_should_fail = true;
+	$sync_fail_runner_target                        = new BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php' );
+	$sync_fail_runner_zip                           = $make_zip( $plugin_zip );
+	$sync_fail_runner_exec                          = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $sync_fail_runner_upgrader, $root ): mixed {
+			unset( $action, $type );
+			$extra = array( 'plugin' => 'demo/demo.php' );
+			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre( false, $archive_path, $sync_fail_runner_upgrader, $extra );
+			}
+			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
+			if ( is_callable( $observe_src ) ) {
+				$observe_src( $root . '/src', $root, $sync_fail_runner_upgrader, $extra );
+			}
+			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $sync_fail_runner_upgrader, 'restore_temp_backup' );
+			$sync_fail_runner_upgrader->seed_temp_backups(
+				array(
+					array(
+						'slug' => 'demo',
+						'src'  => WP_PLUGIN_DIR,
+						'dir'  => 'plugins',
+					),
+				)
+			);
+			return new WP_Error( 'copy_failed', 'simulated bulk_upgrade failure after clearing .maintenance' );
+		}
+	);
+	$sync_fail_runner_host                          = new class( $sync_fail_runner_zip, $sync_fail_runner_target, $root, $sync_fail_runner_lock ) implements BranchHost {
+		public Outcome|string|null $outcome = null;
+		public ?FailureReason $reason       = null;
+		public ?string $detail              = null;
+		public function __construct(
+			private string $zip,
+			private BranchTarget $target,
+			private string $root,
+			private WordPressUpdaterLock $lock
+		) {}
+		public function acquire_archive(): PreparedArchive {
+			$provider = new GitHubFixtureProvider( $this->zip, 'abc123' );
+			return PreparedArchive::download_and_validate( $provider->resolved_ref(), $provider->acquire(), $this->target, $this->root . '/custody' );
+		}
+		public function verify_current_head(): void {}
+		public function read_target( string $phase ): array {
+			unset( $phase );
+			return array(
+				'identifier' => 'demo/demo.php',
+				'version'    => '1.0.0',
+				'active'     => true,
+			);
+		}
+		public function assert_mutation_allowed(): void {}
+		public function adopt_managed( string $identifier ): bool {
+			unset( $identifier );
+			return true;
+		}
+		public function with_lock( callable $operation ): mixed {
+			return $this->lock->run( $operation );
+		}
+		public function record_resolved_ref( string $ref ): void {
+			unset( $ref );
+		}
+		public function mark_mutation_started(): void {}
+		public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+			unset( $cleanup_failed );
+			$this->outcome = $outcome;
+			$this->reason  = $reason;
+			$this->detail  = $detail;
+		}
+	};
+	$sync_fail_runner                               = new BranchDeploymentRunner(
+		$sync_fail_runner_exec,
+		ABSPATH . '.maintenance',
+		static fn (): string => WP_PLUGIN_DIR . '/demo'
+	);
+	$sync_fail_runner_out                           = $sync_fail_runner->run( $sync_fail_runner_target, $sync_fail_runner_host );
+	$assert(
+		Outcome::RESTORATION_UNCERTAIN === $sync_fail_runner_out
+			&& Outcome::RESTORATION_UNCERTAIN === $sync_fail_runner_host->outcome
+			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $sync_fail_runner_host->reason
+			&& 'temp_backup_restore_failed' === $sync_fail_runner_host->detail
+			&& is_file( ABSPATH . '.maintenance' ),
+		'runner reports RESTORATION_UNCERTAIN with CORE_WORDPRESS_UNCERTAIN/temp_backup_restore_failed (not MAINTENANCE_REMAINING) when restore fails and re-enables .maintenance'
+	);
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
+	unlink( ABSPATH . '.maintenance' );
+
+	// Runner-level post-move throw with failed restore proof: catch(Throwable) must also surface temp_backup_restore_failed -> RESTORATION_UNCERTAIN (not MAINTENANCE_REMAINING).
+	$throw_fail_db          = new RAN_WP_Branch_Updater_WordPressDatabase();
+	$throw_fail_db->inserts = array( 1 );
+	$throw_fail_db->deletes = array( 1 );
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
+	$GLOBALS['wpdb']                          = $throw_fail_db;
+	$throw_fail_lock                          = new WordPressUpdaterLock();
+	$throw_fail_upgrader                      = new RAN_WP_Branch_Updater_FatalUpgrader();
+	$throw_fail_upgrader->restore_should_fail = true;
+	$throw_fail_exec                          = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $throw_fail_upgrader, $root ): mixed {
+			unset( $action, $type );
+			$extra = array( 'plugin' => 'demo/demo.php' );
+			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre( false, $archive_path, $throw_fail_upgrader, $extra );
+			}
+			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
+			if ( is_callable( $observe_src ) ) {
+				$observe_src( $root . '/src', $root, $throw_fail_upgrader, $extra );
+			}
+			$throw_fail_upgrader->seed_temp_backups(
+				array(
+					array(
+						'slug' => 'demo',
+						'src'  => WP_PLUGIN_DIR,
+						'dir'  => 'plugins',
+					),
+				)
+			);
+			throw new RuntimeException( 'simulated plugin throw after temp backup move' );
+		}
+	);
+	$throw_fail_host                          = new class( $sync_fail_runner_zip, $sync_fail_runner_target, $root, $throw_fail_lock ) implements BranchHost {
+		public Outcome|string|null $outcome = null;
+		public ?FailureReason $reason       = null;
+		public ?string $detail              = null;
+		public function __construct(
+			private string $zip,
+			private BranchTarget $target,
+			private string $root,
+			private WordPressUpdaterLock $lock
+		) {}
+		public function acquire_archive(): PreparedArchive {
+			$provider = new GitHubFixtureProvider( $this->zip, 'abc123' );
+			return PreparedArchive::download_and_validate( $provider->resolved_ref(), $provider->acquire(), $this->target, $this->root . '/custody' );
+		}
+		public function verify_current_head(): void {}
+		public function read_target( string $phase ): array {
+			unset( $phase );
+			return array(
+				'identifier' => 'demo/demo.php',
+				'version'    => '1.0.0',
+				'active'     => true,
+			);
+		}
+		public function assert_mutation_allowed(): void {}
+		public function adopt_managed( string $identifier ): bool {
+			unset( $identifier );
+			return true;
+		}
+		public function with_lock( callable $operation ): mixed {
+			return $this->lock->run( $operation );
+		}
+		public function record_resolved_ref( string $ref ): void {
+			unset( $ref );
+		}
+		public function mark_mutation_started(): void {}
+		public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+			unset( $cleanup_failed );
+			$this->outcome = $outcome;
+			$this->reason  = $reason;
+			$this->detail  = $detail;
+		}
+	};
+	$throw_fail_runner                        = new BranchDeploymentRunner(
+		$throw_fail_exec,
+		ABSPATH . '.maintenance',
+		static fn (): string => WP_PLUGIN_DIR . '/demo'
+	);
+	$throw_fail_out                           = $throw_fail_runner->run( $sync_fail_runner_target, $throw_fail_host );
+	$assert(
+		Outcome::RESTORATION_UNCERTAIN === $throw_fail_out
+			&& Outcome::RESTORATION_UNCERTAIN === $throw_fail_host->outcome
+			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $throw_fail_host->reason
+			&& 'temp_backup_restore_failed' === $throw_fail_host->detail
+			&& is_file( ABSPATH . '.maintenance' ),
+		'runner reports RESTORATION_UNCERTAIN with CORE_WORDPRESS_UNCERTAIN/temp_backup_restore_failed when a post-move throw fails to restore and re-enables .maintenance'
+	);
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
+	unlink( ABSPATH . '.maintenance' );
+
+	// Subprocess abrupt-termination & real fatal-timeout shutdown proofs:
+	// - shutdown:9 runs before Core's shutdown:100 delete_temp_backup, restores temp_backups & clears .maintenance;
+	// - shutdown:PHP_INT_MAX-2 unlinks staged archive; shutdown:PHP_INT_MAX releases lock;
+	// - failed restore, missing live target with empty temp_backups, and crash mid-finalize all keep .maintenance and retain auto_updater.lock.
+	$run_fatal_probe = static function ( string $mode ) use ( $root ): array {
+		$report_path = $root . '/fatal-probe-' . $mode . '.txt';
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh child PHP process proves abrupt-termination and engine-timeout shutdown recovery sequence.
+		$process = proc_open(
+			array( PHP_BINARY, __FILE__, '--fatal-probe=' . $mode, $report_path ),
+			array(
+				0 => array( 'pipe', 'r' ),
+				1 => array( 'pipe', 'w' ),
+				2 => array( 'pipe', 'w' ),
+			),
+			$pipes
+		);
+		if ( ! is_resource( $process ) ) {
+			throw new RuntimeException( 'Cannot start fatal-probe child process.' );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
+		fclose( $pipes[0] );
+		stream_get_contents( $pipes[1] );
+		stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe.
+		fclose( $pipes[2] );
+		$exit_code = proc_close( $process );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local report written by child shutdown handler.
+		$raw = is_file( $report_path ) ? file_get_contents( $report_path ) : false;
+		if ( is_file( $report_path ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean fatal-probe report file.
+			unlink( $report_path );
+		}
+		if ( ! is_string( $raw ) ) {
+			throw new RuntimeException( 'Fatal probe did not write report for mode ' . $mode );
+		}
+		$raw_parts = explode( ',', trim( $raw ) );
+		return array(
+			'exit_code'            => $exit_code,
+			'restore_calls'        => (int) ( $raw_parts[0] ?? -1 ),
+			'delete_calls'         => (int) ( $raw_parts[1] ?? -1 ),
+			'maintenance_exists'   => '1' === ( $raw_parts[2] ?? '' ),
+			'artifact_exists'      => '1' === ( $raw_parts[3] ?? '' ),
+			'lock_release_queries' => (int) ( $raw_parts[4] ?? -1 ),
+			'events'               => (string) ( $raw_parts[5] ?? '' ),
+		);
+	};
+	$fatal_ok        = $run_fatal_probe( 'ok' );
+	$assert(
+		0 !== $fatal_ok['exit_code']
+			&& 1 === $fatal_ok['restore_calls']
+			&& 1 === $fatal_ok['delete_calls']
+			&& 'restore>delete' === $fatal_ok['events']
+			&& false === $fatal_ok['maintenance_exists']
+			&& false === $fatal_ok['artifact_exists']
+			&& 1 === $fatal_ok['lock_release_queries'],
+		'abrupt termination with confirmed restore runs restore before priority-100 delete, clears maintenance, unlinks archive, and releases lock'
+	);
+	$fatal_timeout = $run_fatal_probe( 'timeout' );
+	$assert(
+		0 !== $fatal_timeout['exit_code']
+			&& 1 === $fatal_timeout['restore_calls']
+			&& 1 === $fatal_timeout['delete_calls']
+			&& 'restore>delete' === $fatal_timeout['events']
+			&& false === $fatal_timeout['maintenance_exists']
+			&& false === $fatal_timeout['artifact_exists']
+			&& 1 === $fatal_timeout['lock_release_queries'],
+		'real PHP engine max_execution_time fatal restores backup, clears maintenance, unlinks archive, and releases lock'
+	);
+	$fatal_fail = $run_fatal_probe( 'fail' );
+	$assert(
+		0 !== $fatal_fail['exit_code']
+			&& 1 === $fatal_fail['restore_calls']
+			&& 0 === $fatal_fail['delete_calls']
+			&& true === $fatal_fail['maintenance_exists']
+			&& false === $fatal_fail['artifact_exists']
+			&& 0 === $fatal_fail['lock_release_queries'],
+		'abrupt termination with failed restore preserves temp backup and maintenance and retains auto_updater.lock'
+	);
+	$fatal_missing = $run_fatal_probe( 'missing_target' );
+	$assert(
+		0 !== $fatal_missing['exit_code']
+			&& 0 === $fatal_missing['restore_calls']
+			&& 0 === $fatal_missing['delete_calls']
+			&& true === $fatal_missing['maintenance_exists']
+			&& false === $fatal_missing['artifact_exists']
+			&& 0 === $fatal_missing['lock_release_queries'],
+		'abrupt termination after live target removal before temp_backups[] push fails closed with maintenance and lock retained'
+	);
+	$fatal_mid_finalize = $run_fatal_probe( 'mid_finalize' );
+	$assert(
+		0 !== $fatal_mid_finalize['exit_code']
+			&& 1 === $fatal_mid_finalize['restore_calls']
+			&& 0 === $fatal_mid_finalize['delete_calls']
+			&& true === $fatal_mid_finalize['maintenance_exists']
+			&& false === $fatal_mid_finalize['artifact_exists']
+			&& 0 === $fatal_mid_finalize['lock_release_queries'],
+		'abrupt termination mid-finalize_temp_backup does not re-run restore, re-enables maintenance, and retains auto_updater.lock'
+	);
+	$fatal_mid_delete = $run_fatal_probe( 'mid_delete' );
+	$assert(
+		0 !== $fatal_mid_delete['exit_code']
+			&& 0 === $fatal_mid_delete['restore_calls']
+			&& 1 === $fatal_mid_delete['delete_calls']
+			&& false === $fatal_mid_delete['maintenance_exists']
+			&& false === $fatal_mid_delete['artifact_exists']
+			&& 1 === $fatal_mid_delete['lock_release_queries'],
+		'abrupt termination during best-effort delete_temp_backup after healthy update does not enable maintenance and still releases auto_updater.lock'
+	);
 
 	// Tamper in place between upgrader_pre_download and pre_unzip_file -> caught at pre_unzip_file as archive_changed_digest.
 	$uz_tamper_exec = new WordPressCorePackageExecutor(

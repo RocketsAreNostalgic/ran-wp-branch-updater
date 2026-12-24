@@ -36,13 +36,13 @@ $runner = new BranchDeploymentRunner();
 $result = $runner->deploy_plugin( 'example-plugin/example-plugin.php', $commit, $download );
 ```
 
-`$download` is your function that fetches the ZIP, and `deploy_theme()` does the same for a theme. These calls don't check who is running them, and they don't confirm the commit with the Git host. [Deploying on your own site](docs/deploying-on-your-own-site.md) has a complete example, and what to do when a deployment fails.
+`$download` is your function that fetches the ZIP, and `deploy_theme()` does the same for a theme. These calls don't check who is running them, and they don't confirm the commit with the Git host. [Deploying on your own site](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/deploying-on-your-own-site.md) has a complete example, and what to do when a deployment fails.
 
 ## Rules to keep when you change it
 
 - **New installs stay inactive.** The package never activates a plugin or theme, so an administrator can look at new code before it runs.
 - **Don't retry automatically when the result is uncertain.** If a deployment throws an error, or ends with a code such as `interrupted` or `restoration_uncertain`, files may already have changed. Trying again could hide the damage.
-- **Protect Git checkouts.** If the target folder itself contains `.git`, `.svn`, `.hg`, or `.bzr`, the deployment always stops so it can't wipe out local work. A checkout in a parent folder stops it too, unless you allow it. See [Protecting version-controlled checkouts](docs/what-booster-supplies.md#protecting-version-controlled-checkouts).
+- **Protect Git checkouts and symlinks.** If the target folder is a symlink or directly contains `.git`, `.svn`, `.hg`, or `.bzr`, the deployment always stops so it can't wipe out local work. A checkout in a parent folder (including resolved symlink ancestors) stops it too, unless you allow it. See [Protecting version-controlled checkouts](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/what-booster-supplies.md#protecting-version-controlled-checkouts).
 - **Keep ZIPs and attempt records private.** Store them where the web server can't serve them, so nobody can read private code or records.
 
 ## Where next
@@ -50,17 +50,17 @@ $result = $runner->deploy_plugin( 'example-plugin/example-plugin.php', $commit, 
 | If you want to | Start here |
 | --- | --- |
 | Give your own plugin or theme updates | [Release updater](https://github.com/RocketsAreNostalgic/ran-wp-release-updater) |
-| Update a plugin or theme on one site you run yourself | [Deploying on your own site](docs/deploying-on-your-own-site.md) |
-| Follow a deployment step by step | [How a deployment runs](docs/how-a-deployment-runs.md) |
-| Change how Booster calls it, or go back to an older commit | [What Booster supplies](docs/what-booster-supplies.md) |
-| See what a ZIP must contain, and the limits | [ZIP checks](docs/zip-checks.md) |
-| Look up a result code or a failure reason | [Failure reasons](docs/failure-reasons.md) |
-| Decide where code belongs | [Architecture](docs/architecture.md) |
-| Run the tests on a WordPress site | [Testing on a WordPress site](docs/testing-on-wordpress.md) |
+| Update a plugin or theme on one site you run yourself | [Deploying on your own site](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/deploying-on-your-own-site.md) |
+| Follow a deployment step by step | [How a deployment runs](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/how-a-deployment-runs.md) |
+| Change how Booster calls it, or go back to an older commit | [What Booster supplies](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/what-booster-supplies.md) |
+| See what a ZIP must contain, and the limits | [ZIP checks](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/zip-checks.md) |
+| Look up a result code or a failure reason | [Failure reasons](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/failure-reasons.md) |
+| Decide where code belongs | [Architecture](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/architecture.md) |
+| Run the tests on a WordPress site | [Testing on a WordPress site](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/docs/testing-on-wordpress.md) |
 | Deploy branches with Booster | [RAN Booster](https://github.com/RocketsAreNostalgic/ran-booster) |
-| Ask a question or report a bug | [Support](SUPPORT.md) |
-| Suggest a change or work on the code | [Contributing](CONTRIBUTING.md) and [Releases](RELEASING.md) |
-| Report a security problem | [Security](SECURITY.md), in private |
+| Ask a question or report a bug | [Support](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/SUPPORT.md) |
+| Suggest a change or work on the code | [Contributing](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/CONTRIBUTING.md) and [Releases](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/RELEASING.md) |
+| Report a security problem | [Security](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/blob/main/SECURITY.md), in private |
 
 Licensed under [GPL-2.0-or-later](LICENSE). That doesn't cover the Rockets Are Nostalgic™ name and logos, which are our trademarks. This project is independent, and isn't affiliated with or endorsed by WordPress.
 

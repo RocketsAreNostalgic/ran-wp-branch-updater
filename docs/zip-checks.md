@@ -20,7 +20,8 @@ These checks run in `ArchiveValidator` when `PreparedArchive::download_and_valid
 **Every file name must:**
 
 - Use a relative path with forward slashes, and no leading slash, backslash, control character, or character Windows forbids (`: < > " | ? *`).
-- Avoid empty segments, dot segments (`.` or `..`), trailing dots or spaces, and Windows reserved names (like `CON`, `NUL`, or `COM1`–`LPT9`, including superscript digits).
+- Avoid empty segments, dot segments (`.` or `..`), trailing dots or spaces, and Windows reserved names (like `CON`, `NUL`, `CONIN$`, `CONOUT$`, or `COM0`–`LPT9`, including superscript digits), even with an extension or with spaces before it.
+- Not place a version-control marker (`.git`, `.svn`, `.hg`, or `.bzr`) directly inside the package folder (`path_unsafe` / `path_root_vcs_marker`).
 - Stay unique after case and Unicode folding, and never share a path with a parent folder. Non-ASCII names need PHP's `mbstring` extension, plus `ext-intl` for combining or decomposable characters.
 
 **The package inside must:**

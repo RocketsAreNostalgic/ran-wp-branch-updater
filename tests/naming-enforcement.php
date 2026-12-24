@@ -23,7 +23,7 @@ $cases         = array(
 	array( 'src/Runtime/BranchDeploymentRunner.php', '->cleanup_failed', '->cleanupFailed', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'external-contract WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
 	array( 'src/Archive/PreparedArchive.php', '1 !== $stat[\'nlink\']', '$stat[\'nlink\'] !== 1', 'WordPress.PHP.YodaConditions.NotYoda' ),
-	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed', 'reviewed-exception Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed', 'Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed' ),
+	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'class WordPressCorePackageExecutor {', 'class WordPressCorePackageExecutor { private function unused_param_probe( string $used, string $unused ): string { return $used; }', 'Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed' ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', '$parent_path', '$parent', 'Universal.NamingConventions.NoReservedKeywordParameterNames.parentFound' ),
 	array( 'src/Archive/ArchiveValidator.php', 'function assert_package_identity(', 'function assertPackageIdentity(', $method_code ),
 	array( 'src/WordPress/CorePackageExecutionResult.php', 'function is_successful(', 'function isSuccessful(', $method_code ),

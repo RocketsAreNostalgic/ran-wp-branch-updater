@@ -231,19 +231,15 @@ final class InstalledWordPressProof {
 				}
 			}
 		}
-		$method = new ReflectionMethod( $executor, 'run_core_operation' );
-		$failed = false;
+		$method   = new ReflectionMethod( $executor, 'run_core_operation' );
+		$failed   = false;
+		$captured = null;
 		try {
-			$method->invoke( $executor, 'update', 'plugin', '', null );
+			$method->invokeArgs( $executor, array( 'update', 'plugin', '', null, null, &$captured ) );
 		} catch ( InvalidArgumentException $error ) {
-			$failed = 'WordPress update requires an offer.' === $error->getMessage();
+			$failed = 'WordPress update requires an offer and identifier.' === $error->getMessage();
 		}
-		self::check( $failed, 'Missing update offer must be rejected before the automatic updater call.' );
-
-		$method = new ReflectionMethod( $executor, 'vcs_filter' );
-		$filter = $method->invoke( $executor, 'plugin', 'example/example.php' );
-		self::check( false === $filter( true, WP_PLUGIN_DIR . '/.' ), 'An alternate spelling of the canonical plugin directory must match.' );
-		self::check( true === $filter( true, WP_CONTENT_DIR ), 'An unrelated context must preserve WordPress VCS detection.' );
+		self::check( $failed, 'Missing update offer must be rejected before the direct upgrader call.' );
 
 		global $wp_filesystem;
 		WP_Filesystem();
@@ -622,12 +618,22 @@ final class InstalledWordPressProof {
 				return $pre;
 			};
 			$offered_php         = null;
-			$observe_offer       = static function ( string $offer_type, object $offer ) use ( $type, $slug, &$offered_php ): void {
-				if ( $offer_type === $type && ( $offer->slug ?? null ) === $slug ) {
-					$offered_php = $offer->requires_php ?? null;
-				}
-			};
+			$pre_auto_fired      = 0;
 			$transient_key       = 'update_' . ( 'plugin' === $type ? 'plugins' : 'themes' );
+			$observe_offer       = static function ( mixed $reply ) use ( $type, $transient_key, $target, &$offered_php ): mixed {
+				$current = get_site_transient( $transient_key );
+				$id      = $target->installed_identifier;
+				if ( is_string( $id ) && is_object( $current ) && is_array( $current->response ?? null ) && isset( $current->response[ $id ] ) ) {
+					$entry       = $current->response[ $id ];
+					$offered_php = 'plugin' === $type
+						? ( is_object( $entry ) ? ( $entry->requires_php ?? null ) : null )
+						: ( is_array( $entry ) ? ( $entry['requires_php'] ?? null ) : null );
+				}
+				return $reply;
+			};
+			$count_pre_auto      = static function () use ( &$pre_auto_fired ): void {
+				++$pre_auto_fired;
+			};
 			$unrelated_key       = 'plugin' === $type ? 'unrelated/unrelated.php' : 'unrelated-theme';
 			$unrelated_preserved = true;
 			$synthetic_detached  = true;
@@ -648,7 +654,8 @@ final class InstalledWordPressProof {
 				add_action( 'upgrader_process_complete', $observe_transient, 10, 0 );
 			}
 			add_filter( 'pre_unzip_file', $observer, 10, 2 );
-			add_action( 'pre_auto_update', $observe_offer, 10, 2 );
+			add_filter( 'upgrader_pre_download', $observe_offer, 10, 1 );
+			add_action( 'pre_auto_update', $count_pre_auto, 10, 0 );
 			try {
 				if ( $mixed_case && 'update' === $operation ) {
 					$this->deploy_update( $target, $artifact, Outcome::DEPLOYED );
@@ -666,11 +673,13 @@ final class InstalledWordPressProof {
 				self::check( ! file_exists( $path . '/outside.txt' ), 'Repository siblings must not enter the installed package.' );
 				self::check( ! file_exists( ABSPATH . '.maintenance' ) && ! wp_doing_cron(), 'Maintenance and cron scope must be restored.' );
 				self::check( $observed, 'Real upgrader must consume the exact local archive through the scoped hook.' );
+				self::check( 0 === $pre_auto_fired, 'Direct upgrader execution must never fire pre_auto_update.' );
 				self::check( 'install' === $operation || $offered_php === $requires_php, 'Native update must receive the package Requires PHP header.' );
 				self::check( 'install' === $operation || ( $unrelated_preserved && $synthetic_detached ), 'Update transient must preserve unrelated entries and detach the synthetic offer before upgrader_process_complete.' );
 			} finally {
 				remove_filter( 'pre_unzip_file', $observer, 10 );
-				remove_action( 'pre_auto_update', $observe_offer, 10 );
+				remove_filter( 'upgrader_pre_download', $observe_offer, 10 );
+				remove_action( 'pre_auto_update', $count_pre_auto, 10 );
 				if ( 'update' === $operation ) {
 					remove_action( 'upgrader_process_complete', $observe_transient, 10 );
 					if ( false === $previous_transient ) {
@@ -726,43 +735,52 @@ final class InstalledWordPressProof {
 		$target   = new BranchTarget( $type, $slug, 'update', 'packages/target', 'plugin' === $type ? $slug . '/' . $slug . '.php' : $slug );
 		$artifact = $this->artifact( $target, '2.0.1' );
 		$executor = new InstalledProofExecutor();
-		// Explicit branch deploy must succeed even when site-wide background auto-updates are disabled, while preserving refusal for unrelated offers.
+		// Explicit branch deploy uses direct upgraders: background auto-update switches and automatic_updater file-mod blocks never interfere, pre_auto_update never fires, and zero HTTP requests occur.
 		$disable_bg      = static fn (): bool => true;
 		$refuse_auto     = static fn (): bool => false;
-		$unrelated_check = null;
-		$check_unrelated = static function () use ( $type, &$unrelated_check ): void {
-			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Query WordPress Core's native auto-update filter for an unrelated synthetic offer.
-			$unrelated_check = apply_filters( 'auto_update_' . $type, true, (object) array( 'slug' => 'unrelated-package' ) );
+		$block_auto_mods = static fn ( bool $allowed, string $context ): bool => 'automatic_updater' === $context ? false : $allowed;
+		$pre_auto_calls  = 0;
+		$http_calls      = 0;
+		$count_pre_auto  = static function () use ( &$pre_auto_calls ): void {
+			++$pre_auto_calls;
+		};
+		$block_http      = static function () use ( &$http_calls ): WP_Error {
+			++$http_calls;
+			return new WP_Error( 'http_blocked', 'Direct upgrader must not issue HTTP requests.' );
 		};
 		add_filter( 'automatic_updater_disabled', $disable_bg );
 		add_filter( 'auto_update_' . $type, $refuse_auto );
-		add_action( 'pre_auto_update', $check_unrelated, 10, 0 );
+		add_filter( 'file_mod_allowed', $block_auto_mods, 10, 2 );
+		add_action( 'pre_auto_update', $count_pre_auto, 10, 0 );
+		add_filter( 'pre_http_request', $block_http, 10, 0 );
 		$before = $this->hooks();
 		try {
 			$result = $executor->execute_core( $target, $artifact );
-			self::check( $result->is_successful() && false === $unrelated_check, 'Explicit update must proceed when background auto-updates are disabled without enabling unrelated offers.' );
-			self::check( '2.0.1' === $executor->installed_facts( $target )['version'], 'Scoped explicit update must install version 2.0.1.' );
-			self::check( $before === $this->hooks() && ! wp_doing_cron() && ! file_exists( ABSPATH . '.maintenance' ), 'Scoped update must restore all hooks and maintenance scope.' );
+			self::check( $result->is_successful() && 0 === $pre_auto_calls && 0 === $http_calls, 'Direct upgrader update must proceed when background auto-updates are disabled without firing pre_auto_update or HTTP requests.' );
+			self::check( '2.0.1' === $executor->installed_facts( $target )['version'], 'Direct explicit update must install version 2.0.1.' );
+			self::check( $before === $this->hooks() && ! wp_doing_cron() && ! file_exists( ABSPATH . '.maintenance' ), 'Direct explicit update must restore all hooks and maintenance scope.' );
 		} finally {
 			remove_filter( 'automatic_updater_disabled', $disable_bg );
 			remove_filter( 'auto_update_' . $type, $refuse_auto );
-			remove_action( 'pre_auto_update', $check_unrelated, 10 );
+			remove_filter( 'file_mod_allowed', $block_auto_mods, 10 );
+			remove_action( 'pre_auto_update', $count_pre_auto, 10 );
+			remove_filter( 'pre_http_request', $block_http, 10 );
 			$artifact->cleanup();
 		}
 
-		// File-mod disallowal remains strictly enforced as CORE_WORDPRESS_REFUSED.
-		$blocked_artifact = $this->artifact( $target, '3.0.0' );
-		$block_file_mods  = static fn ( bool $allowed, string $context ): bool => 'automatic_updater' === $context ? false : $allowed;
-		add_filter( 'file_mod_allowed', $block_file_mods, 10, 2 );
-		$before           = $this->hooks();
+		// Disabling ZipArchive via unzip_file_use_ziparchive=false must fail closed with zip_unavailable before PclZip can run.
+		$no_zip_artifact = $this->artifact( $target, '3.0.0' );
+		$disable_zip     = static fn (): bool => false;
+		add_filter( 'unzip_file_use_ziparchive', $disable_zip, 10, 0 );
+		$before          = $this->hooks();
 		try {
-			$result = $executor->execute_core( $target, $blocked_artifact );
-			self::check( FailureReason::CORE_WORDPRESS_REFUSED === $result->get_failure(), 'file_mod_allowed(automatic_updater)=false must still refuse with CORE_WORDPRESS_REFUSED.' );
-			self::check( '2.0.1' === $executor->installed_facts( $target )['version'], 'Refused update must retain installed version.' );
-			self::check( $before === $this->hooks() && ! wp_doing_cron() && ! file_exists( ABSPATH . '.maintenance' ), 'Failed update must restore transient, cron, updater and maintenance scope.' );
+			$result = $executor->execute_core( $target, $no_zip_artifact );
+			self::check( FailureReason::CORE_INVALID_REQUEST === $result->get_failure() && 'zip_unavailable' === $result->get_detail(), 'unzip_file_use_ziparchive=false must fail closed with CORE_INVALID_REQUEST/zip_unavailable.' );
+			self::check( '2.0.1' === $executor->installed_facts( $target )['version'], 'Refused ZipArchive toggle must retain installed version.' );
+			self::check( $before === $this->hooks() && ! wp_doing_cron() && ! file_exists( ABSPATH . '.maintenance' ), 'Failed ZipArchive toggle must restore all hooks and maintenance scope.' );
 		} finally {
-			remove_filter( 'file_mod_allowed', $block_file_mods, 10 );
-			$blocked_artifact->cleanup();
+			remove_filter( 'unzip_file_use_ziparchive', $disable_zip, 10 );
+			$no_zip_artifact->cleanup();
 		}
 
 		// Foreign upgrader_pre_download and pre_unzip_file bypass attempts must be refused at PHP_INT_MAX.
@@ -1080,7 +1098,7 @@ final class InstalledWordPressProof {
 
 	/**
 	 * Prove pre-move temp_restores disarm, synchronous post-move rollback under the lock,
-	 * and (on WP 6.6+) active-plugin fatal-error rollback with next-request healthy WordPress boot.
+	 * zero-HTTP-loopback active-plugin update, and mid-update PHP crash shutdown recovery.
 	 */
 	private function active_plugin_crash_recovery(): void {
 		$slug       = 'ran-crash-recovery-plugin';
@@ -1186,7 +1204,7 @@ final class InstalledWordPressProof {
 				wp_delete_file( $v2_post_zip );
 			}
 
-			// 2b. Foreign pre_unzip_file refusal must propagate WP_Error so WP 6.6+ never runs loopback rollback over a decoy backup.
+			// 2b. Foreign pre_unzip_file refusal must propagate WP_Error and leave any decoy temp backup untouched.
 			self::check( wp_mkdir_p( $decoy_dir ), 'Decoy temp-backup directory must be created for pre_unzip refusal proof.' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create decoy backup to prove custody refusal never restores it.
 			file_put_contents( $decoy_dir . '/' . $slug . '.php', "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 0.0.1\n*/\n" );
@@ -1258,56 +1276,48 @@ final class InstalledWordPressProof {
 				wp_delete_file( $v2_throw_zip );
 			}
 
-			// 3. On WordPress 6.6+, prove real active-plugin fatal-error rollback (CORE_WORDPRESS_RESTORED) + next-request healthy boot.
-			if ( version_compare( get_bloginfo( 'version' ), '6.6', '>=' ) ) {
-				$fatal_v2_zip  = $make_zip( "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 2.0.0\n*/\nran_branch_crash_proof_undefined_fatal();\n" );
-				$scrape_bridge = static function ( mixed $pre, array $parsed_args, string $url ): mixed {
-					unset( $parsed_args );
-					$query = wp_parse_url( $url, PHP_URL_QUERY );
-					$args  = array();
-					if ( is_string( $query ) ) {
-						parse_str( $query, $args );
-					}
-					if ( ! is_string( $args['wp_scrape_key'] ?? null ) || ! is_string( $args['wp_scrape_nonce'] ?? null ) ) {
-						return $pre;
-					}
-					$body = self::run_child_probe( array( '--scrape-probe', $args['wp_scrape_key'], $args['wp_scrape_nonce'] ), true );
-					return array(
-						'headers'  => array(),
-						'body'     => $body,
-						'response' => array(
-							'code'    => 200,
-							'message' => 'OK',
-						),
-						'cookies'  => array(),
-						'filename' => null,
-					);
-				};
-				add_filter( 'pre_http_request', $scrape_bridge, 10, 3 );
-				try {
-					$rolled_back      = $runner->deploy_plugin(
-						$identifier,
-						'local-fatal-v2',
-						$download( $fatal_v2_zip ),
-						new BranchDeploymentOptions( staging_directory: $staging, subdirectory: $slug )
-					);
-					$rollback_outcome = $rolled_back['outcome'] instanceof Outcome ? $rolled_back['outcome']->value : $rolled_back['outcome'];
-					$rollback_reason  = null === $rolled_back['reason'] ? 'null' : $rolled_back['reason']->value;
-					self::check(
-						Outcome::UPGRADER_FAILED === $rolled_back['outcome']
-							&& FailureReason::CORE_WORDPRESS_RESTORED === $rolled_back['reason']
-							&& ! $rolled_back['cleanup_failed'],
-						'Fatal active-plugin update must roll back through Core and return UPGRADER_FAILED + CORE_WORDPRESS_RESTORED (got ' . $rollback_outcome . '/' . $rollback_reason . '/' . ( $rolled_back['detail'] ?? 'null' ) . ').'
-					);
-					self::check( $shutdown_count === $this->shutdown_upgrader_callback_count(), 'Fatal rollback must leave no WP_Upgrader shutdown callbacks.' );
-					self::check( false === get_option( 'auto_updater.lock' ) && ! file_exists( ABSPATH . '.maintenance' ), 'Lock and maintenance must be released after fatal-error rollback.' );
-					self::check( ! is_dir( $decoy_dir ), 'Temp backup must be removed after fatal-error rollback.' );
-					$facts = ( new InstalledProofExecutor() )->installed_facts( new BranchTarget( 'plugin', $slug, 'update', $slug, $identifier ) );
-					self::check( '1.0.0' === $facts['version'] && true === $facts['active'], 'Restored active plugin must remain v1.0.0 and active.' );
-					self::check( 'healthy:1.0.0' === self::run_child_probe( array( '--boot-check' ) ), 'Next request after active-plugin crash recovery must boot healthy at v1.0.0.' );
-				} finally {
-					remove_filter( 'pre_http_request', $scrape_bridge, 10 );
-					wp_delete_file( $fatal_v2_zip );
+			// 3a. Prove active-plugin direct bulk_upgrade() issues zero loopback HTTP requests.
+			$v2_clean_zip = $make_zip( "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 2.0.0\n*/\nfunction ran_branch_crash_proof_version(): string { return '2.0.0'; }\n" );
+			$http_calls   = 0;
+			$block_http   = static function () use ( &$http_calls ): WP_Error {
+				++$http_calls;
+				return new WP_Error( 'http_blocked', 'Direct upgrader must not issue loopback HTTP scrapes.' );
+			};
+			add_filter( 'pre_http_request', $block_http, 10, 0 );
+			try {
+				$upgraded = $runner->deploy_plugin(
+					$identifier,
+					'local-clean-v2',
+					$download( $v2_clean_zip ),
+					new BranchDeploymentOptions( staging_directory: $staging, subdirectory: $slug )
+				);
+				self::check( Outcome::DEPLOYED === $upgraded['outcome'] && 0 === $http_calls, 'Active-plugin update via direct bulk_upgrade() must succeed with zero HTTP loopback calls.' );
+				self::check( 'healthy:2.0.0' === self::run_child_probe( array( '--boot-check' ) ), 'Next request after clean active-plugin update must boot healthy at v2.0.0.' );
+			} finally {
+				remove_filter( 'pre_http_request', $block_http, 10 );
+				wp_delete_file( $v2_clean_zip );
+			}
+
+			// 3b. Child-process abrupt termination mid-update after move_to_temp_backup_dir() must restore v2.0.0, clear .maintenance, unlink staged archive, and release auto_updater.lock.
+			$fatal_crash_zip = $make_zip( "<?php\n/*\nPlugin Name: Crash Recovery Proof\nVersion: 3.0.0\n*/\nfunction ran_branch_crash_proof_version(): string { return '3.0.0'; }\n" );
+			$crash_receipt   = get_temp_dir() . 'ran-branch-crash-receipt-' . wp_generate_uuid4() . '.txt';
+			try {
+				$crash_status = 0;
+				self::run_child_probe( array( '--fatal-crash-probe', $identifier, $slug, $fatal_crash_zip, $staging, $crash_receipt ), true, $crash_status );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local crash-hook receipt written immediately before child termination.
+				$receipt_body = is_file( $crash_receipt ) ? trim( (string) file_get_contents( $crash_receipt ) ) : '';
+				self::check( 1 === $crash_status && 'crash_hook_reached' === $receipt_body, 'Fatal crash probe must reach upgrader_clear_destination and terminate with exit status 1.' );
+				self::check( false === get_option( 'auto_updater.lock' ) && ! file_exists( ABSPATH . '.maintenance' ), 'Fatal mid-update crash must clear .maintenance and release auto_updater.lock at shutdown.' );
+				self::check( ! is_dir( $decoy_dir ), 'Fatal mid-update crash must clean up upgrade-temp-backup after shutdown:9 restore.' );
+				self::check( array() === glob( $staging . '/*' ), 'Fatal mid-update crash must unlink staged archive at shutdown:PHP_INT_MAX-2.' );
+				wp_clean_plugins_cache( false );
+				$facts = ( new InstalledProofExecutor() )->installed_facts( new BranchTarget( 'plugin', $slug, 'update', $slug, $identifier ) );
+				self::check( '2.0.0' === $facts['version'] && true === $facts['active'], 'Fatal mid-update crash must restore active v2.0.0.' );
+				self::check( 'healthy:2.0.0' === self::run_child_probe( array( '--boot-check' ) ), 'Next request after fatal mid-update crash must boot healthy at v2.0.0.' );
+			} finally {
+				wp_delete_file( $fatal_crash_zip );
+				if ( is_file( $crash_receipt ) ) {
+					wp_delete_file( $crash_receipt );
 				}
 			}
 		} finally {
@@ -1323,14 +1333,17 @@ final class InstalledWordPressProof {
 		}
 	}
 
-	/** @param list<string> $arguments */
-	private static function run_child_probe( array $arguments, bool $allow_nonzero = false ): string {
+	/**
+	 * @param list<string> $arguments
+	 * @param-out int      $exit_status
+	 */
+	private static function run_child_probe( array $arguments, bool $allow_nonzero = false, ?int &$exit_status = null ): string {
 		$descriptors = array(
 			0 => array( 'pipe', 'r' ),
 			1 => array( 'pipe', 'w' ),
 			2 => array( 'pipe', 'w' ),
 		);
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh PHP process proves next-request WordPress boot and loopback fatal-error scraping.
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh PHP process proves next-request WordPress boot and mid-update shutdown recovery.
 		$process = proc_open( array_merge( array( PHP_BINARY, __FILE__ ), $arguments ), $descriptors, $pipes );
 		if ( ! is_resource( $process ) ) {
 			throw new RuntimeException( 'Cannot start child WordPress probe.' );
@@ -1343,7 +1356,8 @@ final class InstalledWordPressProof {
 		fclose( $pipes[1] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close stderr pipe.
 		fclose( $pipes[2] );
-		$status = proc_close( $process );
+		$status      = proc_close( $process );
+		$exit_status = $status;
 		if ( ! $allow_nonzero && 0 !== $status ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI proof diagnostics only.
 			throw new RuntimeException( 'Child WordPress probe failed with exit ' . $status . ': ' . ( is_string( $stderr ) ? trim( $stderr ) : '' ) );
@@ -1375,7 +1389,7 @@ final class InstalledWordPressProof {
 	private function hooks(): array {
 		global $wp_filter;
 		$result = array();
-		foreach ( array( 'upgrader_pre_download', 'pre_unzip_file', 'upgrader_source_selection', 'upgrader_install_package_result', 'upgrader_process_complete', 'site_transient_update_plugins', 'site_transient_update_themes', 'automatic_updater_disabled', 'auto_update_plugin', 'auto_update_theme', 'automatic_updates_is_vcs_checkout', 'wp_doing_cron', 'wp_maybe_auto_update' ) as $hook ) {
+		foreach ( array( 'upgrader_pre_download', 'pre_unzip_file', 'upgrader_source_selection', 'upgrader_install_package_result', 'upgrader_process_complete', 'site_transient_update_plugins', 'site_transient_update_themes', 'async_update_translation', 'automatic_updater_disabled', 'auto_update_plugin', 'auto_update_theme', 'automatic_updates_is_vcs_checkout', 'wp_doing_cron', 'wp_maybe_auto_update' ) as $hook ) {
 			$result[ $hook ] = isset( $wp_filter[ $hook ] ) ? $wp_filter[ $hook ]->callbacks : array();
 		}
 		return $result;
@@ -1389,20 +1403,6 @@ if ( ! is_string( $ran_wp_branch_updater_site ) || '1' !== getenv( 'RAN_BRANCH_D
 }
 $ran_wp_branch_updater_args = is_array( $argv ?? null ) ? $argv : array();
 $ran_wp_branch_updater_mode = $ran_wp_branch_updater_args[1] ?? null;
-if ( '--scrape-probe' === $ran_wp_branch_updater_mode ) {
-	$ran_wp_branch_updater_key   = is_string( $ran_wp_branch_updater_args[2] ?? null ) ? $ran_wp_branch_updater_args[2] : '';
-	$ran_wp_branch_updater_nonce = is_string( $ran_wp_branch_updater_args[3] ?? null ) ? $ran_wp_branch_updater_args[3] : '';
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Controlled CLI scrape probe passes WordPress Core's own scrape key and nonce.
-	$_GET['wp_scrape_key'] = $ran_wp_branch_updater_key;
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Controlled CLI scrape probe passes WordPress Core's own scrape key and nonce.
-	$_GET['wp_scrape_nonce'] = $ran_wp_branch_updater_nonce;
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Controlled CLI scrape probe passes WordPress Core's own scrape key and nonce.
-	$_REQUEST['wp_scrape_key'] = $ran_wp_branch_updater_key;
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Controlled CLI scrape probe passes WordPress Core's own scrape key and nonce.
-	$_REQUEST['wp_scrape_nonce'] = $ran_wp_branch_updater_nonce;
-	require $ran_wp_branch_updater_site . '/wp-load.php';
-	return;
-}
 require $ran_wp_branch_updater_site . '/wp-load.php';
 if ( '--boot-check' === $ran_wp_branch_updater_mode ) {
 	// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Closed CLI probe output.
@@ -1416,6 +1416,38 @@ require_once ABSPATH . 'wp-admin/includes/file.php';
 require_once ABSPATH . 'wp-admin/includes/plugin.php';
 require_once ABSPATH . 'wp-admin/includes/theme.php';
 require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+if ( '--fatal-crash-probe' === $ran_wp_branch_updater_mode ) {
+	$ran_wp_branch_updater_id      = is_string( $ran_wp_branch_updater_args[2] ?? null ) ? $ran_wp_branch_updater_args[2] : '';
+	$ran_wp_branch_updater_slug    = is_string( $ran_wp_branch_updater_args[3] ?? null ) ? $ran_wp_branch_updater_args[3] : '';
+	$ran_wp_branch_updater_zip     = is_string( $ran_wp_branch_updater_args[4] ?? null ) ? $ran_wp_branch_updater_args[4] : '';
+	$ran_wp_branch_updater_staging = is_string( $ran_wp_branch_updater_args[5] ?? null ) ? $ran_wp_branch_updater_args[5] : '';
+	$ran_wp_branch_updater_receipt = is_string( $ran_wp_branch_updater_args[6] ?? null ) ? $ran_wp_branch_updater_args[6] : '';
+	add_filter(
+		'upgrader_clear_destination',
+		static function ( mixed $removed, string $local_destination, string $remote_destination, array $extra ) use ( $ran_wp_branch_updater_id, $ran_wp_branch_updater_receipt ): mixed {
+			unset( $removed, $local_destination, $remote_destination );
+			if ( ( $extra['plugin'] ?? null ) === $ran_wp_branch_updater_id ) {
+				if ( '' !== $ran_wp_branch_updater_receipt ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Record crash-hook receipt immediately before controlled abrupt termination.
+					file_put_contents( $ran_wp_branch_updater_receipt, 'crash_hook_reached' );
+				}
+				exit( 1 );
+			}
+			return true;
+		},
+		20,
+		4
+	);
+	( new BranchDeploymentRunner() )->deploy_plugin(
+		$ran_wp_branch_updater_id,
+		'local-fatal-crash',
+		static function ( string $destination ) use ( $ran_wp_branch_updater_zip ): void {
+			copy( $ran_wp_branch_updater_zip, $destination );
+		},
+		new BranchDeploymentOptions( staging_directory: $ran_wp_branch_updater_staging, subdirectory: $ran_wp_branch_updater_slug )
+	);
+	return;
+}
 if ( in_array( '--lock-contender', $argv ?? array(), true ) ) {
 	InstalledWordPressProof::lock_contender();
 	return;
