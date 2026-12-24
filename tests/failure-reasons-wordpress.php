@@ -1091,6 +1091,98 @@ try {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
 	unlink( ABSPATH . '.maintenance' );
 
+	// Runner-level post-move throw with failed restore proof: catch(Throwable) must also surface temp_backup_restore_failed -> RESTORATION_UNCERTAIN (not MAINTENANCE_REMAINING).
+	$throw_fail_db          = new RAN_WP_Branch_Updater_WordPressDatabase();
+	$throw_fail_db->inserts = array( 1 );
+	$throw_fail_db->deletes = array( 1 );
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
+	$GLOBALS['wpdb']                          = $throw_fail_db;
+	$throw_fail_lock                          = new WordPressUpdaterLock();
+	$throw_fail_upgrader                      = new RAN_WP_Branch_Updater_FatalUpgrader();
+	$throw_fail_upgrader->restore_should_fail = true;
+	$throw_fail_exec                          = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $throw_fail_upgrader, $root ): mixed {
+			unset( $action, $type );
+			$extra = array( 'plugin' => 'demo/demo.php' );
+			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre( false, $archive_path, $throw_fail_upgrader, $extra );
+			}
+			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
+			if ( is_callable( $observe_src ) ) {
+				$observe_src( $root . '/src', $root, $throw_fail_upgrader, $extra );
+			}
+			$throw_fail_upgrader->seed_temp_backups(
+				array(
+					array(
+						'slug' => 'demo',
+						'src'  => WP_PLUGIN_DIR,
+						'dir'  => 'plugins',
+					),
+				)
+			);
+			throw new RuntimeException( 'simulated plugin throw after temp backup move' );
+		}
+	);
+	$throw_fail_host                          = new class( $sync_fail_runner_zip, $sync_fail_runner_target, $root, $throw_fail_lock ) implements BranchHost {
+		public Outcome|string|null $outcome = null;
+		public ?FailureReason $reason       = null;
+		public ?string $detail              = null;
+		public function __construct(
+			private string $zip,
+			private BranchTarget $target,
+			private string $root,
+			private WordPressUpdaterLock $lock
+		) {}
+		public function acquire_archive(): PreparedArchive {
+			$provider = new GitHubFixtureProvider( $this->zip, 'abc123' );
+			return PreparedArchive::download_and_validate( $provider->resolved_ref(), $provider->acquire(), $this->target, $this->root . '/custody' );
+		}
+		public function verify_current_head(): void {}
+		public function read_target( string $phase ): array {
+			unset( $phase );
+			return array(
+				'identifier' => 'demo/demo.php',
+				'version'    => '1.0.0',
+				'active'     => true,
+			);
+		}
+		public function assert_mutation_allowed(): void {}
+		public function adopt_managed( string $identifier ): bool {
+			unset( $identifier );
+			return true;
+		}
+		public function with_lock( callable $operation ): mixed {
+			return $this->lock->run( $operation );
+		}
+		public function record_resolved_ref( string $ref ): void {
+			unset( $ref );
+		}
+		public function mark_mutation_started(): void {}
+		public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+			unset( $cleanup_failed );
+			$this->outcome = $outcome;
+			$this->reason  = $reason;
+			$this->detail  = $detail;
+		}
+	};
+	$throw_fail_runner                        = new BranchDeploymentRunner(
+		$throw_fail_exec,
+		ABSPATH . '.maintenance',
+		static fn (): string => WP_PLUGIN_DIR . '/demo'
+	);
+	$throw_fail_out                           = $throw_fail_runner->run( $sync_fail_runner_target, $throw_fail_host );
+	$assert(
+		Outcome::RESTORATION_UNCERTAIN === $throw_fail_out
+			&& Outcome::RESTORATION_UNCERTAIN === $throw_fail_host->outcome
+			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $throw_fail_host->reason
+			&& 'temp_backup_restore_failed' === $throw_fail_host->detail
+			&& is_file( ABSPATH . '.maintenance' ),
+		'runner reports RESTORATION_UNCERTAIN with CORE_WORDPRESS_UNCERTAIN/temp_backup_restore_failed when a post-move throw fails to restore and re-enables .maintenance'
+	);
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
+	unlink( ABSPATH . '.maintenance' );
+
 	// Subprocess abrupt-termination & real fatal-timeout shutdown proofs:
 	// - shutdown:9 runs before Core's shutdown:100 delete_temp_backup, restores temp_backups & clears .maintenance;
 	// - shutdown:PHP_INT_MAX-2 unlinks staged archive; shutdown:PHP_INT_MAX releases lock;

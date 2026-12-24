@@ -66,9 +66,6 @@ class WordPressCorePackageExecutor {
 		'up_to_date',
 		'plugin_not_found',
 		'theme_not_found',
-		'plugin_update_fatal_error',
-		'plugin_update_fatal_error_rollback_successful',
-		'plugin_update_fatal_error_rollback_failed',
 		'fs_temp_backup_mkdir',
 		'fs_temp_backup_move',
 		'fs_temp_backup_delete',
@@ -258,12 +255,16 @@ class WordPressCorePackageExecutor {
 				: $result;
 			return $this->map_result( $effective_result, $type, $action, $identifier, $completions );
 		} catch ( Throwable $failure ) {
+			$restored_ok = true;
 			if ( 'pending' === $finalization_state ) {
 				$finalization_state = 'running';
-				$this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, true, $live_target_dir, $target_existed_before, $finalization_state );
+				$restored_ok        = $this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, true, $live_target_dir, $target_existed_before, $finalization_state );
 				$finalization_state = 'done';
 			}
 			$shutdown_armed = false;
+			if ( ! $restored_ok ) {
+				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, 'temp_backup_restore_failed' );
+			}
 			if ( array() === $completions && ( null !== $custody_refusal_detail || null !== $custody_failure || FailureReason::ARCHIVE_CUSTODY_CHANGED === BranchFailure::find( $failure )?->reason ) ) {
 				return null !== $custody_refusal_detail
 					? CorePackageExecutionResult::failed( FailureReason::CORE_INVALID_REQUEST, $custody_refusal_detail )
