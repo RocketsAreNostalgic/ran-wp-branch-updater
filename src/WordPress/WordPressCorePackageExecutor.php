@@ -184,7 +184,7 @@ class WordPressCorePackageExecutor {
 			return CorePackageExecutionResult::failed( FailureReason::CORE_INVALID_REQUEST, $parent_failure );
 		}
 		$offer              = null;
-		$defer_translations = null;
+		$defer_translations = static fn (): bool => false;
 		$early_complete     = null;
 		$detach_transient   = static function (): void {};
 		if ( 'update' === $action && null !== $identifier ) {
@@ -202,16 +202,15 @@ class WordPressCorePackageExecutor {
 					$transient_attached = false;
 				}
 			};
-			$defer_translations = static fn (): bool => false;
 			$early_complete     = static function () use ( $detach_transient ): void {
 				$detach_transient();
 			};
 			add_filter( $transient_hook, $transient_filter, PHP_INT_MAX, 1 );
-			add_filter( 'async_update_translation', $defer_translations, PHP_INT_MAX, 0 );
 			add_action( 'upgrader_process_complete', $early_complete, PHP_INT_MIN, 0 );
 		}
 		$captured_upgrader      = null;
 		$source_admitted        = false;
+		$admitted_source        = null;
 		$install_package_error  = null;
 		$custody_failure        = null;
 		$custody_refusal_detail = null;
@@ -222,11 +221,12 @@ class WordPressCorePackageExecutor {
 		$shutdown_recover       = $this->shutdown_recovery( $shutdown_armed, $finalization_state, $captured_upgrader, $action, $source_admitted, $install_package_error, $live_target_dir, $target_existed_before );
 		$pre_download           = $this->pre_download_filter( $type, $action, $artifact, $identifier, $custody_failure, $custody_refusal_detail, $captured_upgrader, $detach_transient );
 		$pre_unzip              = $this->pre_unzip_filter( $action, $artifact, $custody_failure, $custody_refusal_detail, $captured_upgrader );
-		$source_filter          = $this->source_selection_filter( $inputs['slug'], $inputs['subdirectory'], $type, $action, $identifier, $captured_upgrader );
-		$observe_source         = $this->source_observer( $type, $action, $identifier, $captured_upgrader, $source_admitted );
+		$source_filter          = $this->source_selection_filter( $inputs['slug'], $inputs['subdirectory'], $type, $action, $identifier, $captured_upgrader, $admitted_source );
+		$observe_source         = $this->source_observer( $type, $action, $identifier, $captured_upgrader, $source_admitted, $admitted_source );
 		$observe_install        = $this->install_result_observer( $type, $action, $identifier, $captured_upgrader, $install_package_error );
 		$completions            = array();
 		$complete               = $this->completion_collector( $type, $action, $identifier, $completions, $captured_upgrader );
+		add_filter( 'async_update_translation', $defer_translations, PHP_INT_MAX, 0 );
 		add_filter( 'upgrader_pre_download', $pre_download, PHP_INT_MAX, 4 );
 		add_filter( 'pre_unzip_file', $pre_unzip, PHP_INT_MAX, 2 );
 		add_filter( 'upgrader_source_selection', $source_filter, 10, 4 );
@@ -276,6 +276,7 @@ class WordPressCorePackageExecutor {
 			if ( 'update' === $action && function_exists( 'remove_action' ) ) {
 				remove_action( 'shutdown', $shutdown_recover, 9 );
 			}
+			remove_filter( 'async_update_translation', $defer_translations, PHP_INT_MAX );
 			remove_filter( 'upgrader_pre_download', $pre_download, PHP_INT_MAX );
 			remove_filter( 'pre_unzip_file', $pre_unzip, PHP_INT_MAX );
 			remove_filter( 'upgrader_source_selection', $source_filter, 10 );
@@ -283,9 +284,6 @@ class WordPressCorePackageExecutor {
 			remove_filter( 'upgrader_install_package_result', $observe_install, PHP_INT_MAX );
 			remove_action( 'upgrader_process_complete', $complete, 100 );
 			$detach_transient();
-			if ( null !== $defer_translations ) {
-				remove_filter( 'async_update_translation', $defer_translations, PHP_INT_MAX );
-			}
 			if ( null !== $early_complete ) {
 				remove_action( 'upgrader_process_complete', $early_complete, PHP_INT_MIN );
 			}
@@ -373,7 +371,7 @@ class WordPressCorePackageExecutor {
 	}
 
 	private function transient_filter( string $type, object $offer, string $identifier ): Closure {
-		return static function ( mixed $transient ) use ( $type, $offer, $identifier ): object {
+		return static function ( mixed $transient = null ) use ( $type, $offer, $identifier ): object {
 			if ( $transient instanceof \stdClass ) {
 				$copy = clone $transient;
 			} else {
@@ -407,8 +405,8 @@ class WordPressCorePackageExecutor {
 		?\WP_Upgrader &$captured_upgrader,
 		Closure $detach_transient
 	): Closure {
-		return static function ( mixed $reply, mixed $package, mixed $upgrader, array $extra ) use ( $type, $action, $artifact, $identifier, &$custody_failure, &$custody_refusal_detail, &$captured_upgrader, $detach_transient ): mixed {
-			if ( ! self::matches_operation( $extra, $type, $action, $identifier ) ) {
+		return static function ( mixed $reply = false, mixed $package = '', mixed $upgrader = null, mixed $extra = array() ) use ( $type, $action, $artifact, $identifier, &$custody_failure, &$custody_refusal_detail, &$captured_upgrader, $detach_transient ): mixed {
+			if ( ! is_array( $extra ) || ! self::matches_operation( $extra, $type, $action, $identifier ) ) {
 				return $reply;
 			}
 			if ( $upgrader instanceof \WP_Upgrader ) {
@@ -476,7 +474,7 @@ class WordPressCorePackageExecutor {
 	 * @param ?\WP_Upgrader $captured_upgrader
 	 */
 	private function pre_unzip_filter( string $action, PreparedPackageArtifact $artifact, ?Throwable &$custody_failure, ?string &$custody_refusal_detail, ?\WP_Upgrader &$captured_upgrader ): Closure {
-		return static function ( mixed $pre, mixed $file ) use ( $action, $artifact, &$custody_failure, &$custody_refusal_detail, &$captured_upgrader ): mixed {
+		return static function ( mixed $pre = null, mixed $file = '' ) use ( $action, $artifact, &$custody_failure, &$custody_refusal_detail, &$captured_upgrader ): mixed {
 			$refuse = static function () use ( &$captured_upgrader ): WP_Error {
 				$error = new WP_Error( self::CUSTODY_ERROR, '' );
 				if ( $captured_upgrader instanceof \WP_Upgrader ) {
@@ -523,12 +521,16 @@ class WordPressCorePackageExecutor {
 		};
 	}
 
-	/** @param ?\WP_Upgrader $captured_upgrader */
-	private function source_selection_filter( string $slug, ?string $subdirectory, string $type, string $action, ?string $identifier, ?\WP_Upgrader &$captured_upgrader = null ): Closure {
-		return static function ( mixed $source, mixed $remote_source, mixed $upgrader, array $extra ) use ( $slug, $subdirectory, $type, $action, $identifier, &$captured_upgrader ): mixed {
-			if ( ! self::matches_operation( $extra, $type, $action, $identifier ) ) {
+	/**
+	 * @param ?\WP_Upgrader $captured_upgrader
+	 * @param ?string       $admitted_source
+	 */
+	private function source_selection_filter( string $slug, ?string $subdirectory, string $type, string $action, ?string $identifier, ?\WP_Upgrader &$captured_upgrader = null, ?string &$admitted_source = null ): Closure {
+		return static function ( mixed $source = null, mixed $remote_source = null, mixed $upgrader = null, mixed $extra = array() ) use ( $slug, $subdirectory, $type, $action, $identifier, &$captured_upgrader, &$admitted_source ): mixed {
+			if ( ! is_array( $extra ) || ! self::matches_operation( $extra, $type, $action, $identifier ) ) {
 				return $source;
 			}
+			$admitted_source = null;
 			if ( $upgrader instanceof \WP_Upgrader ) {
 				$captured_upgrader = $upgrader;
 			}
@@ -553,7 +555,8 @@ class WordPressCorePackageExecutor {
 			}
 			$destination = $remote_root . DIRECTORY_SEPARATOR . $slug;
 			if ( hash_equals( $selected_source, $destination ) ) {
-				return trailingslashit( $selected_source );
+				$admitted_source = trailingslashit( $selected_source );
+				return $admitted_source;
 			}
 			if ( is_link( $destination ) ) {
 				return self::invalid_package_source( 'destination_exists' );
@@ -571,7 +574,8 @@ class WordPressCorePackageExecutor {
 			if ( ! $wp_filesystem->move( $selected_source, $destination, false ) ) {
 				return self::invalid_package_source( 'move_failed' );
 			}
-			return trailingslashit( $destination );
+			$admitted_source = trailingslashit( $destination );
+			return $admitted_source;
 		};
 	}
 
@@ -694,18 +698,24 @@ class WordPressCorePackageExecutor {
 
 	/**
 	 * @param ?\WP_Upgrader $captured_upgrader
+	 * @param ?string       $admitted_source
 	 */
-	private function source_observer( string $type, string $action, ?string $identifier, ?\WP_Upgrader &$captured_upgrader, bool &$source_admitted ): Closure {
-		return static function ( mixed $source, mixed $remote_source, mixed $upgrader, array $extra ) use ( $type, $action, $identifier, &$captured_upgrader, &$source_admitted ): mixed {
+	private function source_observer( string $type, string $action, ?string $identifier, ?\WP_Upgrader &$captured_upgrader, bool &$source_admitted, ?string &$admitted_source ): Closure {
+		return static function ( mixed $source = null, mixed $remote_source = null, mixed $upgrader = null, mixed $extra = array() ) use ( $type, $action, $identifier, &$captured_upgrader, &$source_admitted, &$admitted_source ): mixed {
 			unset( $remote_source );
-			if ( self::matches_operation( $extra, $type, $action, $identifier ) ) {
-				if ( $upgrader instanceof \WP_Upgrader ) {
-					$captured_upgrader = $upgrader;
-				}
-				if ( ! ( $source instanceof WP_Error ) ) {
-					$source_admitted = true;
-				}
+			if ( ! is_array( $extra ) || ! self::matches_operation( $extra, $type, $action, $identifier ) ) {
+				return $source;
 			}
+			if ( $upgrader instanceof \WP_Upgrader ) {
+				$captured_upgrader = $upgrader;
+			}
+			if ( $source instanceof WP_Error ) {
+				return $source;
+			}
+			if ( null === $admitted_source || ! is_string( $source ) || ! hash_equals( $admitted_source, $source ) ) {
+				return self::invalid_package_source( 'source_invalid' );
+			}
+			$source_admitted = true;
 			return $source;
 		};
 	}
@@ -715,7 +725,7 @@ class WordPressCorePackageExecutor {
 	 * @param ?WP_Error     $install_package_error
 	 */
 	private function install_result_observer( string $type, string $action, ?string $identifier, ?\WP_Upgrader &$captured_upgrader, ?WP_Error &$install_package_error ): Closure {
-		return static function ( mixed $install_result, mixed $extra = null ) use ( $type, $action, $identifier, &$captured_upgrader, &$install_package_error ): mixed {
+		return static function ( mixed $install_result = null, mixed $extra = null ) use ( $type, $action, $identifier, &$captured_upgrader, &$install_package_error ): mixed {
 			if ( $install_result instanceof WP_Error && is_array( $extra ) && self::matches_operation( $extra, $type, $action, $identifier ) ) {
 				$install_package_error = $install_result;
 				if ( $captured_upgrader instanceof \WP_Upgrader ) {
@@ -935,10 +945,13 @@ class WordPressCorePackageExecutor {
 	/**
 	 * @param list<array<array-key,mixed>> $completions
 	 * @param ?\WP_Upgrader                $captured_upgrader
-	 * @return Closure(object,array<array-key,mixed>):void
 	 */
 	private function completion_collector( string $type, string $action, ?string $identifier, array &$completions, ?\WP_Upgrader &$captured_upgrader ): Closure {
-		return static function ( object $upgrader, array $extra ) use ( $type, $action, $identifier, &$completions, &$captured_upgrader ): void {
+		return static function ( mixed $upgrader = null, mixed $extra = array() ) use ( $type, $action, $identifier, &$completions, &$captured_upgrader ): void {
+			if ( ! is_array( $extra ) ) {
+				$completions[] = array();
+				return;
+			}
 			if ( $upgrader instanceof \WP_Upgrader && self::matches_completion( $extra, $type, $action, $identifier ) ) {
 				$captured_upgrader = $upgrader;
 			}
@@ -1003,26 +1016,39 @@ class WordPressCorePackageExecutor {
 		require_once ABSPATH . 'wp-admin/includes/theme.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		if ( 'install' === $action ) {
+			$theme_cache_args  = 'theme' === $type ? self::theme_cache_action_arguments() : null;
 			$skin              = new \Automatic_Upgrader_Skin();
 			$upgrader          = 'plugin' === $type ? new \Plugin_Upgrader( $skin ) : new \Theme_Upgrader( $skin );
 			$captured_upgrader = $upgrader;
-			return $upgrader->install( $archive_path );
+			$ob_level          = ob_get_level();
+			ob_start();
+			try {
+				return $upgrader->install( $archive_path );
+			} finally {
+				remove_filter( 'upgrader_source_selection', array( $upgrader, 'check_package' ), 10 );
+				if ( 'theme' === $type ) {
+					remove_filter( 'upgrader_post_install', array( $upgrader, 'check_parent_theme_filter' ), 10 );
+					self::restore_theme_cache_action( $theme_cache_args );
+				}
+				self::clean_output_buffers( $ob_level );
+			}
 		}
 		if ( null === $offer || null === $identifier ) {
 			throw new InvalidArgumentException( 'WordPress update requires an offer and identifier.' );
 		}
-		$ob_level = ob_get_level();
-		ob_start();
 		if ( 'plugin' === $type ) {
 			$skin              = new class() extends \Automatic_Upgrader_Skin {
 				/** @var array<string,mixed> */
-				public array $plugin_info  = array();
-				public bool $plugin_active = false;
+				public array $plugin_info          = array();
+				public bool $plugin_active         = false;
+				public bool $plugin_network_active = false;
 				public function bulk_header(): void {}
 				public function bulk_footer(): void {}
 			};
 			$upgrader          = new \Plugin_Upgrader( $skin );
 			$captured_upgrader = $upgrader;
+			$ob_level          = ob_get_level();
+			ob_start();
 			try {
 				$results = $upgrader->bulk_upgrade( array( $identifier ), array( 'clear_update_cache' => false ) );
 				return is_array( $results ) && array( $identifier ) === array_keys( $results ) ? $results[ $identifier ] : false;
@@ -1035,18 +1061,24 @@ class WordPressCorePackageExecutor {
 		$theme_cache_args  = self::theme_cache_action_arguments();
 		$upgrader          = new \Theme_Upgrader( new \Automatic_Upgrader_Skin() );
 		$captured_upgrader = $upgrader;
+		$ob_level          = ob_get_level();
+		ob_start();
 		try {
 			return $upgrader->upgrade( $identifier, array( 'clear_update_cache' => false ) );
 		} finally {
 			remove_filter( 'upgrader_pre_install', array( $upgrader, 'current_before' ), 10 );
 			remove_filter( 'upgrader_post_install', array( $upgrader, 'current_after' ), 10 );
 			remove_filter( 'upgrader_clear_destination', array( $upgrader, 'delete_old_theme' ), 10 );
-			if ( null === $theme_cache_args ) {
-				remove_action( 'upgrader_process_complete', 'wp_clean_themes_cache', 9 );
-			} else {
-				add_action( 'upgrader_process_complete', 'wp_clean_themes_cache', 9, $theme_cache_args );
-			}
+			self::restore_theme_cache_action( $theme_cache_args );
 			self::clean_output_buffers( $ob_level );
+		}
+	}
+
+	private static function restore_theme_cache_action( ?int $theme_cache_args ): void {
+		if ( null === $theme_cache_args ) {
+			remove_action( 'upgrader_process_complete', 'wp_clean_themes_cache', 9 );
+		} else {
+			add_action( 'upgrader_process_complete', 'wp_clean_themes_cache', 9, $theme_cache_args );
 		}
 	}
 

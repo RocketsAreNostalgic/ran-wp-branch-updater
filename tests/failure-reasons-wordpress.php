@@ -29,6 +29,10 @@ final class RAN_WP_Branch_Updater_WordPressState {
 	/** @var array<string,callable> */
 	public static array $filters = array();
 	/** @var array<string,array<int,list<callable>>> */
+	public static array $filters_by_priority = array();
+	/** @var list<array{string,mixed,int}> */
+	public static array $removed_filters = array();
+	/** @var array<string,array<int,list<callable>>> */
 	public static array $actions = array();
 	/** @var list<string> */
 	public static array $current_filters = array();
@@ -38,6 +42,16 @@ final class RAN_WP_Branch_Updater_WordPressState {
 	/** @return list<string> */
 	public static function active_filters(): array {
 		return self::$current_filters;
+	}
+	public static function apply_registered_filters( string $hook_name, mixed $value, mixed ...$args ): mixed {
+		$priorities = array_keys( self::$filters_by_priority[ $hook_name ] ?? array() );
+		sort( $priorities );
+		foreach ( $priorities as $priority ) {
+			foreach ( self::$filters_by_priority[ $hook_name ][ $priority ] ?? array() as $callback ) {
+				$value = $callback( $value, ...$args );
+			}
+		}
+		return $value;
 	}
 	public static function run_action_hook( string $hook_name ): void {
 		$priorities = array_keys( self::$actions[ $hook_name ] ?? array() );
@@ -120,6 +134,20 @@ class RAN_WP_Branch_Updater_FatalUpgrader {
 if ( ! class_exists( 'WP_Upgrader', false ) ) {
 	class_alias( RAN_WP_Branch_Updater_FatalUpgrader::class, 'WP_Upgrader' );
 }
+// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Standalone direct-filesystem test double aliased to WP_Filesystem_Direct at runtime.
+class RAN_WP_Branch_Updater_DirectFilesystem {
+	public string $method = 'direct';
+	public function move( string $source, string $destination, bool $overwrite = false ): bool {
+		if ( ! $overwrite && file_exists( $destination ) ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Local temp fixture directory rename.
+		return rename( $source, $destination );
+	}
+}
+if ( ! class_exists( 'WP_Filesystem_Direct', false ) ) {
+	class_alias( RAN_WP_Branch_Updater_DirectFilesystem::class, 'WP_Filesystem_Direct' );
+}
 
 // phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test-only database double.
 final class RAN_WP_Branch_Updater_WordPressDatabase {
@@ -173,13 +201,26 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs.
 function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 	++RAN_WP_Branch_Updater_WordPressState::$hook_calls;
-	RAN_WP_Branch_Updater_WordPressState::$filters[ $hook_name ] = $callback;
+	RAN_WP_Branch_Updater_WordPressState::$filters[ $hook_name ]                            = $callback;
+	RAN_WP_Branch_Updater_WordPressState::$filters_by_priority[ $hook_name ][ $priority ][] = $callback;
 	return true;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs.
 function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool {
 	++RAN_WP_Branch_Updater_WordPressState::$hook_calls;
+	RAN_WP_Branch_Updater_WordPressState::$removed_filters[] = array( $hook_name, $callback, $priority );
 	unset( RAN_WP_Branch_Updater_WordPressState::$filters[ $hook_name ] );
+	if ( isset( RAN_WP_Branch_Updater_WordPressState::$filters_by_priority[ $hook_name ][ $priority ] ) ) {
+		RAN_WP_Branch_Updater_WordPressState::$filters_by_priority[ $hook_name ][ $priority ] = array_values(
+			array_filter(
+				RAN_WP_Branch_Updater_WordPressState::$filters_by_priority[ $hook_name ][ $priority ],
+				static fn ( callable $entry ): bool => $entry !== $callback
+			)
+		);
+		if ( array() === RAN_WP_Branch_Updater_WordPressState::$filters_by_priority[ $hook_name ][ $priority ] ) {
+			unset( RAN_WP_Branch_Updater_WordPressState::$filters_by_priority[ $hook_name ][ $priority ] );
+		}
+	}
 	return true;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs.
@@ -280,22 +321,64 @@ $prepared   = static function ( string $type, array $entries, string $operation 
 $plugin_zip = array( 'repository/demo/demo.php' => "<?php\n/*\nPlugin Name: Demo\nVersion: 1.2.3\n*/\n" );
 $theme_zip  = static fn( string $extra = '' ): array => array( 'repository/demo/style.css' => "/*\nTheme Name: Demo\nVersion: 1.2.3\n" . $extra . "*/\n" );
 
+$admit_source = static function ( object $upgrader, array $extra ) use ( $root, $assert ): mixed {
+	$remote = $root . '/admit-' . bin2hex( random_bytes( 4 ) );
+	$src    = $remote . '/repo';
+	$sub    = $src . '/demo';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create temp source admission directory for real priority-10 + PHP_INT_MAX filter chain.
+	$assert( mkdir( $sub, 0700, true ), 'create temp source admission directory' );
+	$prev_fs = $GLOBALS['wp_filesystem'] ?? null;
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Temporary direct-filesystem stub for source_selection_filter() proof.
+	$GLOBALS['wp_filesystem'] = new RAN_WP_Branch_Updater_DirectFilesystem();
+	try {
+		return RAN_WP_Branch_Updater_WordPressState::apply_registered_filters( 'upgrader_source_selection', $src, $remote, $upgrader, $extra );
+	} finally {
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore standalone fixture $wp_filesystem global.
+		$GLOBALS['wp_filesystem'] = $prev_fs;
+	}
+};
+
 $cli_args = is_array( $argv ?? null ) ? $argv : array();
 if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli_args[1], '--ob-probe=' ) ) {
-	$ob_type     = substr( $cli_args[1], strlen( '--ob-probe=' ) );
+	$ob_spec     = explode( ':', substr( $cli_args[1], strlen( '--ob-probe=' ) ) );
+	$ob_type     = $ob_spec[0];
+	$ob_action   = $ob_spec[1] ?? 'update';
 	$report_path = is_string( $cli_args[2] ?? null ) ? $cli_args[2] : '';
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated child-only WP_Upgrader stub to exercise real run_core_operation() output-buffer cleanup.
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated child-only WP_Upgrader stub to exercise real run_core_operation() hooks, skin properties, and output-buffer cleanup.
 	file_put_contents(
 		ABSPATH . 'wp-admin/includes/class-wp-upgrader.php',
 		"<?php\n"
 		. "function wp_clean_themes_cache(): void {}\n"
+		. "if ( ! class_exists( 'WP_Hook', false ) ) {\n"
+		. "\tclass WP_Hook { public array \$callbacks = array(); }\n"
+		. "}\n"
 		. "class Automatic_Upgrader_Skin {}\n"
 		. "class Plugin_Upgrader extends WP_Upgrader {\n"
-		. "\tpublic function __construct( mixed \$skin = null ) { unset( \$skin ); }\n"
+		. "\tpublic mixed \$skin = null;\n"
+		. "\tpublic function __construct( mixed \$skin = null ) { \$this->skin = \$skin; }\n"
 		. "\tpublic function delete_old_plugin(): void {}\n"
 		. "\tpublic function check_package(): void {}\n"
+		. "\tpublic function install( string \$package, array \$args = array() ): bool {\n"
+		. "\t\tunset( \$package, \$args );\n"
+		. "\t\tob_start( null, 0, PHP_OUTPUT_HANDLER_FLUSHABLE );\n"
+		. "\t\tob_start();\n"
+		. "\t\t\$GLOBALS['ran_wp_branch_updater_ob_peak'] = ob_get_level();\n"
+		. "\t\t\$async = RAN_WP_Branch_Updater_WordPressState::apply_registered_filters( 'async_update_translation', true );\n"
+		. "\t\tforeach ( RAN_WP_Branch_Updater_WordPressState::\$actions['upgrader_process_complete'][100] ?? array() as \$cb ) {\n"
+		. "\t\t\t\$cb( \$this, array( 'type' => 'plugin', 'action' => 'install' ) );\n"
+		. "\t\t\tif ( false !== \$async ) {\n"
+		. "\t\t\t\t\$cb( \$this, array( 'type' => 'translation', 'action' => 'update' ) );\n"
+		. "\t\t\t}\n"
+		. "\t\t}\n"
+		. "\t\treturn true;\n"
+		. "\t}\n"
 		. "\tpublic function bulk_upgrade( array \$plugins, array \$args = array() ): array {\n"
 		. "\t\tunset( \$args );\n"
+		. "\t\tif ( is_object( \$this->skin ) ) {\n"
+		. "\t\t\t\$this->skin->plugin_info = array( 'Name' => 'Demo' );\n"
+		. "\t\t\t\$this->skin->plugin_active = true;\n"
+		. "\t\t\t\$this->skin->plugin_network_active = true;\n"
+		. "\t\t}\n"
 		. "\t\tob_start( null, 0, PHP_OUTPUT_HANDLER_FLUSHABLE );\n"
 		. "\t\tob_start();\n"
 		. "\t\t\$GLOBALS['ran_wp_branch_updater_ob_peak'] = ob_get_level();\n"
@@ -306,10 +389,28 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		. "\t}\n"
 		. "}\n"
 		. "class Theme_Upgrader extends WP_Upgrader {\n"
-		. "\tpublic function __construct( mixed \$skin = null ) { unset( \$skin ); }\n"
+		. "\tpublic mixed \$skin = null;\n"
+		. "\tpublic function __construct( mixed \$skin = null ) { \$this->skin = \$skin; }\n"
 		. "\tpublic function current_before(): void {}\n"
 		. "\tpublic function current_after(): void {}\n"
 		. "\tpublic function delete_old_theme(): void {}\n"
+		. "\tpublic function check_package(): void {}\n"
+		. "\tpublic function check_parent_theme_filter(): void {}\n"
+		. "\tpublic function install( string \$package, array \$args = array() ): bool {\n"
+		. "\t\tunset( \$package, \$args );\n"
+		. "\t\tremove_action( 'upgrader_process_complete', 'wp_clean_themes_cache', 9 );\n"
+		. "\t\tob_start( null, 0, PHP_OUTPUT_HANDLER_FLUSHABLE );\n"
+		. "\t\tob_start();\n"
+		. "\t\t\$GLOBALS['ran_wp_branch_updater_ob_peak'] = ob_get_level();\n"
+		. "\t\t\$async = RAN_WP_Branch_Updater_WordPressState::apply_registered_filters( 'async_update_translation', true );\n"
+		. "\t\tforeach ( RAN_WP_Branch_Updater_WordPressState::\$actions['upgrader_process_complete'][100] ?? array() as \$cb ) {\n"
+		. "\t\t\t\$cb( \$this, array( 'type' => 'theme', 'action' => 'install' ) );\n"
+		. "\t\t\tif ( false !== \$async ) {\n"
+		. "\t\t\t\t\$cb( \$this, array( 'type' => 'translation', 'action' => 'update' ) );\n"
+		. "\t\t\t}\n"
+		. "\t\t}\n"
+		. "\t\treturn true;\n"
+		. "\t}\n"
 		. "\tpublic function upgrade( string \$theme, array \$args = array() ): bool {\n"
 		. "\t\tunset( \$args );\n"
 		. "\t\tob_start( null, 0, PHP_OUTPUT_HANDLER_FLUSHABLE );\n"
@@ -322,13 +423,25 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		. "\t}\n"
 		. "}\n"
 	);
+	require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+	if ( 'theme' === $ob_type && 'install' === $ob_action ) {
+		$pre_hook               = new \WP_Hook();
+		$pre_hook->callbacks[9] = array(
+			'wp_clean_themes_cache' => array(
+				'function'      => static function (): void {},
+				'accepted_args' => 2,
+			),
+		);
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Model pre-existing priority-9 wp_clean_themes_cache registration before theme install.
+		$GLOBALS['wp_filter'] = array( 'upgrader_process_complete' => $pre_hook );
+	}
 	$ob_db          = new RAN_WP_Branch_Updater_WordPressDatabase();
 	$ob_db->inserts = array( 1 );
 	$ob_db->deletes = array( 1 );
 	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI child fixture models WordPress $wpdb global.
 	$GLOBALS['wpdb'] = $ob_db;
 	$ob_lock         = new WordPressUpdaterLock();
-	$ob_target       = new BranchTarget( $ob_type, 'demo', 'update', 'demo', 'plugin' === $ob_type ? 'demo/demo.php' : 'demo' );
+	$ob_target       = new BranchTarget( $ob_type, 'demo', $ob_action, 'demo', 'update' === $ob_action ? ( 'plugin' === $ob_type ? 'demo/demo.php' : 'demo' ) : null );
 	$ob_zip          = $make_zip( 'plugin' === $ob_type ? $plugin_zip : $theme_zip() );
 	$ob_host         = new class( $ob_zip, $ob_target, $root, $ob_lock ) implements BranchHost {
 		public function __construct(
@@ -342,7 +455,10 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 			return PreparedArchive::download_and_validate( $provider->resolved_ref(), $provider->acquire(), $this->target, $this->root . '/custody' );
 		}
 		public function verify_current_head(): void {}
-		public function read_target( string $phase ): array {
+		public function read_target( string $phase ): ?array {
+			if ( 'install' === $this->target->operation && 'installed' !== $phase ) {
+				return null;
+			}
 			return array(
 				'identifier' => 'plugin' === $this->target->package_type ? 'demo/demo.php' : 'demo',
 				'version'    => 'installed' === $phase ? '1.2.3' : '1.0.0',
@@ -366,7 +482,7 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		}
 	};
 	$notices         = 0;
-	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Count any E_NOTICE emitted during non-removable output-buffer cleanup.
+	// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Count any E_NOTICE or E_DEPRECATED emitted during skin assignment and output-buffer cleanup.
 	set_error_handler(
 		static function () use ( &$notices ): bool {
 			++$notices;
@@ -382,10 +498,21 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 			++$delete_queries;
 		}
 	}
-	$peak        = is_int( $GLOBALS['ran_wp_branch_updater_ob_peak'] ?? null ) ? $GLOBALS['ran_wp_branch_updater_ob_peak'] : -1;
-	$after_level = ob_get_level();
-	$leftovers   = glob( $root . '/custody/*' );
-	$summary     = implode(
+	$check_pkg_removed  = 0;
+	$parent_chk_removed = 0;
+	foreach ( RAN_WP_Branch_Updater_WordPressState::$removed_filters as $removed ) {
+		if ( 'upgrader_source_selection' === $removed[0] && is_array( $removed[1] ) && 'check_package' === ( $removed[1][1] ?? null ) ) {
+			++$check_pkg_removed;
+		}
+		if ( 'upgrader_post_install' === $removed[0] && is_array( $removed[1] ) && 'check_parent_theme_filter' === ( $removed[1][1] ?? null ) ) {
+			++$parent_chk_removed;
+		}
+	}
+	$theme_cache_restored = in_array( 'wp_clean_themes_cache', RAN_WP_Branch_Updater_WordPressState::$actions['upgrader_process_complete'][9] ?? array(), true ) ? 1 : 0;
+	$peak                 = is_int( $GLOBALS['ran_wp_branch_updater_ob_peak'] ?? null ) ? $GLOBALS['ran_wp_branch_updater_ob_peak'] : -1;
+	$after_level          = ob_get_level();
+	$leftovers            = glob( $root . '/custody/*' );
+	$summary              = implode(
 		',',
 		array(
 			$ob_out instanceof Outcome ? $ob_out->value : $ob_out,
@@ -393,6 +520,9 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 			$notices,
 			$delete_queries,
 			is_array( $leftovers ) && array() !== $leftovers ? 1 : 0,
+			$check_pkg_removed,
+			$parent_chk_removed,
+			$theme_cache_restored,
 		)
 	);
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist child OB-cleanup summary before non-removable buffer prevents stdout flush.
@@ -460,17 +590,14 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 	$probe_target = new BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php' );
 	$probe_zip    = $make_zip( $plugin_zip );
 	$probe_exec   = new WordPressCorePackageExecutor(
-		static function ( string $action, string $type, string $archive_path ) use ( $probe_upgrader, $root, $probe_mode, $probe_live_dir ): mixed {
+		static function ( string $action, string $type, string $archive_path ) use ( $probe_upgrader, $probe_mode, $probe_live_dir, $admit_source ): mixed {
 			unset( $action, $type );
 			$extra = array( 'plugin' => 'demo/demo.php' );
 			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
 			if ( is_callable( $pre ) ) {
 				$pre( false, $archive_path, $probe_upgrader, $extra );
 			}
-			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
-			if ( is_callable( $observe_src ) ) {
-				$observe_src( $root . '/src', $root, $probe_upgrader, $extra );
-			}
+			$admit_source( $probe_upgrader, $extra );
 			// Simulate WordPress Core scheduling delete_temp_backup at shutdown:100 after move_to_temp_backup_dir().
 			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][100][] = array( $probe_upgrader, 'delete_temp_backup' );
 			if ( 'mid_delete' === $probe_mode ) {
@@ -1092,17 +1219,14 @@ try {
 	$sync_fail_upgrader                      = new RAN_WP_Branch_Updater_FatalUpgrader();
 	$sync_fail_upgrader->restore_should_fail = true;
 	$sync_fail_exec                          = new WordPressCorePackageExecutor(
-		static function ( string $action, string $type, string $archive_path ) use ( $sync_fail_upgrader, $root ): mixed {
+		static function ( string $action, string $type, string $archive_path ) use ( $sync_fail_upgrader, $admit_source ): mixed {
 			unset( $action, $type );
 			$extra = array( 'plugin' => 'demo/demo.php' );
 			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
 			if ( is_callable( $pre ) ) {
 				$pre( false, $archive_path, $sync_fail_upgrader, $extra );
 			}
-			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
-			if ( is_callable( $observe_src ) ) {
-				$observe_src( $root . '/src', $root, $sync_fail_upgrader, $extra );
-			}
+			$admit_source( $sync_fail_upgrader, $extra );
 			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $sync_fail_upgrader, 'restore_temp_backup' );
 			$sync_fail_upgrader->seed_temp_backups(
 				array(
@@ -1143,17 +1267,14 @@ try {
 	$sync_fail_runner_target                        = new BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php' );
 	$sync_fail_runner_zip                           = $make_zip( $plugin_zip );
 	$sync_fail_runner_exec                          = new WordPressCorePackageExecutor(
-		static function ( string $action, string $type, string $archive_path ) use ( $sync_fail_runner_upgrader, $root ): mixed {
+		static function ( string $action, string $type, string $archive_path ) use ( $sync_fail_runner_upgrader, $admit_source ): mixed {
 			unset( $action, $type );
 			$extra = array( 'plugin' => 'demo/demo.php' );
 			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
 			if ( is_callable( $pre ) ) {
 				$pre( false, $archive_path, $sync_fail_runner_upgrader, $extra );
 			}
-			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
-			if ( is_callable( $observe_src ) ) {
-				$observe_src( $root . '/src', $root, $sync_fail_runner_upgrader, $extra );
-			}
+			$admit_source( $sync_fail_runner_upgrader, $extra );
 			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $sync_fail_runner_upgrader, 'restore_temp_backup' );
 			$sync_fail_runner_upgrader->seed_temp_backups(
 				array(
@@ -1236,17 +1357,14 @@ try {
 	$throw_fail_upgrader                      = new RAN_WP_Branch_Updater_FatalUpgrader();
 	$throw_fail_upgrader->restore_should_fail = true;
 	$throw_fail_exec                          = new WordPressCorePackageExecutor(
-		static function ( string $action, string $type, string $archive_path ) use ( $throw_fail_upgrader, $root ): mixed {
+		static function ( string $action, string $type, string $archive_path ) use ( $throw_fail_upgrader, $admit_source ): mixed {
 			unset( $action, $type );
 			$extra = array( 'plugin' => 'demo/demo.php' );
 			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
 			if ( is_callable( $pre ) ) {
 				$pre( false, $archive_path, $throw_fail_upgrader, $extra );
 			}
-			$observe_src = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_source_selection'] ?? null;
-			if ( is_callable( $observe_src ) ) {
-				$observe_src( $root . '/src', $root, $throw_fail_upgrader, $extra );
-			}
+			$admit_source( $throw_fail_upgrader, $extra );
 			$throw_fail_upgrader->seed_temp_backups(
 				array(
 					array(
@@ -1429,12 +1547,17 @@ try {
 		'abrupt termination during best-effort delete_temp_backup after healthy update does not enable maintenance and still releases auto_updater.lock'
 	);
 
-	// Non-removable output buffer opened during plugin or theme update must terminate OB cleanup cleanly without spinning, emitting notices, or blocking lock/archive cleanup.
-	foreach ( array( 'plugin', 'theme' ) as $ob_pkg_type ) {
-		$ob_report = $root . '/ob-probe-' . $ob_pkg_type . '.txt';
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh child PHP process isolates real run_core_operation() and non-removable output buffer.
+	// Non-removable output buffer, install translation deferral, check_package/theme-cache hook cleanup, and PHP 8.2+ skin property declaration across plugin/theme install and update.
+	foreach ( array(
+		'plugin:update'  => 'deployed,1,0,1,0,1,0,0',
+		'theme:update'   => 'deployed,1,0,1,0,0,0,0',
+		'plugin:install' => 'deployed,1,0,1,0,1,0,0',
+		'theme:install'  => 'deployed,1,0,1,0,1,1,1',
+	) as $ob_spec => $ob_expected ) {
+		$ob_report = $root . '/ob-probe-' . str_replace( ':', '-', $ob_spec ) . '.txt';
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh child PHP process isolates real run_core_operation() hooks, skin properties, and non-removable output buffer.
 		$ob_proc = proc_open(
-			array( PHP_BINARY, __FILE__, '--ob-probe=' . $ob_pkg_type, $ob_report ),
+			array( PHP_BINARY, __FILE__, '--ob-probe=' . $ob_spec, $ob_report ),
 			array(
 				0 => array( 'pipe', 'r' ),
 				1 => array( 'pipe', 'w' ),
@@ -1442,7 +1565,7 @@ try {
 			),
 			$ob_pipes
 		);
-		$assert( is_resource( $ob_proc ), 'can start non-removable OB probe for ' . $ob_pkg_type );
+		$assert( is_resource( $ob_proc ), 'can start non-removable OB/install/skin probe for ' . $ob_spec );
 		if ( is_resource( $ob_proc ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
 			fclose( $ob_pipes[0] );
@@ -1460,10 +1583,90 @@ try {
 				unlink( $ob_report );
 			}
 			$assert(
-				0 === $ob_exit && 'deployed,1,0,1,0' === trim( (string) $ob_raw ),
-				'non-removable output buffer during ' . $ob_pkg_type . ' update terminates cleanly without notices and still cleans archive and lock (got exit=' . $ob_exit . ', report=' . trim( (string) $ob_raw ) . ')'
+				0 === $ob_exit && trim( (string) $ob_raw ) === $ob_expected,
+				'child probe for ' . $ob_spec . ' terminates cleanly with zero notices/deprecations and expected hook cleanup (got exit=' . $ob_exit . ', report=' . trim( (string) $ob_raw ) . ', expected=' . $ob_expected . ')'
 			);
 		}
+	}
+
+	// Install attaches async_update_translation=false at PHP_INT_MAX and detaches it in finally; malformed/short-arg hook callbacks do not TypeError/ArgumentCountError; post-priority-10 source mutations fail closed with source_invalid.
+	[, $install_hook_art] = $prepared( 'plugin', $plugin_zip, 'install' );
+	try {
+		$seen_async = null;
+		$hooks_exec = new WordPressCorePackageExecutor(
+			static function ( string $action, string $type, string $archive_path ) use ( &$seen_async, $assert ): mixed {
+				unset( $action, $type, $archive_path );
+				$tr         = RAN_WP_Branch_Updater_WordPressState::$filters['async_update_translation'] ?? null;
+				$seen_async = is_callable( $tr ) ? $tr() : null;
+				// Short-arg and malformed-arg hook invocations must not throw TypeError or ArgumentCountError.
+				foreach ( array( 'upgrader_pre_download', 'pre_unzip_file', 'upgrader_install_package_result' ) as $hook_name ) {
+					$cb = RAN_WP_Branch_Updater_WordPressState::$filters[ $hook_name ] ?? null;
+					$assert( is_callable( $cb ), $hook_name . ' filter is registered' );
+					if ( is_callable( $cb ) ) {
+						$cb();
+						$cb( false, 'not-matching', new stdClass(), 'not-an-array' );
+					}
+				}
+				foreach ( RAN_WP_Branch_Updater_WordPressState::$filters_by_priority['upgrader_source_selection'] ?? array() as $callbacks ) {
+					foreach ( $callbacks as $cb ) {
+						$cb();
+						$cb( '/tmp/irrelevant', '/tmp', new stdClass(), 'not-an-array' );
+					}
+				}
+				foreach ( RAN_WP_Branch_Updater_WordPressState::$actions['upgrader_process_complete'][100] ?? array() as $cb ) {
+					$cb( 'not-an-object', 'not-an-array' );
+				}
+				return true;
+			}
+		);
+		$hooks_res  = $hooks_exec->install_plugin( $install_hook_art, 'demo', 'demo' );
+		$assert( false === $seen_async, 'async_update_translation returns false during plugin install' );
+		$assert( ! isset( RAN_WP_Branch_Updater_WordPressState::$filters['async_update_translation'] ), 'async_update_translation filter is detached after install' );
+		$assert( FailureReason::CORE_OPERATION_MISMATCH === $hooks_res->get_failure(), 'malformed completion payload fails closed without throwing TypeError' );
+
+		// Post-priority-10 upgrader_source_selection mutation must be refused by source_observer at PHP_INT_MAX with source_invalid.
+		$mutated_source_exec = new WordPressCorePackageExecutor(
+			static function ( string $action, string $type ) use ( $admit_source, $assert ): mixed {
+				$extra       = array(
+					'type'   => $type,
+					'action' => $action,
+				);
+				$hijack_hook = static fn (): string => '/tmp/attacker-injected/';
+				add_filter( 'upgrader_source_selection', $hijack_hook, 20, 1 );
+				try {
+					$result = $admit_source( new RAN_WP_Branch_Updater_FatalUpgrader(), $extra );
+					$assert( $result instanceof WP_Error && 'ran_branch_deployment_invalid_package_source' === $result->get_error_code() && 'source_invalid' === $result->get_error_data(), 'priority-20 source mutation is refused with source_invalid' );
+					return $result;
+				} finally {
+					remove_filter( 'upgrader_source_selection', $hijack_hook, 20 );
+				}
+			}
+		);
+		$mutated_source_res  = $mutated_source_exec->install_plugin( $install_hook_art, 'demo', 'demo' );
+		$assert( FailureReason::CORE_WORDPRESS_FAILED === $mutated_source_res->get_failure() && 'source_invalid' === $mutated_source_res->get_detail(), 'executor surfaces post-priority-10 source mutation as CORE_WORDPRESS_FAILED/source_invalid' );
+
+		// Skipping priority-10 source_selection_filter (leaving $admitted_source null) must also be refused by source_observer at PHP_INT_MAX.
+		$bypass_source_exec = new WordPressCorePackageExecutor(
+			static function ( string $action, string $type ) use ( $assert ): mixed {
+				$observer = RAN_WP_Branch_Updater_WordPressState::$filters_by_priority['upgrader_source_selection'][ PHP_INT_MAX ][0] ?? null;
+				$assert( is_callable( $observer ), 'source_observer is registered at PHP_INT_MAX' );
+				$result = is_callable( $observer ) ? $observer(
+					'/tmp/unadmitted/',
+					'/tmp',
+					new RAN_WP_Branch_Updater_FatalUpgrader(),
+					array(
+						'type'   => $type,
+						'action' => $action,
+					)
+				) : null;
+				$assert( $result instanceof WP_Error && 'ran_branch_deployment_invalid_package_source' === $result->get_error_code() && 'source_invalid' === $result->get_error_data(), 'unadmitted source is refused at PHP_INT_MAX with source_invalid' );
+				return $result;
+			}
+		);
+		$bypass_source_res  = $bypass_source_exec->install_plugin( $install_hook_art, 'demo', 'demo' );
+		$assert( FailureReason::CORE_WORDPRESS_FAILED === $bypass_source_res->get_failure() && 'source_invalid' === $bypass_source_res->get_detail(), 'executor surfaces unadmitted source bypass as CORE_WORDPRESS_FAILED/source_invalid' );
+	} finally {
+		$install_hook_art->cleanup();
 	}
 
 	// Tamper in place between upgrader_pre_download and pre_unzip_file -> caught at pre_unzip_file as archive_changed_digest.
