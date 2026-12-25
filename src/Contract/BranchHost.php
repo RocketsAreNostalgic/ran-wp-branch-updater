@@ -19,7 +19,7 @@ interface BranchHost {
 	 * Read the target snapshot for one lifecycle phase.
 	 *
 	 * @param 'pre_lock'|'locked'|'installed'|'restored' $phase
-	 * @return array{identifier:string,version:string,active:bool}|null
+	 * @return array{identifier:string,version:string,active:bool,network_active?:bool}|null
 	 */
 	public function read_target( string $phase ): ?array;
 

@@ -23,6 +23,13 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	private static bool $retain_lock          = false;
 
 	/**
+	 * Clear any prior retain-lock signal before entering a host-managed mutation lock guard.
+	 */
+	public static function clear_retained_lock(): void {
+		self::$retain_lock = false;
+	}
+
+	/**
 	 * Signal an active run() guard to retain auto_updater.lock after a failed temporary-backup restore.
 	 *
 	 * @internal
@@ -55,8 +62,8 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @throws BranchFailure When the lock is held/invalid, or lock storage/release is ambiguous.
 	 */
 	public function run( callable $operation ): mixed {
-		$token             = $this->acquire();
-		self::$retain_lock = false;
+		$token = $this->acquire();
+		self::clear_retained_lock();
 		$operation_failure = null;
 		$shutdown_armed    = true;
 		$shutdown_release  = function () use ( $token, &$shutdown_armed ): void {
@@ -192,8 +199,16 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 		return new BranchFailure( 'WordPress updater is already running.', $this->contention_reason ?? FailureReason::LOCK_HELD );
 	}
 
-	/** @phpstan-impure */
-	private static function take_retained_lock(): bool {
+	/**
+	 * Return and clear whether a failed temporary-backup restore requested retaining auto_updater.lock.
+	 *
+	 * Custom BranchHost::with_lock() implementations can call clear_retained_lock() after acquiring
+	 * the lock, then check take_retained_lock() in both their shutdown fallback and finally release
+	 * paths to retain auto_updater.lock on failed temporary-backup restoration.
+	 *
+	 * @phpstan-impure
+	 */
+	public static function take_retained_lock(): bool {
 		$retain            = self::$retain_lock;
 		self::$retain_lock = false;
 		return $retain;

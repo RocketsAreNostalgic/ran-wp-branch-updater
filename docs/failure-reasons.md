@@ -17,7 +17,7 @@ Checks that run before files can change may also return a custom outcome string 
 | Code (`Outcome` value) | What happened |
 | --- | --- |
 | `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` wasn't enabled with a `selected_commit`. |
-| `policy_blocked` | A new install's package or folder is already there, the target is a symlink, the target or a parent folder is a version-control checkout (unless `allow_parent_vcs_checkout` is enabled for parent folders), the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `deploy_plugin()` and `deploy_theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs (when the direct-filesystem check passes), or a plugin install folder that already holds multiple plugin files. |
+| `policy_blocked` | A new install's package or folder is already there, the target is a symlink, the target or a parent folder is a version-control checkout (unless `allow_parent_vcs_checkout` is enabled for parent folders), the path to its folder couldn't be worked out, `switch_to_blog()` is active on Multisite (`ms_is_switched()`), or a host policy check failed without a specific code. On `deploy_plugin()` and `deploy_theme()`, this also covers disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs (when the direct-filesystem check passes), or a plugin install folder that already holds multiple plugin files. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
 | `preflight_failed` | The ZIP or site wasn't ready for WordPress, such as when the site doesn't use the `direct` filesystem method or a child theme's parent isn't installed. |
 | `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
@@ -36,7 +36,7 @@ Never retry these outcomes automatically; inspect the site first.
 | `restoration_uncertain` | WordPress returned an uncertain result, temporary-backup restoration failed (which deliberately puts the whole site in maintenance mode for up to 10 minutes, even if the package was inactive, and keeps `auto_updater.lock` for up to an hour when the run uses `WordPressUpdaterLock::run()`), or WordPress failed and prior state couldn't be confirmed. |
 | `maintenance_remaining` | WordPress left its `.maintenance` file in place after the run without a reported temporary-backup restoration failure. |
 | `installed_version_mismatch` | WordPress succeeded, but the installed `Version` header disagrees with the ZIP. |
-| `activation_state_changed` | An update changed active state, or a fresh install ended up active. |
+| `activation_state_changed` | An update changed active or network-active/network-allowed state, or a fresh install ended up active or newly network-active/network-allowed (pre-existing stale `allowedthemes` entries for a fresh theme install are preserved without false positives). |
 | `persistence_uncertain` | The installed package couldn't be read, its identifier didn't match `expected_identifier`, or `adopt_managed()` returned `false`. |
 
 ## Errors a deployment can throw

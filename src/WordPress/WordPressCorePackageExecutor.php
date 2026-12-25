@@ -714,6 +714,15 @@ class WordPressCorePackageExecutor {
 				return self::invalid_package_source( 'source_invalid' );
 			}
 			$source_admitted = true;
+			if (
+				'update' === $action
+				&& 'theme' === $type
+				&& $upgrader instanceof \WP_Upgrader
+				&& function_exists( 'is_multisite' )
+				&& is_multisite()
+			) {
+				$upgrader->maintenance_mode( true );
+			}
 			return $source;
 		};
 	}

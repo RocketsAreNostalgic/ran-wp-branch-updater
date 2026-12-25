@@ -41,11 +41,11 @@ You can reuse the same `BranchDeploymentRunner` across deployments; each call to
 | Method | Step | What it must do |
 | --- | --- | --- |
 | `assert_mutation_allowed()` | 1, 14 | Throw if the site can't modify files. |
-| `read_target( string $phase )` | 2, 10, 19, 20 | Read fresh package facts (`identifier`, `version`, `active`), or `null` when absent. |
+| `read_target( string $phase )` | 2, 10, 19, 20 | Read fresh package facts (`identifier`, `version`, `active`, and optional `network_active` on Multisite), or `null` when absent. |
 | `acquire_archive()` | 3 | Download and check the ZIP with `PreparedArchive::download_and_validate()` and return that exact object. |
 | `record_resolved_ref( string $ref )` | 7 | Save the resolved commit SHA before checking the branch head. |
 | `verify_current_head()` | 8 | Confirm on the Git host that the branch head or commit is still valid. |
-| `with_lock( callable $operation )` | 9–21 | Hold `auto_updater.lock` around `$operation` (usually via `WordPressUpdaterLock::run()`, which automatically keeps the lock on failed temporary-backup restoration) and release it in `finally` otherwise. Because `$operation` returns only the `Outcome`, a host managing the lock itself that wants to keep the lock on `temp_backup_restore_failed` can either delegate to `WordPressUpdaterLock::run()` or pass a `WordPressCorePackageExecutor` subclass that observes `CorePackageExecutionResult::get_detail() === 'temp_backup_restore_failed'`. |
+| `with_lock( callable $operation )` | 9–21 | Hold `auto_updater.lock` around `$operation` (usually via `WordPressUpdaterLock::run()`, which automatically keeps the lock on failed temporary-backup restoration) and release it in `finally` otherwise. A custom host managing the lock itself can call `WordPressUpdaterLock::clear_retained_lock()` right after acquiring, then check `WordPressUpdaterLock::take_retained_lock()` in both its shutdown fallback and `finally` release paths to honor failed restores on both normal return and fatal shutdown. |
 | `mark_mutation_started()` | 16 | Record that file changes are about to begin. |
 | `adopt_managed( string $identifier )` | 19 | Save Booster's management record for a new install; return `false` if saving fails cleanly. |
 | `finish( $outcome, $reason, $detail, $cleanup_failed )` | 21 | Record the final outcome, failure reason, screened detail, and whether ZIP cleanup failed. |
@@ -89,7 +89,7 @@ If an ancestor folder above the target (or WordPress's root folder) contains one
 ## Classes Booster uses by themselves
 
 - `WordPressCorePackageExecutor` (with `PreparedPackageArtifact`): installs Booster extensions, and installs or connects packages from published releases.
-- `WordPressUpdaterLock`: extended by Booster to record which operation holds `auto_updater.lock` during deployments, removals, release switches, and extension installs (using `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`).
+- `WordPressUpdaterLock`: extended by Booster to record which operation holds `auto_updater.lock` during deployments, removals, release switches, and extension installs (using `token_timestamp()`, `is_live_token()`, `clear_retained_lock()`, `take_retained_lock()`, and `protected read_lock_value()`).
 - `PreparedArchive`: downloads and checks a branch ZIP to preview Return to Branch without changing installed files.
 - `Outcome`, `BranchFailure`, and `FailureReason`: classifies and stores why a deployment or preview failed in Booster's activity log, error logs, and support reports.
 

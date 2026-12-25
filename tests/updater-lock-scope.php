@@ -507,4 +507,31 @@ foreach ( array(
 	$assert( ! $database instanceof RAN_WP_Branch_Updater_LockScopeDatabase || array() === $database->tables, 'touches no table: ' . $label );
 }
 
+// 5. Public clear_retained_lock() and take_retained_lock() contract for custom BranchHost::with_lock() adapters and nested run() refusal preservation.
+RAN_WP_Branch_Updater_LockScopeState::reset( false );
+$retain_db = new RAN_WP_Branch_Updater_LockScopePrefixDatabase();
+// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture models WordPress $wpdb global.
+$wpdb = $retain_db;
+WordPressUpdaterLock::clear_retained_lock();
+$assert( ! WordPressUpdaterLock::take_retained_lock(), 'fresh clear_retained_lock() leaves take_retained_lock() false' );
+WordPressUpdaterLock::retain_lock();
+$assert( WordPressUpdaterLock::take_retained_lock() && ! WordPressUpdaterLock::take_retained_lock(), 'take_retained_lock() returns true once and clears the signal' );
+WordPressUpdaterLock::retain_lock();
+WordPressUpdaterLock::clear_retained_lock();
+$assert( ! WordPressUpdaterLock::take_retained_lock(), 'clear_retained_lock() clears a stale prior retain signal' );
+
+$outer_lock = new WordPressUpdaterLock();
+$nested_ref = false;
+$outer_lock->run(
+	static function () use ( $outer_lock, &$nested_ref ): void {
+		WordPressUpdaterLock::retain_lock();
+		try {
+			$outer_lock->run( static fn (): int => 1 );
+		} catch ( BranchFailure $err ) {
+			$nested_ref = FailureReason::LOCK_HELD === $err->reason;
+		}
+	}
+);
+$assert( $nested_ref && isset( $retain_db->rows['wp_options'] ), 'refused nested run() does not clear outer retain_lock signal; outer auto_updater.lock stays held' );
+
 echo "PASS updater lock scope on single-site, multisite and multi-network installations\n";

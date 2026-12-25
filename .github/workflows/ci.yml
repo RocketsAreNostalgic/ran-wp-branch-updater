@@ -155,21 +155,72 @@ jobs:
           printf '%s\n' 'RAN Branch disposable site' > "$RAN_BRANCH_WORDPRESS_PATH/.ran-branch-disposable"
           php tests/installed-wordpress.php
 
+  installed-wordpress-multisite:
+    name: Branch adapters / Multisite / WordPress 7.0.3 / PHP 8.3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: branch_proof_ms
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --host=127.0.0.1 --user=root --password=root"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+    steps:
+      - name: Check out exact source revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+      - name: Set up PHP and WordPress CLI
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: '8.3'
+          coverage: none
+          extensions: mysqli, zip
+          tools: composer:v2, wp-cli:2.12.0
+      - name: Install locked dependencies
+        run: composer install --no-interaction --no-progress
+      - name: Install disposable Multisite WordPress and prove Branch adapters
+        env:
+          RAN_BRANCH_WORDPRESS_PATH: ${{ runner.temp }}/branch-wordpress-multisite
+          RAN_BRANCH_DISPOSABLE: '1'
+          WP_MULTISITE: '1'
+          WORDPRESS_VERSION: '7.0.3'
+        run: |
+          set -euo pipefail
+          wp core download --path="$RAN_BRANCH_WORDPRESS_PATH" --version="$WORDPRESS_VERSION"
+          test "$(wp core version --path="$RAN_BRANCH_WORDPRESS_PATH")" = "$WORDPRESS_VERSION"
+          wp config create --path="$RAN_BRANCH_WORDPRESS_PATH" --dbname=branch_proof_ms --dbuser=root --dbpass=root --dbhost=127.0.0.1:3306
+          wp config set FS_METHOD direct --path="$RAN_BRANCH_WORDPRESS_PATH"
+          wp config set DISABLE_WP_CRON true --raw --path="$RAN_BRANCH_WORDPRESS_PATH"
+          wp core multisite-install --path="$RAN_BRANCH_WORDPRESS_PATH" --url=http://localhost --title='Branch Multisite proof' --admin_user=admin --admin_password=local-proof-only --admin_email=proof@example.com --skip-email
+          wp site create --path="$RAN_BRANCH_WORDPRESS_PATH" --slug=subsite --title='Branch Subsite' --email=proof@example.com
+          printf '%s\n' 'RAN Branch disposable site' > "$RAN_BRANCH_WORDPRESS_PATH/.ran-branch-disposable"
+          php tests/installed-wordpress-multisite.php
+
   quality:
     if: ${{ always() }}
     needs:
       - baseline
       - consumer-install
       - installed-wordpress
+      - installed-wordpress-multisite
     runs-on: ubuntu-24.04
     steps:
       - name: Require all quality lanes
         env:
           BASELINE_RESULT: ${{ needs.baseline.result }}
           WORDPRESS_RESULT: ${{ needs.installed-wordpress.result }}
+          MULTISITE_RESULT: ${{ needs.installed-wordpress-multisite.result }}
           CONSUMER_RESULT: ${{ needs.consumer-install.result }}
         run: |
-          printf 'baseline=%s\nconsumer=%s\n' "$BASELINE_RESULT" "$CONSUMER_RESULT"
+          printf 'baseline=%s\nconsumer=%s\nwordpress=%s\nmultisite=%s\n' "$BASELINE_RESULT" "$CONSUMER_RESULT" "$WORDPRESS_RESULT" "$MULTISITE_RESULT"
           test "$BASELINE_RESULT" = success
           test "$CONSUMER_RESULT" = success
           test "$WORDPRESS_RESULT" = success
+          test "$MULTISITE_RESULT" = success
