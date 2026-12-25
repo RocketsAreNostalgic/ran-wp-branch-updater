@@ -45,7 +45,7 @@ You can reuse the same `BranchDeploymentRunner` across deployments; each call to
 | `acquire_archive()` | 3 | Download and check the ZIP with `PreparedArchive::download_and_validate()` and return that exact object. |
 | `record_resolved_ref( string $ref )` | 7 | Save the resolved commit SHA before checking the branch head. |
 | `verify_current_head()` | 8 | Confirm on the Git host that the branch head or commit is still valid. |
-| `with_lock( callable $operation )` | 9–21 | Hold `auto_updater.lock` around `$operation` (usually via `WordPressUpdaterLock::run()`) and release it in `finally`. |
+| `with_lock( callable $operation )` | 9–21 | Hold `auto_updater.lock` around `$operation` (usually via `WordPressUpdaterLock::run()`, which automatically keeps the lock on failed temporary-backup restoration) and release it in `finally` otherwise. Because `$operation` returns only the `Outcome`, a host managing the lock itself that wants to keep the lock on `temp_backup_restore_failed` can either delegate to `WordPressUpdaterLock::run()` or pass a `WordPressCorePackageExecutor` subclass that observes `CorePackageExecutionResult::get_detail() === 'temp_backup_restore_failed'`. |
 | `mark_mutation_started()` | 16 | Record that file changes are about to begin. |
 | `adopt_managed( string $identifier )` | 19 | Save Booster's management record for a new install; return `false` if saving fails cleanly. |
 | `finish( $outcome, $reason, $detail, $cleanup_failed )` | 21 | Record the final outcome, failure reason, screened detail, and whether ZIP cleanup failed. |

@@ -108,13 +108,14 @@ final class StandaloneWordPressHost implements BranchHost {
 	}
 
 	public function assert_mutation_allowed(): void {
-		if ( ( function_exists( 'is_multisite' ) && is_multisite() )
-			|| ( defined( 'DISALLOW_FILE_MODS' ) && (bool) constant( 'DISALLOW_FILE_MODS' ) )
-			|| ( function_exists( 'wp_is_file_mod_allowed' ) && ! wp_is_file_mod_allowed( 'ran_branch_updater' ) ) ) {
+		$file_mods_allowed = function_exists( 'wp_is_file_mod_allowed' )
+			? wp_is_file_mod_allowed( 'ran_branch_updater' )
+			: ! ( defined( 'DISALLOW_FILE_MODS' ) && (bool) constant( 'DISALLOW_FILE_MODS' ) );
+		if ( ( function_exists( 'is_multisite' ) && is_multisite() ) || ! $file_mods_allowed ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed Outcome; never rendered directly.
 			throw new BranchFailure( 'WordPress file modifications are not allowed.', null, Outcome::POLICY_BLOCKED );
 		}
-		if ( ! WordPressCorePackageExecutor::is_direct_filesystem_available() ) {
+		if ( ! WordPressCorePackageExecutor::is_direct_filesystem_available( true ) ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason and Outcome; never rendered directly.
 			throw new BranchFailure( 'WordPress direct filesystem access is required.', FailureReason::FILESYSTEM_UNSUPPORTED, Outcome::PREFLIGHT_FAILED );
 		}

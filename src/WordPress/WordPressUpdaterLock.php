@@ -20,7 +20,16 @@ use Throwable;
 class WordPressUpdaterLock extends SharedUpdaterLock {
 
 	private ?FailureReason $contention_reason = null;
-	private static bool $retain_on_shutdown   = false;
+	private static bool $retain_lock          = false;
+
+	/**
+	 * Signal an active run() guard to retain auto_updater.lock after a failed temporary-backup restore.
+	 *
+	 * @internal
+	 */
+	public static function retain_lock(): void {
+		self::$retain_lock = true;
+	}
 
 	/**
 	 * Signal an active run() shutdown guard to retain auto_updater.lock after a failed crash recovery.
@@ -28,7 +37,7 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @internal
 	 */
 	public static function retain_lock_on_shutdown(): void {
-		self::$retain_on_shutdown = true;
+		self::retain_lock();
 	}
 
 	/**
@@ -37,7 +46,8 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * Preserves storage failures (LOCK_STORAGE) rather than collapsing them to
 	 * release failures (LOCK_RELEASE), keeping any operation failure as cause.
 	 * Registers a disarmed-on-normal-exit shutdown callback at PHP_INT_MAX so a
-	 * fatal error bypassing finally releases the lock unless crash recovery failed.
+	 * fatal error bypassing finally releases the lock unless recovery failed, and
+	 * skips lock release on normal return when retain_lock() was signaled.
 	 *
 	 * @template T
 	 * @param callable(): T $operation
@@ -45,17 +55,16 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @throws BranchFailure When the lock is held/invalid, or lock storage/release is ambiguous.
 	 */
 	public function run( callable $operation ): mixed {
-		self::$retain_on_shutdown = false;
-		$token                    = $this->acquire();
-		$operation_failure        = null;
-		$shutdown_armed           = true;
-		$shutdown_release         = function () use ( $token, &$shutdown_armed ): void {
+		$token             = $this->acquire();
+		self::$retain_lock = false;
+		$operation_failure = null;
+		$shutdown_armed    = true;
+		$shutdown_release  = function () use ( $token, &$shutdown_armed ): void {
 			if ( ! $shutdown_armed ) {
 				return;
 			}
 			$shutdown_armed = false;
-			if ( self::$retain_on_shutdown ) {
-				self::$retain_on_shutdown = false;
+			if ( self::take_retained_lock() ) {
 				return;
 			}
 			try {
@@ -74,26 +83,28 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 			$operation_failure = $failure;
 			throw $failure;
 		} finally {
-			$shutdown_armed           = false;
-			self::$retain_on_shutdown = false;
+			$shutdown_armed = false;
+			$retain         = self::take_retained_lock();
 			if ( function_exists( 'remove_action' ) ) {
 				remove_action( 'shutdown', $shutdown_release, PHP_INT_MAX );
 			}
-			try {
-				$released = $this->release( $token );
-			} catch ( BranchFailure $failure ) {
-				if ( $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason ) {
-					if ( null === $operation_failure ) {
-						throw $failure;
+			if ( ! $retain ) {
+				try {
+					$released = $this->release( $token );
+				} catch ( BranchFailure $failure ) {
+					if ( $failure->ambiguous && FailureReason::LOCK_STORAGE === $failure->reason ) {
+						if ( null === $operation_failure ) {
+							throw $failure;
+						}
+						self::fail_storage( $failure->getMessage(), $operation_failure );
 					}
-					self::fail_storage( $failure->getMessage(), $operation_failure );
+					self::fail_release( 'WordPress updater lock release failed.', $operation_failure ?? $failure );
+				} catch ( Throwable $failure ) {
+					self::fail_release( 'WordPress updater lock release failed.', $operation_failure ?? $failure );
 				}
-				self::fail_release( 'WordPress updater lock release failed.', $operation_failure ?? $failure );
-			} catch ( Throwable $failure ) {
-				self::fail_release( 'WordPress updater lock release failed.', $operation_failure ?? $failure );
-			}
-			if ( ! $released ) {
-				self::fail_release( 'WordPress updater lock could not be released.', $operation_failure );
+				if ( ! $released ) {
+					self::fail_release( 'WordPress updater lock could not be released.', $operation_failure );
+				}
 			}
 		}
 	}
@@ -179,6 +190,13 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	/** Core retains its established diagnostic without retaining the algorithm. */
 	protected function contention_failure(): RuntimeException {
 		return new BranchFailure( 'WordPress updater is already running.', $this->contention_reason ?? FailureReason::LOCK_HELD );
+	}
+
+	/** @phpstan-impure */
+	private static function take_retained_lock(): bool {
+		$retain            = self::$retain_lock;
+		self::$retain_lock = false;
+		return $retain;
 	}
 
 	private static function fail_storage( string $message = 'WordPress updater database is unavailable.', ?Throwable $previous = null ): never {

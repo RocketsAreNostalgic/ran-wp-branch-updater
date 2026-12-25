@@ -24,7 +24,7 @@
     "ext-hash": "*",
     "ext-json": "*",
     "ext-zip": "*",
-    "rocketsarenostalgic/updater-support": "^1.0.0-beta.21"
+    "rocketsarenostalgic/updater-support": "^1.0.0-beta.22"
   },
   "suggest": {
     "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII ZIP paths that need Unicode normalization, such as combining accents.",

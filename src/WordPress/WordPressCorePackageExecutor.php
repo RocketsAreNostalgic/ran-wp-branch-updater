@@ -10,6 +10,7 @@ use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\RepositoryRelativePath;
 use RAN\UpdaterSupport\V1\WordPressDirectFilesystem;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
+use RAN\UpdaterSupport\V1\WordPressUpgraderSupport;
 use RAN\UpdaterSupport\V1\ZipArchiveInspector;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
@@ -53,9 +54,13 @@ class WordPressCorePackageExecutor {
 		'mkdir_failed_copy_dir',
 		'copy_failed',
 		'copy_failed_to_dest',
+		'copy_failed_copy_dir',
 		'copy_failed_ziparchive',
 		'copy_failed_pclzip',
 		'copy_failed_space',
+		'stat_failed_ziparchive',
+		'extract_failed_ziparchive',
+		'empty_archive_ziparchive',
 		'disk_full_unzip_file',
 		'files_not_writable',
 		'remove_old_failed',
@@ -248,6 +253,7 @@ class WordPressCorePackageExecutor {
 					: self::custody_result( $custody_failure );
 			}
 			if ( ! $restored_ok ) {
+				WordPressUpdaterLock::retain_lock();
 				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, 'temp_backup_restore_failed' );
 			}
 			$effective_result = ( ! ( $result instanceof WP_Error ) && false !== $result && $install_package_error instanceof WP_Error )
@@ -263,6 +269,7 @@ class WordPressCorePackageExecutor {
 			}
 			$shutdown_armed = false;
 			if ( ! $restored_ok ) {
+				WordPressUpdaterLock::retain_lock();
 				return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_UNCERTAIN, 'temp_backup_restore_failed' );
 			}
 			if ( array() === $completions && ( null !== $custody_refusal_detail || null !== $custody_failure || FailureReason::ARCHIVE_CUSTODY_CHANGED === BranchFailure::find( $failure )?->reason ) ) {
@@ -674,16 +681,7 @@ class WordPressCorePackageExecutor {
 	}
 
 	private function header_value( string $header, string $name ): string|false {
-		$parsed = WordPressHeaders::parse(
-			strtr(
-				substr( $header, 0, WordPressHeaders::MAX_BYTES ),
-				array(
-					"\v" => "\x01",
-					"\f" => "\x01",
-				)
-			),
-			array( $name => $name )
-		);
+		$parsed = WordPressHeaders::parse( substr( $header, 0, WordPressHeaders::MAX_BYTES ), array( $name => $name ) );
 		$values = $parsed[ $name ] ?? array();
 		if ( 1 < count( $values ) ) {
 			return false;
@@ -791,7 +789,7 @@ class WordPressCorePackageExecutor {
 		string &$finalization_state
 	): bool {
 		if ( null === $upgrader ) {
-			$ok = ! ( $target_existed_before && null !== $live_target_dir && ! self::live_target_exists( $live_target_dir ) );
+			$ok = ! ( $target_existed_before && null !== $live_target_dir && ! WordPressUpgraderSupport::restored_directory_exists( $live_target_dir ) );
 			if ( $ok ) {
 				$finalization_state = 'done';
 			}
@@ -808,17 +806,13 @@ class WordPressCorePackageExecutor {
 		if ( ! $backup_move_skipped ) {
 			$needs_throw_restore = false;
 			if ( $threw && ! $restore_scheduled && 'update' === $action ) {
-				$moved_backups = self::read_upgrader_temp_backups( $upgrader );
-				if ( null === $moved_backups ) {
+				$unscheduled = WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, null, $live_target_dir ?? '' );
+				if ( false === $unscheduled ) {
 					$restored_ok = false;
-				} elseif ( array() !== $moved_backups ) {
-					$needs_throw_restore = self::populate_upgrader_temp_restores( $upgrader, $moved_backups );
-					if ( ! $needs_throw_restore ) {
-						$restored_ok = false;
-					}
+				} elseif ( true === $unscheduled ) {
+					$needs_throw_restore = true;
 				}
-			}
-			if ( $restored_ok && ( $restore_scheduled || $needs_throw_restore ) ) {
+			} elseif ( $restore_scheduled ) {
 				try {
 					$restore_result = $upgrader->restore_temp_backup();
 					$restored_ok    = true === $restore_result;
@@ -826,7 +820,7 @@ class WordPressCorePackageExecutor {
 					$restored_ok = false;
 				}
 			}
-			if ( $restored_ok && $target_existed_before && null !== $live_target_dir && ! self::live_target_exists( $live_target_dir ) ) {
+			if ( $restored_ok && $target_existed_before && null !== $live_target_dir && ! WordPressUpgraderSupport::restored_directory_exists( $live_target_dir ) ) {
 				$restored_ok = false;
 			}
 			if ( $restored_ok ) {
@@ -870,11 +864,6 @@ class WordPressCorePackageExecutor {
 		return '' === trim( $root ) ? null : rtrim( $root, '/\\' ) . '/' . $slug;
 	}
 
-	private static function live_target_exists( string $live_target_dir ): bool {
-		clearstatcache( true, $live_target_dir );
-		return is_dir( $live_target_dir );
-	}
-
 	private static function enable_maintenance_after_failed_restore( ?\WP_Upgrader $upgrader ): void {
 		if ( ! $upgrader instanceof \WP_Upgrader || ! defined( 'ABSPATH' ) || is_file( ABSPATH . '.maintenance' ) ) {
 			return;
@@ -884,34 +873,6 @@ class WordPressCorePackageExecutor {
 		} catch ( Throwable $maintenance_error ) {
 			// Best-effort maintenance re-enable on failed restoration; never mask the primary result.
 			unset( $maintenance_error );
-		}
-	}
-
-	/** @return array<int|string,mixed>|null Null when WordPress Core's temp_backups state cannot be read. */
-	private static function read_upgrader_temp_backups( \WP_Upgrader $upgrader ): ?array {
-		if ( ! property_exists( \WP_Upgrader::class, 'temp_backups' ) ) {
-			return null;
-		}
-		try {
-			$property = new \ReflectionProperty( \WP_Upgrader::class, 'temp_backups' );
-			$value    = $property->getValue( $upgrader );
-			return is_array( $value ) ? $value : null;
-		} catch ( Throwable ) {
-			return null;
-		}
-	}
-
-	/** @param array<int|string,mixed> $backups */
-	private static function populate_upgrader_temp_restores( \WP_Upgrader $upgrader, array $backups ): bool {
-		if ( ! property_exists( \WP_Upgrader::class, 'temp_restores' ) ) {
-			return false;
-		}
-		try {
-			$property = new \ReflectionProperty( \WP_Upgrader::class, 'temp_restores' );
-			$property->setValue( $upgrader, $backups );
-			return true;
-		} catch ( Throwable ) {
-			return false;
 		}
 	}
 
@@ -1016,7 +977,7 @@ class WordPressCorePackageExecutor {
 		require_once ABSPATH . 'wp-admin/includes/theme.php';
 		require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
 		if ( 'install' === $action ) {
-			$theme_cache_args  = 'theme' === $type ? self::theme_cache_action_arguments() : null;
+			$theme_cache_args  = 'theme' === $type ? WordPressUpgraderSupport::theme_cache_action_arguments() : null;
 			$skin              = new \Automatic_Upgrader_Skin();
 			$upgrader          = 'plugin' === $type ? new \Plugin_Upgrader( $skin ) : new \Theme_Upgrader( $skin );
 			$captured_upgrader = $upgrader;
@@ -1025,12 +986,8 @@ class WordPressCorePackageExecutor {
 			try {
 				return $upgrader->install( $archive_path );
 			} finally {
-				remove_filter( 'upgrader_source_selection', array( $upgrader, 'check_package' ), 10 );
-				if ( 'theme' === $type ) {
-					remove_filter( 'upgrader_post_install', array( $upgrader, 'check_parent_theme_filter' ), 10 );
-					self::restore_theme_cache_action( $theme_cache_args );
-				}
-				self::clean_output_buffers( $ob_level );
+				WordPressUpgraderSupport::cleanup_upgrader_hooks( $upgrader, $theme_cache_args );
+				WordPressUpgraderSupport::clean_output_buffers( $ob_level );
 			}
 		}
 		if ( null === $offer || null === $identifier ) {
@@ -1053,12 +1010,11 @@ class WordPressCorePackageExecutor {
 				$results = $upgrader->bulk_upgrade( array( $identifier ), array( 'clear_update_cache' => false ) );
 				return is_array( $results ) && array( $identifier ) === array_keys( $results ) ? $results[ $identifier ] : false;
 			} finally {
-				remove_filter( 'upgrader_clear_destination', array( $upgrader, 'delete_old_plugin' ), 10 );
-				remove_filter( 'upgrader_source_selection', array( $upgrader, 'check_package' ), 10 );
-				self::clean_output_buffers( $ob_level );
+				WordPressUpgraderSupport::cleanup_upgrader_hooks( $upgrader );
+				WordPressUpgraderSupport::clean_output_buffers( $ob_level );
 			}
 		}
-		$theme_cache_args  = self::theme_cache_action_arguments();
+		$theme_cache_args  = WordPressUpgraderSupport::theme_cache_action_arguments();
 		$upgrader          = new \Theme_Upgrader( new \Automatic_Upgrader_Skin() );
 		$captured_upgrader = $upgrader;
 		$ob_level          = ob_get_level();
@@ -1066,33 +1022,8 @@ class WordPressCorePackageExecutor {
 		try {
 			return $upgrader->upgrade( $identifier, array( 'clear_update_cache' => false ) );
 		} finally {
-			remove_filter( 'upgrader_pre_install', array( $upgrader, 'current_before' ), 10 );
-			remove_filter( 'upgrader_post_install', array( $upgrader, 'current_after' ), 10 );
-			remove_filter( 'upgrader_clear_destination', array( $upgrader, 'delete_old_theme' ), 10 );
-			self::restore_theme_cache_action( $theme_cache_args );
-			self::clean_output_buffers( $ob_level );
+			WordPressUpgraderSupport::cleanup_upgrader_hooks( $upgrader, $theme_cache_args );
+			WordPressUpgraderSupport::clean_output_buffers( $ob_level );
 		}
-	}
-
-	private static function restore_theme_cache_action( ?int $theme_cache_args ): void {
-		if ( null === $theme_cache_args ) {
-			remove_action( 'upgrader_process_complete', 'wp_clean_themes_cache', 9 );
-		} else {
-			add_action( 'upgrader_process_complete', 'wp_clean_themes_cache', 9, $theme_cache_args );
-		}
-	}
-
-	private static function clean_output_buffers( int $target_level ): void {
-		while ( ob_get_level() > $target_level ) {
-			$status = ob_get_status();
-			if ( ! is_int( $status['flags'] ?? null ) || 0 === ( $status['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) || ! ob_end_clean() ) {
-				break;
-			}
-		}
-	}
-
-	private static function theme_cache_action_arguments(): ?int {
-		$hook = $GLOBALS['wp_filter']['upgrader_process_complete'] ?? null;
-		return $hook instanceof \WP_Hook ? ( $hook->callbacks[9]['wp_clean_themes_cache']['accepted_args'] ?? null ) : null;
 	}
 }

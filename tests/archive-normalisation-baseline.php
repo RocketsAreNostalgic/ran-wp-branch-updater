@@ -134,7 +134,8 @@ foreach ( array(
 foreach ( array(
 	'duplicate template' => "/*\nTheme Name: Demo\nVersion: 1.2.3\nTemplate: parent-a\nTemplate: parent-b\n*/\n",
 	'trailing nul'       => "/*\nTheme Name: Demo\nVersion: 1.2.3\nTemplate: parent\x00\n*/\n",
-	'trailing vtab'      => "/*\nTheme Name: Demo\nVersion: 1.2.3\nTemplate: parent\x0B\n*/\n",
+	'trailing ffeed'     => "/*\nTheme Name: Demo\nVersion: 1.2.3\nTemplate: parent\x0C\n*/\n",
+	'embedded vtab'      => "/*\nTheme Name: Demo\nVersion: 1.2.3\nTemplate: par\x0Bent\n*/\n",
 	'unicode format'     => "/*\nTheme Name: Demo\nVersion: 1.2.3\nTemplate: parent\u{200B}\n*/\n",
 	'overlong template'  => "/*\nTheme Name: Demo\nVersion: 1.2.3\nTemplate: " . str_repeat( 'a', 501 ) . "\n*/\n",
 ) as $template_label => $template_css ) {
@@ -369,7 +370,11 @@ foreach ( array( '6.7-RC1', '6.7-beta1', '6.7-src' ) as $runtime_wp_67 ) {
 }
 $reject( FailureReason::REQUIRES_NEWER_WP, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.7.1" ) ) ), $target(), '6.7.1', '6.7-RC1' );
 $reject( FailureReason::REQUIRES_NEWER_WP, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.8.1" ) ) ), $target(), '6.8.1', '6.8-RC1' );
-$reject( FailureReason::VERSION_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3+build1" ) ) ), $target(), 'Version' );
+$assert( '1.2.3+build1' === $validate( $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3+build1" ) ) ), $target() )['expected_version'], 'SemVer +build metadata is admitted in Version header' );
+$assert( '1.2.3-beta.1+sha.abc_1' === $validate( $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3-beta.1+sha.abc_1" ) ) ), $target() )['expected_version'], 'prerelease with +build metadata is admitted in Version header' );
+foreach ( array( '1.2.3+', '1.2.3+a+b', '+1.2.3' ) as $bad_build_version ) {
+	$reject( FailureReason::VERSION_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: " . $bad_build_version ) ) ), $target(), 'Version' );
+}
 
 // '0' header preservation and Unicode/control header rejections.
 $assert( '0' === $validate( $zip( array( 'repository/demo/demo.php' => "<?php\n/*\nPlugin Name:0\nVersion:0\n*/\n" ) ), $target() )['expected_version'], 'Plugin Name:0 and Version:0 are preserved' );
@@ -377,11 +382,14 @@ $zero_theme = $zip( array( 'repository/demo/style.css' => "/*\nTheme Name:0\nVer
 $zero_facts = $validate( $zero_theme, $target( 'install', 'demo', null, 'theme' ) );
 $assert( '0' === $zero_facts['expected_version'] && '0' === $zero_facts['theme_template'], 'Theme Name:0, Version:0, and Template:0 are preserved' );
 
-foreach ( array( "\x00", "\x0B", "\u{0085}", "\u{200B}", "\u{202E}", "\u{FEFF}", "\xFF" ) as $bad_char ) {
+foreach ( array( "\x00", "\x0C", "\u{0085}", "\u{200B}", "\u{202E}", "\u{FEFF}", "\xFF" ) as $bad_char ) {
 	$reject( FailureReason::HEADER_UNREADABLE, $zip( array( 'repository/demo/demo.php' => $plugin( 'Plugin Name: Demo' . $bad_char . "\nVersion: 1.2.3" ) ) ), $target(), 'Plugin Name' );
 	$reject( FailureReason::VERSION_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3" . $bad_char ) ) ), $target(), 'Version' );
 	$reject( FailureReason::COMPAT_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.3" . $bad_char ) ) ), $target(), 'Requires PHP' );
 }
+$reject( FailureReason::HEADER_UNREADABLE, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: De\x0Bmo\nVersion: 1.2.3" ) ) ), $target(), 'Plugin Name' );
+$reject( FailureReason::VERSION_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2\x0B.3" ) ) ), $target(), 'Version' );
+$reject( FailureReason::COMPAT_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.\x0B3" ) ) ), $target(), 'Requires PHP' );
 $reject( FailureReason::PLUGIN_MISSING, $zip( array( 'repository/demo/demo.PHP' => $plugin() ) ), $target() );
 
 // Missing/unreadable/0-byte ZIP vs compressed limit, UTF-8 admission, NFC/NFD & Unicode case collisions, and OS origins.
@@ -427,7 +435,8 @@ if ( class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) 
 		$target( 'install', "caf\u{00E9}" )
 	);
 } else {
-	$reject( FailureReason::PATH_UNSAFE, $nfc_nfd_duplicate, $target(), 'path_unsafe_character' );
+	$expected_utf8_detail = ! function_exists( 'mb_convert_case' ) ? 'utf8_mbstring_unavailable' : 'utf8_intl_unavailable';
+	$reject( FailureReason::PATH_UNSAFE, $nfc_nfd_duplicate, $target(), $expected_utf8_detail );
 }
 
 $origin_zip = static function ( int $origin_os, int $dir_attr, int $file_attr, ?int $extra_attr = null ) use ( $root, &$sequence, $plugin ): string {

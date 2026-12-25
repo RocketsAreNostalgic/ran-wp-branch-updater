@@ -88,6 +88,11 @@ class RAN_WP_Branch_Updater_FatalUpgrader {
 		$this->temp_backups = $backups;
 	}
 
+	/** @param list<array{slug:string,src:string,dir:string}> $restores */
+	public function seed_temp_restores( array $restores ): void {
+		$this->temp_restores = $restores;
+	}
+
 	/** @param array<int,array<string,string>> $temp_backups */
 	public function restore_temp_backup( array $temp_backups = array() ): bool|WP_Error {
 		++$this->restore_calls;
@@ -170,6 +175,9 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 	public array $queries = array();
 	public function current_last_error(): string {
 		return $this->last_error;
+	}
+	public function delete_query_count(): int {
+		return count( array_filter( $this->queries, static fn ( string $sql ): bool => str_starts_with( $sql, 'DELETE ' ) ) );
 	}
 	public function prepare( string $query, mixed ...$arguments ): string {
 		if ( null !== $this->prepare_failure ) {
@@ -1352,8 +1360,9 @@ try {
 			&& Outcome::RESTORATION_UNCERTAIN === $sync_fail_runner_host->outcome
 			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $sync_fail_runner_host->reason
 			&& 'temp_backup_restore_failed' === $sync_fail_runner_host->detail
-			&& is_file( ABSPATH . '.maintenance' ),
-		'runner reports RESTORATION_UNCERTAIN with CORE_WORDPRESS_UNCERTAIN/temp_backup_restore_failed (not MAINTENANCE_REMAINING) when restore fails and re-enables .maintenance'
+			&& is_file( ABSPATH . '.maintenance' )
+			&& 0 === $sync_fail_runner_db->delete_query_count(),
+		'runner reports RESTORATION_UNCERTAIN with CORE_WORDPRESS_UNCERTAIN/temp_backup_restore_failed, re-enables .maintenance, and retains auto_updater.lock when synchronous restore fails'
 	);
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
 	unlink( ABSPATH . '.maintenance' );
@@ -1441,11 +1450,92 @@ try {
 			&& Outcome::RESTORATION_UNCERTAIN === $throw_fail_host->outcome
 			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $throw_fail_host->reason
 			&& 'temp_backup_restore_failed' === $throw_fail_host->detail
-			&& is_file( ABSPATH . '.maintenance' ),
-		'runner reports RESTORATION_UNCERTAIN with CORE_WORDPRESS_UNCERTAIN/temp_backup_restore_failed when a post-move throw fails to restore and re-enables .maintenance'
+			&& is_file( ABSPATH . '.maintenance' )
+			&& 0 === $throw_fail_db->delete_query_count(),
+		'runner reports RESTORATION_UNCERTAIN with CORE_WORDPRESS_UNCERTAIN/temp_backup_restore_failed, re-enables .maintenance, and retains auto_updater.lock when a post-move throw fails to restore'
 	);
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
 	unlink( ABSPATH . '.maintenance' );
+
+	// Symlinked live target directory fails restored_directory_exists() as temp_backup_restore_failed (is_dir() && ! is_link()), while a real directory passes.
+	$symlink_real_target = $root . '/real-plugin-dir';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real plugin directory target for symlink restore proof.
+	mkdir( $symlink_real_target, 0700, true );
+	$symlink_live_dir = WP_PLUGIN_DIR . '/demo-link';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create live dir for real-directory control and symlink restore proof.
+	mkdir( $symlink_live_dir, 0700, true );
+	$symlink_backup = array(
+		array(
+			'slug' => 'demo-link',
+			'src'  => WP_PLUGIN_DIR,
+			'dir'  => 'plugins',
+		),
+	);
+	$real_upgrader  = new RAN_WP_Branch_Updater_FatalUpgrader();
+	$real_exec      = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $real_upgrader, $admit_source, $symlink_backup ): mixed {
+			unset( $action, $type );
+			$extra = array( 'plugin' => 'demo-link/demo.php' );
+			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre( false, $archive_path, $real_upgrader, $extra );
+			}
+			$admit_source( $real_upgrader, $extra );
+			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $real_upgrader, 'restore_temp_backup' );
+			$real_upgrader->seed_temp_backups( $symlink_backup );
+			$real_upgrader->seed_temp_restores( $symlink_backup );
+			return new WP_Error( 'copy_failed', 'simulated restore keeping real live directory' );
+		}
+	);
+	$real_res       = $real_exec->update_plugin( $harden_art, 'demo-link', 'demo', 'demo-link/demo.php' );
+	$assert(
+		1 === $real_upgrader->restore_calls
+			&& FailureReason::CORE_WORDPRESS_FAILED === $real_res->get_failure()
+			&& 'copy_failed' === $real_res->get_detail(),
+		'real restored live target directory does not fail as temp_backup_restore_failed'
+	);
+	$symlink_upgrader = new RAN_WP_Branch_Updater_FatalUpgrader();
+	$symlink_exec     = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $symlink_upgrader, $admit_source, $symlink_live_dir, $symlink_real_target, $symlink_backup ): mixed {
+			unset( $action, $type );
+			$extra = array( 'plugin' => 'demo-link/demo.php' );
+			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre( false, $archive_path, $symlink_upgrader, $extra );
+			}
+			$admit_source( $symlink_upgrader, $extra );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Replace live target dir with symlink before restore completes.
+			rmdir( $symlink_live_dir );
+			symlink( $symlink_real_target, $symlink_live_dir );
+			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $symlink_upgrader, 'restore_temp_backup' );
+			$symlink_upgrader->seed_temp_backups( $symlink_backup );
+			$symlink_upgrader->seed_temp_restores( $symlink_backup );
+			return new WP_Error( 'copy_failed', 'simulated restore leaving symlink at live target' );
+		}
+	);
+	$symlink_res      = $symlink_exec->update_plugin( $harden_art, 'demo-link', 'demo', 'demo-link/demo.php' );
+	$assert(
+		1 === $symlink_upgrader->restore_calls
+			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $symlink_res->get_failure()
+			&& 'temp_backup_restore_failed' === $symlink_res->get_detail(),
+		'symlinked restored live target directory fails closed as temp_backup_restore_failed even when restore_temp_backup() returns true'
+	);
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove symlink fixture and maintenance marker.
+	unlink( $symlink_live_dir );
+	if ( is_file( ABSPATH . '.maintenance' ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
+		unlink( ABSPATH . '.maintenance' );
+	}
+
+	// Additional WordPress Core ZipArchive and copy_dir error codes pass through UPGRADER_ERROR_CODES.
+	foreach ( array( 'copy_failed_copy_dir', 'stat_failed_ziparchive', 'extract_failed_ziparchive', 'empty_archive_ziparchive' ) as $extra_code ) {
+		$code_exec = new WordPressCorePackageExecutor( static fn (): WP_Error => new WP_Error( $extra_code, 'raw path /secret' ) );
+		$code_res  = $code_exec->install_plugin( $harden_art, 'demo', 'demo' );
+		$assert(
+			FailureReason::CORE_WORDPRESS_FAILED === $code_res->get_failure() && $extra_code === $code_res->get_detail(),
+			'UPGRADER_ERROR_CODES retains Core error code: ' . $extra_code
+		);
+	}
 
 	// Subprocess abrupt-termination & real fatal-timeout shutdown proofs:
 	// - shutdown:9 runs before Core's shutdown:100 delete_temp_backup, restores temp_backups & clears .maintenance;

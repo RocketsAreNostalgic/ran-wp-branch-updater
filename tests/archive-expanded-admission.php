@@ -137,9 +137,9 @@ foreach ( array(
 	$oversized = $inspect( $corrupt_path, 1048576 );
 	$assert( FailureReason::EXPANDED_TOO_LARGE === $oversized['reason'] && 'archive_expanded_limit' === $oversized['detail'] && 0 === $oversized['bytes'], 'Declared-size refusal must precede corruption inspection and read 0 bytes: ' . $field );
 	if ( 'size' === $field ) {
-		// When an entry's declared size equals its exact remaining budget and its actual stream is longer, report ARCHIVE_CORRUPT rather than EXPANDED_TOO_LARGE.
+		// When an entry's declared size equals its exact remaining budget and its actual stream exceeds that budget, map stream_entry() archive_expanded_limit to EXPANDED_TOO_LARGE.
 		$at_budget = $inspect( $corrupt_path, $total - 1 );
-		$assert( FailureReason::ARCHIVE_CORRUPT === $at_budget['reason'] && $total === $at_budget['bytes'], 'Stream overshoot at exact remaining-budget boundary must fail as ARCHIVE_CORRUPT.' );
+		$assert( FailureReason::EXPANDED_TOO_LARGE === $at_budget['reason'] && 'archive_expanded_limit' === $at_budget['detail'] && $total === $at_budget['bytes'], 'Stream overshoot past exact remaining-budget boundary must fail as EXPANDED_TOO_LARGE / archive_expanded_limit.' );
 	}
 }
 

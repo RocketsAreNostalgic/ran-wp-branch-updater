@@ -158,8 +158,8 @@ if ( Outcome::POLICY_BLOCKED !== $outcome || Outcome::POLICY_BLOCKED !== $host->
 $options    = new BranchDeploymentOptions( staging_directory: $consumer . '/staging' );
 $plugin_res = ( new BranchDeploymentRunner() )->deploy_plugin( 'demo/demo.php', 'local', static function (): void {}, $options );
 $theme_res  = ( new BranchDeploymentRunner() )->deploy_theme( 'demo', 'local', static function (): void {}, $options );
-if ( Outcome::POLICY_BLOCKED !== $plugin_res['outcome'] || FailureReason::BASELINE_UNREADABLE !== $plugin_res['reason']
-	|| Outcome::POLICY_BLOCKED !== $theme_res['outcome'] || FailureReason::BASELINE_UNREADABLE !== $theme_res['reason'] ) {
+if ( Outcome::PREFLIGHT_FAILED !== $plugin_res['outcome'] || FailureReason::FILESYSTEM_UNSUPPORTED !== $plugin_res['reason']
+	|| Outcome::PREFLIGHT_FAILED !== $theme_res['outcome'] || FailureReason::FILESYSTEM_UNSUPPORTED !== $theme_res['reason'] ) {
 	throw new RuntimeException( 'Installed deploy_plugin()/deploy_theme() entrypoints must fail closed when WordPress APIs are absent.' );
 }
 echo "PASS installed Composer consumer 1.0 API and header parsing\n";

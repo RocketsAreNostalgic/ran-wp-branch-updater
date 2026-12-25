@@ -17,7 +17,7 @@ Checks that run before files can change may also return a custom outcome string 
 | Code (`Outcome` value) | What happened |
 | --- | --- |
 | `downgrade_blocked` | The ZIP's version is older than installed, and `allow_downgrade` wasn't enabled with a `selected_commit`. |
-| `policy_blocked` | A new install's package or folder is already there, the target is a symlink, the target or a parent folder is a version-control checkout (unless `allow_parent_vcs_checkout` is enabled for parent folders), the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `deploy_plugin()` and `deploy_theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs, or a plugin install folder that already holds multiple plugin files. |
+| `policy_blocked` | A new install's package or folder is already there, the target is a symlink, the target or a parent folder is a version-control checkout (unless `allow_parent_vcs_checkout` is enabled for parent folders), the path to its folder couldn't be worked out, or a host policy check failed without a specific code. On `deploy_plugin()` and `deploy_theme()`, this also covers multisite, disallowed file modifications, a missing update target, unloaded WordPress plugin or theme APIs (when the direct-filesystem check passes), or a plugin install folder that already holds multiple plugin files. |
 | `archive_download_failed` | The ZIP couldn't be downloaded, or didn't pass the [ZIP checks](zip-checks.md). |
 | `preflight_failed` | The ZIP or site wasn't ready for WordPress, such as when the site doesn't use the `direct` filesystem method or a child theme's parent isn't installed. |
 | `provider_failed` | The ZIP's commit didn't match `selected_commit`, or `verify_current_head()` threw. |
@@ -33,7 +33,7 @@ Never retry these outcomes automatically; inspect the site first.
 | Code (`Outcome` value) | What happened |
 | --- | --- |
 | `interrupted` | An unexpected error happened after file writes began. |
-| `restoration_uncertain` | WordPress returned an uncertain result, temporary-backup restoration failed (which deliberately puts the whole site in maintenance mode for up to 10 minutes, even if the package was inactive), or WordPress failed and prior state couldn't be confirmed. |
+| `restoration_uncertain` | WordPress returned an uncertain result, temporary-backup restoration failed (which deliberately puts the whole site in maintenance mode for up to 10 minutes, even if the package was inactive, and keeps `auto_updater.lock` for up to an hour when the run uses `WordPressUpdaterLock::run()`), or WordPress failed and prior state couldn't be confirmed. |
 | `maintenance_remaining` | WordPress left its `.maintenance` file in place after the run without a reported temporary-backup restoration failure. |
 | `installed_version_mismatch` | WordPress succeeded, but the installed `Version` header disagrees with the ZIP. |
 | `activation_state_changed` | An update changed active state, or a fresh install ended up active. |
@@ -75,7 +75,7 @@ A failure reason refines an outcome; it never replaces it.
 
 Rule names come from updater support's `ArchiveSafety`:
 
-- Path rules: `ArchiveSafety::PATH_FAILURES`
+- Path rules: `ArchiveSafety::PATH_FAILURES` and `ArchiveSafety::COLLISION_KEY_FAILURES`
 - Entry-type rules: `ArchiveSafety::ENTRY_TYPE_REASONS`
 - Size rules: `ArchiveSafety::ENTRY_SIZE_FAILURES`
 
@@ -102,7 +102,7 @@ Rule names come from updater support's `ArchiveSafety`:
 | --- | --- | --- |
 | `ref_mismatch` | ZIP commit didn't match `selected_commit`. | None |
 | `preflight_maintenance_active` | WordPress's `.maintenance` file was already active (less than 10 minutes old, symlinked, or unreadable/malformed). | None |
-| `filesystem_unsupported` | WordPress isn't using the `direct` filesystem method (`FS_METHOD`, `get_filesystem_method()`, or `$wp_filesystem`). | None |
+| `filesystem_unsupported` | WordPress isn't loaded or isn't using the `direct` filesystem method (`FS_METHOD`, `get_filesystem_method()`, or `$wp_filesystem`). | None |
 | `target_is_symlink` | Target folder itself is a symbolic link (live or dangling). Never overridden by `allow_parent_vcs_checkout`. | None |
 | `target_is_working_copy` | Target folder directly holds a version-control marker. | None |
 | `parent_vcs_checkout` | An ancestor folder above the target (including resolved symlinked ancestors or WordPress root) holds a version-control marker and `allow_parent_vcs_checkout` wasn't enabled. | None |
@@ -138,7 +138,7 @@ Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePack
 
 | Reason | What it means | Detail |
 | --- | --- | --- |
-| `baseline_unreadable` | Installed package couldn't be read after WordPress succeeded or failed. On `deploy_plugin()` and `deploy_theme()`, also means WordPress plugin or theme APIs weren't loaded or an update target wasn't installed. | Keeps the WordPress detail on failure, or none |
+| `baseline_unreadable` | Installed package couldn't be read after WordPress succeeded or failed. On `deploy_plugin()` and `deploy_theme()`, also means WordPress plugin or theme APIs weren't loaded (after the direct-filesystem check passed) or an update target wasn't installed. | Keeps the WordPress detail on failure, or none |
 | `baseline_changed` | Package no longer matched prior state after WordPress failed. | Keeps the WordPress detail |
 | `identifier_mismatch` | Installed identifier didn't match `expected_identifier`. | None |
 | `adopt_failed` | Booster's `adopt_managed()` returned `false` on an install. | None |

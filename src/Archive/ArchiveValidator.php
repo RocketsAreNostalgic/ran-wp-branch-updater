@@ -61,6 +61,9 @@ final class ArchiveValidator {
 			foreach ( $scan['entries'] as $entry ) {
 				$stream = ZipArchiveInspector::stream_entry( $zip, $entry['index'], $entry['size'], $entry['crc'], $remaining );
 				if ( ! $stream['ok'] ) {
+					if ( 'archive_expanded_limit' === $stream['reason'] ) {
+						$this->fail( FailureReason::EXPANDED_TOO_LARGE, 'The archive exceeds the expanded-size limit.', 'archive_expanded_limit' );
+					}
 					$this->fail( FailureReason::ARCHIVE_CORRUPT, 'The archive contains unreadable entry data.' );
 				}
 				$remaining                -= $stream['size'];
@@ -78,7 +81,7 @@ final class ArchiveValidator {
 	/** @return never */
 	private function fail_scan( string $code, string $raw_detail ): never {
 		if ( 'path_unsafe' === $code ) {
-			$detail = $this->closed_detail( $raw_detail, ArchiveSafety::PATH_FAILURES ) ?? 'path_unsafe_character';
+			$detail = $this->closed_detail( $raw_detail, array_merge( ArchiveSafety::PATH_FAILURES, ArchiveSafety::COLLISION_KEY_FAILURES ) ) ?? 'path_unsafe_character';
 			$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', $detail );
 		}
 		if ( 'expanded_limit' === $code ) {
@@ -120,18 +123,22 @@ final class ArchiveValidator {
 		string $php_version
 	): array {
 		$prefix        = null !== $target->subdirectory ? $root . '/' . $target->subdirectory : $root;
-		$folded_prefix = ArchiveSafety::collision_key( $prefix );
+		$key_reason    = null;
+		$folded_prefix = ArchiveSafety::collision_key( $prefix, $key_reason );
 		if ( null === $folded_prefix ) {
-			$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', 'path_unsafe_character' );
+			$detail = $this->closed_detail( $key_reason, ArchiveSafety::COLLISION_KEY_FAILURES ) ?? 'path_unsafe_character';
+			$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', $detail );
 		}
 		$exact_match  = $prefix . '/';
 		$folded_match = $folded_prefix . '/';
 		$files        = array();
 		foreach ( $entries as $name => $entry ) {
 			$name        = (string) $name;
-			$folded_name = ArchiveSafety::collision_key( $name );
+			$key_reason  = null;
+			$folded_name = ArchiveSafety::collision_key( $name, $key_reason );
 			if ( null === $folded_name ) {
-				$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', 'path_unsafe_character' );
+				$detail = $this->closed_detail( $key_reason, ArchiveSafety::COLLISION_KEY_FAILURES ) ?? 'path_unsafe_character';
+				$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', $detail );
 			}
 			if ( $folded_name === $folded_prefix && $name !== $prefix ) {
 				$this->fail( FailureReason::PATH_COLLISION, 'The archive contains conflicting paths.' );
@@ -278,16 +285,7 @@ final class ArchiveValidator {
 		if ( false === $contents ) {
 			return null;
 		}
-		return WordPressHeaders::parse(
-			strtr(
-				$contents,
-				array(
-					"\v" => "\x01",
-					"\f" => "\x01",
-				)
-			),
-			$labels
-		);
+		return WordPressHeaders::parse( $contents, $labels );
 	}
 
 	/** @param array<string,string> $headers */
@@ -296,7 +294,7 @@ final class ArchiveValidator {
 		if ( '' === $version ) {
 			$this->fail( FailureReason::VERSION_MISSING, 'The package version is missing.', 'Version' );
 		}
-		if ( 1 !== preg_match( '/^[A-Za-z0-9][A-Za-z0-9._-]*$/D', $version ) ) {
+		if ( 1 !== preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]*(?:\+[A-Za-z0-9._-]+)?\z/D', $version ) ) {
 			$this->fail( FailureReason::VERSION_INVALID, 'The package version is invalid.', 'Version' );
 		}
 		return $version;

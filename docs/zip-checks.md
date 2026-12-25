@@ -59,7 +59,7 @@ Headers are read from the first 8 KiB like WordPress's `get_file_data()`. A ZIP 
 
 - The required name header (`Plugin Name` or `Theme Name`) or `Version` is missing.
 - Any checked header (`Plugin Name`, `Theme Name`, `Version`, `Template`, `Requires PHP`, or `Requires at least`) repeats, exceeds 500 bytes, or contains control or format characters.
-- `Version` doesn't start with an ASCII letter or digit, or uses anything other than ASCII letters, digits, dots, underscores, and hyphens.
+- `Version` doesn't start with an ASCII letter or digit, or uses anything other than ASCII letters, digits, dots, underscores, and hyphens (with optional `+build` metadata using those same characters).
 - `Requires PHP` or `Requires at least` isn't a valid numeric version (up to four dot-separated numbers with an optional suffix) or exceeds this site's PHP or WordPress version.
 - A child theme's `Template` header is invalid, matches its folder name, or names a missing parent theme (checked by `WordPressCorePackageExecutor` before the update lock is taken).
 

@@ -73,6 +73,10 @@ function has_action( string $hook_name, callable|string|array|false $callback = 
 function get_temp_dir(): string {
 	return RAN_WP_Branch_Updater_ThemeRootState::$temp_dir;
 }
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress filesystem stub.
+function get_filesystem_method(): string {
+	return 'direct';
+}
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress theme stubs.
 function wp_get_theme( string $stylesheet = '' ): WP_Theme {
 	return new WP_Theme( $stylesheet );
