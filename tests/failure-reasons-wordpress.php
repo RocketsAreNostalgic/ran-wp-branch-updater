@@ -88,6 +88,11 @@ class RAN_WP_Branch_Updater_FatalUpgrader {
 		$this->temp_backups = $backups;
 	}
 
+	/** @param list<array{slug:string,src:string,dir:string}> $restores */
+	public function seed_temp_restores( array $restores ): void {
+		$this->temp_restores = $restores;
+	}
+
 	/** @param array<int,array<string,string>> $temp_backups */
 	public function restore_temp_backup( array $temp_backups = array() ): bool|WP_Error {
 		++$this->restore_calls;
@@ -1452,16 +1457,46 @@ try {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean re-created .maintenance fixture.
 	unlink( ABSPATH . '.maintenance' );
 
-	// Symlinked live target directory fails restored_directory_exists() as temp_backup_restore_failed (is_dir() && ! is_link()).
+	// Symlinked live target directory fails restored_directory_exists() as temp_backup_restore_failed (is_dir() && ! is_link()), while a real directory passes.
 	$symlink_real_target = $root . '/real-plugin-dir';
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real plugin directory target for symlink restore proof.
 	mkdir( $symlink_real_target, 0700, true );
 	$symlink_live_dir = WP_PLUGIN_DIR . '/demo-link';
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create live dir replaced by symlink during restore.
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create live dir for real-directory control and symlink restore proof.
 	mkdir( $symlink_live_dir, 0700, true );
+	$symlink_backup = array(
+		array(
+			'slug' => 'demo-link',
+			'src'  => WP_PLUGIN_DIR,
+			'dir'  => 'plugins',
+		),
+	);
+	$real_upgrader  = new RAN_WP_Branch_Updater_FatalUpgrader();
+	$real_exec      = new WordPressCorePackageExecutor(
+		static function ( string $action, string $type, string $archive_path ) use ( $real_upgrader, $admit_source, $symlink_backup ): mixed {
+			unset( $action, $type );
+			$extra = array( 'plugin' => 'demo-link/demo.php' );
+			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+			if ( is_callable( $pre ) ) {
+				$pre( false, $archive_path, $real_upgrader, $extra );
+			}
+			$admit_source( $real_upgrader, $extra );
+			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $real_upgrader, 'restore_temp_backup' );
+			$real_upgrader->seed_temp_backups( $symlink_backup );
+			$real_upgrader->seed_temp_restores( $symlink_backup );
+			return new WP_Error( 'copy_failed', 'simulated restore keeping real live directory' );
+		}
+	);
+	$real_res       = $real_exec->update_plugin( $harden_art, 'demo-link', 'demo', 'demo-link/demo.php' );
+	$assert(
+		1 === $real_upgrader->restore_calls
+			&& FailureReason::CORE_WORDPRESS_FAILED === $real_res->get_failure()
+			&& 'copy_failed' === $real_res->get_detail(),
+		'real restored live target directory does not fail as temp_backup_restore_failed'
+	);
 	$symlink_upgrader = new RAN_WP_Branch_Updater_FatalUpgrader();
 	$symlink_exec     = new WordPressCorePackageExecutor(
-		static function ( string $action, string $type, string $archive_path ) use ( $symlink_upgrader, $admit_source, $symlink_live_dir, $symlink_real_target ): mixed {
+		static function ( string $action, string $type, string $archive_path ) use ( $symlink_upgrader, $admit_source, $symlink_live_dir, $symlink_real_target, $symlink_backup ): mixed {
 			unset( $action, $type );
 			$extra = array( 'plugin' => 'demo-link/demo.php' );
 			$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
@@ -1473,23 +1508,17 @@ try {
 			rmdir( $symlink_live_dir );
 			symlink( $symlink_real_target, $symlink_live_dir );
 			RAN_WP_Branch_Updater_WordPressState::$actions['shutdown'][10][] = array( $symlink_upgrader, 'restore_temp_backup' );
-			$symlink_upgrader->seed_temp_backups(
-				array(
-					array(
-						'slug' => 'demo-link',
-						'src'  => WP_PLUGIN_DIR,
-						'dir'  => 'plugins',
-					),
-				)
-			);
+			$symlink_upgrader->seed_temp_backups( $symlink_backup );
+			$symlink_upgrader->seed_temp_restores( $symlink_backup );
 			return new WP_Error( 'copy_failed', 'simulated restore leaving symlink at live target' );
 		}
 	);
 	$symlink_res      = $symlink_exec->update_plugin( $harden_art, 'demo-link', 'demo', 'demo-link/demo.php' );
 	$assert(
-		FailureReason::CORE_WORDPRESS_UNCERTAIN === $symlink_res->get_failure()
+		1 === $symlink_upgrader->restore_calls
+			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $symlink_res->get_failure()
 			&& 'temp_backup_restore_failed' === $symlink_res->get_detail(),
-		'symlinked restored live target directory fails closed as temp_backup_restore_failed'
+		'symlinked restored live target directory fails closed as temp_backup_restore_failed even when restore_temp_backup() returns true'
 	);
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove symlink fixture and maintenance marker.
 	unlink( $symlink_live_dir );

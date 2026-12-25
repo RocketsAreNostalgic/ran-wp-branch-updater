@@ -55,8 +55,8 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @throws BranchFailure When the lock is held/invalid, or lock storage/release is ambiguous.
 	 */
 	public function run( callable $operation ): mixed {
-		self::$retain_lock = false;
 		$token             = $this->acquire();
+		self::$retain_lock = false;
 		$operation_failure = null;
 		$shutdown_armed    = true;
 		$shutdown_release  = function () use ( $token, &$shutdown_armed ): void {

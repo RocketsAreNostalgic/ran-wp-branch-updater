@@ -491,6 +491,7 @@ final class BranchDeploymentRunner {
 			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $result->get_failure()
 			&& 'temp_backup_restore_failed' === $result->get_detail()
 		) {
+			// Also retain when an injected custom executor reports temp_backup_restore_failed directly.
 			WordPressUpdaterLock::retain_lock();
 			$state['reason'] = $result->get_failure();
 			$state['detail'] = $result->get_detail();
