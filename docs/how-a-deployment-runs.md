@@ -69,7 +69,7 @@ If deleting the temporary ZIP fails in step 21, the runner passes `cleanup_faile
 
 ## How the lock works
 
-The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Deployments require WordPress's `direct` filesystem method (FTP and SSH filesystem methods are not supported) and must run outside an active `switch_to_blog()` stack on Multisite.
+The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods (deployments require WordPress's `direct` filesystem method and refuse runs inside an active `switch_to_blog()` stack).
 
 A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database, cache, and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
 
