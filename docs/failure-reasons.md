@@ -132,7 +132,7 @@ Rule names come from updater support's `ArchiveSafety`:
 
 Request and theme causes for `core_invalid_request`: `input_invalid`, `identifier_mismatch`, `archive_changed`, `archive_changed_cleaned`, `archive_changed_identity`, `archive_changed_digest`, `archive_inconsistent`, `zip_unavailable`, `unverified_pre_download_result`, `unverified_pre_unzip_result`, `theme_archive_invalid`, `theme_parent_invalid`, and `theme_parent_missing`.
 
-Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePackageExecutor::UPGRADER_ERROR_CODES`, plus `source_invalid`, `subdirectory_missing`, `destination_exists`, and `move_failed`.
+Causes for `core_wordpress_failed`: the allow-listed codes in `WordPressCorePackageExecutor::UPGRADER_ERROR_CODES`, plus `source_invalid`, `subdirectory_missing`, `destination_exists`, and `move_failed`. `source_invalid` can also mean that another plugin changed the unpacked folder after this package checked it.
 
 ### After the install, attempt record, and cleanup
 
