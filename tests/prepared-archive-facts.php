@@ -493,6 +493,14 @@ namespace RAN\UpdaterSupport\V1 {
 		}
 		return $stat;
 	}
+	function fstat( $stream ): array|false {
+		$stat = \fstat( $stream );
+		if ( is_array( $stat ) ) {
+			$stat['ino'] = 0;
+			$stat[1]     = 0;
+		}
+		return $stat;
+	}
 }
 namespace RAN\WPBranchUpdater\V1\Archive {
 	function lstat( string $filename ): array|false {

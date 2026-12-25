@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
+use RAN\UpdaterSupport\V1\WordPressUpgraderSupport;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Contract\BranchHost;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
@@ -490,6 +491,7 @@ final class BranchDeploymentRunner {
 			&& FailureReason::CORE_WORDPRESS_UNCERTAIN === $result->get_failure()
 			&& 'temp_backup_restore_failed' === $result->get_detail()
 		) {
+			WordPressUpdaterLock::retain_lock();
 			$state['reason'] = $result->get_failure();
 			$state['detail'] = $result->get_detail();
 			return Outcome::RESTORATION_UNCERTAIN;
@@ -666,36 +668,13 @@ final class BranchDeploymentRunner {
 	/**
 	 * Report whether WordPress maintenance mode is actively in effect, honoring Core's 10-minute $upgrading expiry.
 	 *
-	 * Missing .maintenance returns false; symlinks, unreadable files, or malformed markers fail closed as active.
+	 * Positively absent .maintenance returns false; missing/unsearchable parent directories, symlinks,
+	 * unreadable files, or malformed markers fail closed as active.
 	 *
 	 * @phpstan-impure
 	 */
 	private function is_maintenance_active(): bool {
-		$path = $this->maintenance_path;
-		if ( null === $path ) {
-			if ( ! defined( 'ABSPATH' ) || '' === trim( ABSPATH ) ) {
-				return true;
-			}
-			$path = rtrim( ABSPATH, '/\\' ) . '/.maintenance';
-		}
-		clearstatcache( true, $path );
-		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
-			return false;
-		}
-		if ( is_link( $path ) || ! is_file( $path ) ) {
-			return true;
-		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded read of local .maintenance timestamp without executing PHP.
-		$contents = @file_get_contents( $path, false, null, 0, 513 );
-		if ( ! is_string( $contents ) || strlen( $contents ) > 512 || 1 !== preg_match( '/\A<\?php\s+\$upgrading\s*=\s*([1-9][0-9]{0,18})\s*;\s*(?:\?>\s*)?\z/', $contents, $matches ) ) {
-			return true;
-		}
-		$raw = $matches[1];
-		$max = (string) PHP_INT_MAX;
-		if ( strlen( $raw ) > strlen( $max ) || ( strlen( $raw ) === strlen( $max ) && strcmp( $raw, $max ) > 0 ) ) {
-			return true;
-		}
-		return ( time() - (int) $raw ) < 600;
+		return WordPressUpgraderSupport::is_maintenance_active( $this->maintenance_path );
 	}
 
 	private function resolve_target_directory( BranchTarget $target ): ?string {

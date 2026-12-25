@@ -28,7 +28,7 @@ final class RAN_WP_Branch_Updater_PluginEntrypointState {
 	public static array $active_plugins = array();
 	public static string $temp_dir      = '';
 	public static bool $multisite       = false;
-	public static bool $file_mods       = true;
+	public static ?bool $file_mods      = null;
 	public static ?string $file_mod_ctx = null;
 	public static int $cache_clears     = 0;
 	public static int $executes         = 0;
@@ -48,7 +48,7 @@ final class RAN_WP_Branch_Updater_PluginEntrypointState {
 		self::$active_plugins = array();
 		self::$temp_dir       = $temp_dir;
 		self::$multisite      = false;
-		self::$file_mods      = true;
+		self::$file_mods      = null;
 		self::$file_mod_ctx   = null;
 		self::$cache_clears   = 0;
 		self::$executes       = 0;
@@ -107,7 +107,14 @@ function is_multisite(): bool {
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
 function wp_is_file_mod_allowed( string $context ): bool {
 	RAN_WP_Branch_Updater_PluginEntrypointState::$file_mod_ctx = $context;
-	return RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods;
+	if ( null !== RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods ) {
+		return RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods;
+	}
+	return ! ( defined( 'DISALLOW_FILE_MODS' ) && (bool) constant( 'DISALLOW_FILE_MODS' ) );
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress filesystem stub.
+function get_filesystem_method(): string {
+	return 'direct';
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress temp-dir stub.
 function get_temp_dir(): string {
@@ -335,7 +342,10 @@ try {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- WordPress defines DISALLOW_FILE_MODS.
 	define( 'DISALLOW_FILE_MODS', true );
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
-	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'DISALLOW_FILE_MODS refused' );
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'DISALLOW_FILE_MODS refused via wp_is_file_mod_allowed' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods = true;
+	$res = $runner->deploy_plugin( 'demo', 'ref', $noop, new BranchDeploymentOptions( operation: 'install' ) );
+	$assert( Outcome::ARCHIVE_DOWNLOAD_FAILED === $res['outcome'] && 'ran_branch_updater' === RAN_WP_Branch_Updater_PluginEntrypointState::$file_mod_ctx, 'wp_is_file_mod_allowed(ran_branch_updater) can override DISALLOW_FILE_MODS' );
 } finally {
 	if ( is_dir( $root ) ) {
 		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {

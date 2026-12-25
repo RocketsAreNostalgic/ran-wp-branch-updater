@@ -33,7 +33,7 @@ Never retry these outcomes automatically; inspect the site first.
 | Code (`Outcome` value) | What happened |
 | --- | --- |
 | `interrupted` | An unexpected error happened after file writes began. |
-| `restoration_uncertain` | WordPress returned an uncertain result, temporary-backup restoration failed (which deliberately puts the whole site in maintenance mode for up to 10 minutes, even if the package was inactive), or WordPress failed and prior state couldn't be confirmed. |
+| `restoration_uncertain` | WordPress returned an uncertain result, temporary-backup restoration failed (which deliberately puts the whole site in maintenance mode for up to 10 minutes, even if the package was inactive, and keeps `auto_updater.lock` for up to an hour), or WordPress failed and prior state couldn't be confirmed. |
 | `maintenance_remaining` | WordPress left its `.maintenance` file in place after the run without a reported temporary-backup restoration failure. |
 | `installed_version_mismatch` | WordPress succeeded, but the installed `Version` header disagrees with the ZIP. |
 | `activation_state_changed` | An update changed active state, or a fresh install ended up active. |
@@ -75,7 +75,7 @@ A failure reason refines an outcome; it never replaces it.
 
 Rule names come from updater support's `ArchiveSafety`:
 
-- Path rules: `ArchiveSafety::PATH_FAILURES`
+- Path rules: `ArchiveSafety::PATH_FAILURES` and `ArchiveSafety::COLLISION_KEY_FAILURES`
 - Entry-type rules: `ArchiveSafety::ENTRY_TYPE_REASONS`
 - Size rules: `ArchiveSafety::ENTRY_SIZE_FAILURES`
 

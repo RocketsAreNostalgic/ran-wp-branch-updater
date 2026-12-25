@@ -117,6 +117,10 @@ function has_action( string $hook_name, callable|string|array|false $callback = 
 function get_temp_dir(): string {
 	return RAN_WP_Branch_Updater_GuardState::$temp_dir;
 }
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress filesystem stub.
+function get_filesystem_method(): string {
+	return 'direct';
+}
 /** @return array<string,array<string,string>> */
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found -- WordPress plugin registry stub.
 function get_plugins( string $plugin_folder = '' ): array {
@@ -508,6 +512,39 @@ try {
 			unlink( $owned_report );
 		}
 		$assert( 0 !== $owned_exit && '1,0,0' === trim( (string) $owned_raw ), 'abrupt termination during deploy_plugin() removes both staged archive and default owned staging directory on shutdown' );
+	}
+
+	// 7. StandaloneWordPressHost::assert_mutation_allowed() passes require_wordpress: true to is_direct_filesystem_available(), failing closed when get_filesystem_method() is absent.
+	$fs_probe = $root . '/fs-absent-probe.php';
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated child probe verifying fail-closed direct-filesystem check without get_filesystem_method().
+	file_put_contents(
+		$fs_probe,
+		'<?php require $argv[1];'
+		. '$target = new \RAN\WPBranchUpdater\V1\Runtime\BranchTarget( "plugin", "demo", "install" );'
+		. '$host = new \RAN\WPBranchUpdater\V1\Runtime\StandaloneWordPressHost( $target, static fn (): never => throw new \RuntimeException( "unused" ), new \RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock() );'
+		. 'try { $host->assert_mutation_allowed(); echo "ALLOW"; } catch ( \RAN\WPBranchUpdater\V1\Runtime\BranchFailure $e ) { echo ( $e->outcome?->value ?? "" ) . ":" . ( $e->reason?->value ?? "" ); }'
+	);
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Run isolated child process without get_filesystem_method() stub.
+	$fs_proc = proc_open(
+		array( PHP_BINARY, $fs_probe, dirname( __DIR__ ) . '/vendor/autoload.php' ),
+		array(
+			0 => array( 'pipe', 'r' ),
+			1 => array( 'pipe', 'w' ),
+			2 => array( 'pipe', 'w' ),
+		),
+		$fs_pipes
+	);
+	$assert( is_resource( $fs_proc ), 'can start missing-filesystem-api probe' );
+	if ( is_resource( $fs_proc ) ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
+		fclose( $fs_pipes[0] );
+		$fs_out = trim( (string) stream_get_contents( $fs_pipes[1] ) );
+		stream_get_contents( $fs_pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe.
+		fclose( $fs_pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe.
+		fclose( $fs_pipes[2] );
+		$assert( 0 === proc_close( $fs_proc ) && 'preflight_failed:filesystem_unsupported' === $fs_out, 'StandaloneWordPressHost refuses missing get_filesystem_method() with PREFLIGHT_FAILED/FILESYSTEM_UNSUPPORTED' );
 	}
 } finally {
 	if ( is_dir( $root ) ) {
