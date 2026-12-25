@@ -76,7 +76,7 @@ You can reuse the same `BranchDeploymentRunner` across deployments; each call to
 
 ## Going back to one exact commit
 
-Ordinary runs refuse older versions with `downgrade_blocked`, even when `selected_commit` is set. For an intentional rollback, set both `selected_commit` (a 40- or 64-character lowercase hex commit) and `allow_downgrade: true`.
+Ordinary runs refuse older versions with `downgrade_blocked`, even when `selected_commit` is set. Version comparison ignores an optional leading `v` and `+build` metadata, zero-pads numeric cores (`1.2` equals `1.2.0`), ranks any prerelease or suffix (such as `-pre.1`, `-1`, or `p1`) below its release, ranks `dev` and `nightly` below other labels, and compares numeric segments numerically (so `beta10` is newer than `beta9`). For an intentional rollback, set both `selected_commit` (a 40- or 64-character lowercase hex commit) and `allow_downgrade: true`.
 
 The runner skips the downgrade check and requires the ZIP's `resolved_ref` to match `selected_commit`. Booster handles administrator confirmation, leaves `allow_downgrade` false on automatic runs, and keeps tracking the configured branch afterward. Database rollbacks are separate.
 

@@ -81,6 +81,10 @@ What these checks can't catch:
 
 With `subdirectory` set, `ArchiveValidator` inspects that subfolder inside the ZIP's top-level folder and refuses the ZIP if no files are there. During install or update, `WordPressCorePackageExecutor` moves the extracted subfolder into a folder named after `slug` before WordPress copies it into place.
 
+- `subdirectory` itself cannot include a version-control marker segment (`.git`, `.svn`, `.hg`, or `.bzr`).
+- Entries whose folded path matches `subdirectory` under different casing or Unicode normalization are refused as `path_collision`.
+- Version-control markers directly inside `subdirectory` are refused with `path_unsafe` (`path_root_vcs_marker`).
+
 ## Where next
 
 - [Failure reasons](failure-reasons.md): the exact reason codes these checks produce.

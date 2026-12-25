@@ -119,8 +119,36 @@ final class ArchiveValidator {
 		string $wordpress_version,
 		string $php_version
 	): array {
-		$prefix = null !== $target->subdirectory ? $root . '/' . $target->subdirectory : $root;
-		$files  = array_filter( $entries, static fn( array $entry, string $name ): bool => ! $entry['directory'] && str_starts_with( $name, $prefix . '/' ), ARRAY_FILTER_USE_BOTH );
+		$prefix        = null !== $target->subdirectory ? $root . '/' . $target->subdirectory : $root;
+		$folded_prefix = ArchiveSafety::collision_key( $prefix );
+		if ( null === $folded_prefix ) {
+			$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', 'path_unsafe_character' );
+		}
+		$exact_match  = $prefix . '/';
+		$folded_match = $folded_prefix . '/';
+		$files        = array();
+		foreach ( $entries as $name => $entry ) {
+			$name        = (string) $name;
+			$folded_name = ArchiveSafety::collision_key( $name );
+			if ( null === $folded_name ) {
+				$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', 'path_unsafe_character' );
+			}
+			if ( $folded_name === $folded_prefix && $name !== $prefix ) {
+				$this->fail( FailureReason::PATH_COLLISION, 'The archive contains conflicting paths.' );
+			}
+			if ( ! str_starts_with( $folded_name, $folded_match ) ) {
+				continue;
+			}
+			if ( ! str_starts_with( $name, $exact_match ) ) {
+				$this->fail( FailureReason::PATH_COLLISION, 'The archive contains conflicting paths.' );
+			}
+			if ( ArchiveSafety::is_vcs_marker( explode( '/', substr( $name, strlen( $exact_match ) ), 2 )[0] ) ) {
+				$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', 'path_root_vcs_marker' );
+			}
+			if ( ! $entry['directory'] ) {
+				$files[ $name ] = $entry;
+			}
+		}
 		if ( array() === $files ) {
 			$this->fail( null !== $target->subdirectory ? FailureReason::SUBDIRECTORY_MISSING : FailureReason::PACKAGE_DIR_MISSING, 'The configured package directory is absent from the archive.' );
 		}

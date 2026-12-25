@@ -305,7 +305,7 @@ class WordPressCorePackageExecutor {
 			if ( ! PackageDirectory::is_valid_name( $slug ) ) {
 				throw new InvalidArgumentException( 'The package slug is invalid.' );
 			}
-			$subdirectory = PackageDirectory::normalize( $subdirectory );
+			$subdirectory = BranchTarget::normalize_subdirectory( $subdirectory );
 			$identifier   = '' === $installed_identifier ? '' : self::normalize_identifier( $installed_identifier );
 		} catch ( Throwable ) {
 			return CorePackageExecutionResult::failed( FailureReason::CORE_INVALID_REQUEST, 'input_invalid' );
@@ -1029,9 +1029,7 @@ class WordPressCorePackageExecutor {
 			} finally {
 				remove_filter( 'upgrader_clear_destination', array( $upgrader, 'delete_old_plugin' ), 10 );
 				remove_filter( 'upgrader_source_selection', array( $upgrader, 'check_package' ), 10 );
-				while ( ob_get_level() > $ob_level ) {
-					ob_end_clean();
-				}
+				self::clean_output_buffers( $ob_level );
 			}
 		}
 		$theme_cache_args  = self::theme_cache_action_arguments();
@@ -1048,8 +1046,15 @@ class WordPressCorePackageExecutor {
 			} else {
 				add_action( 'upgrader_process_complete', 'wp_clean_themes_cache', 9, $theme_cache_args );
 			}
-			while ( ob_get_level() > $ob_level ) {
-				ob_end_clean();
+			self::clean_output_buffers( $ob_level );
+		}
+	}
+
+	private static function clean_output_buffers( int $target_level ): void {
+		while ( ob_get_level() > $target_level ) {
+			$status = ob_get_status();
+			if ( ! is_int( $status['flags'] ?? null ) || 0 === ( $status['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE ) || ! ob_end_clean() ) {
+				break;
 			}
 		}
 	}

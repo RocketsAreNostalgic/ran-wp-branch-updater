@@ -6,7 +6,6 @@ namespace RAN\WPBranchUpdater\V1\Runtime;
 
 use InvalidArgumentException;
 use RAN\UpdaterSupport\V1\ArchiveSafety;
-use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 
@@ -34,7 +33,7 @@ final readonly class BranchDeploymentOptions {
 		if ( null !== $staging_directory && ( '' === trim( $staging_directory ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $staging_directory ) ) ) {
 			throw new InvalidArgumentException( 'Invalid staging directory.' );
 		}
-		$this->subdirectory = PackageDirectory::normalize( $subdirectory );
+		$this->subdirectory = BranchTarget::normalize_subdirectory( $subdirectory );
 		if ( null !== $selected_commit && 1 !== preg_match( '/\A(?:[a-f0-9]{40}|[a-f0-9]{64})\z/D', $selected_commit ) ) {
 			throw new InvalidArgumentException( 'Invalid selected commit.' );
 		}
