@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.0.0-beta.24](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/compare/v1.0.0-beta.23...v1.0.0-beta.24) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **runtime:** harden WP custody, rollback, and deploy API ([#195](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/195))
+* **api,runtime:** implement lean 1.0 contract ([#183](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/183))
+
+### Features
+
+* **lock:** expose lock-retention helpers for custom hosts ([#212](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/212)) ([f0295d4](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/f0295d4efbf3a943a6b06005d5c3d7e12df4d538))
+* **runtime:** add plugin() and theme() runner entrypoints ([#189](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/189)) ([c6d3859](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/c6d3859d807059a19e2edc3e0dd090ca17405970))
+* **runtime:** adopt shared updater lock and ZIP inspector ([#202](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/202)) ([81b1710](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/81b17106964cbb6a79884d40707e5ab38e51ea28))
+* **runtime:** harden WP custody, rollback, and deploy API ([#195](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/195)) ([4c7f572](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/4c7f5725c1a6a32fac9ac8b9a946fbcee38ce78f))
+
+
+### Bug Fixes
+
+* **archive,runtime:** fix empty download and wrapped outcomes ([01e1946](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/01e19463b7a74bf807d6d680b0f95a46e2ece7a9)), closes [#186](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/186)
+* **archive,runtime:** fix empty download and wrapped outcomes ([#187](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/187)) ([8cc19d0](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/8cc19d05a5119000de45765c011266b6f5628b6a))
+* **archive:** enforce ZipArchive::CHECKCONS and document VCS install ([#201](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/201)) ([c065fcc](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/c065fcca79ebdfa901c408636b251cc116536c4d))
+* harden subdirectory validation, ob cleanup, and semver ([#206](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/206)) ([929c396](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/929c39613e263b67a4e92c00b2b032f31c750bc6))
+* **lock:** coordinate multisite auto_updater.lock on main site ([#197](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/197)) ([48a520a](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/48a520afd1652381789c460cdb40bebb25331d24))
+* **parity:** adopt updater-support beta.22 and align checks ([#211](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/211)) ([64c3b36](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/64c3b36299120b15fe795ba6060dfa368d10320e))
+* **runtime:** adopt updater-support beta.21 and harden deploys ([645f255](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/645f255f15ecf1767b009651b618410516634637)), closes [#203](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/203)
+* **runtime:** preserve wrapped reason under reason-less host outcome ([66af65e](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/66af65e29c52e36971aca0cce4a06bdbc54ab9bd)), closes [#186](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/186)
+* **runtime:** tighten install guard, ref, roots, and staging ([#192](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/192)) ([b0922fc](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/b0922fc305210743d4908d471c4d711910397d97))
+* **wordpress:** harden install hooks, skin, and source check ([#210](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/210)) ([24845a3](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/24845a37a00c0e05366f9ecbc803189932ef0091))
+
+
+### Code Refactoring
+
+* **api,runtime:** implement lean 1.0 contract ([#183](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/183)) ([db26997](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/db2699759d1676f7e47815911168a41365b48045))
+
 ## [1.0.0-beta.23](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/compare/v1.0.0-beta.22...v1.0.0-beta.23) (2026-12-19)
 
 
