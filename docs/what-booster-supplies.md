@@ -41,7 +41,7 @@ You can reuse the same `BranchDeploymentRunner` across deployments; each call to
 | Method | Step | What it must do |
 | --- | --- | --- |
 | `assert_mutation_allowed()` | 1, 14 | Throw if the site can't modify files. |
-| `read_target( string $phase )` | 2, 10, 19, 20 | Read fresh package facts (`identifier`, `version`, `active` for the current site, and optional `network_active` for the current network on Multisite — other subsites aren't inspected), or `null` when absent. |
+| `read_target( string $phase )` | 2, 10, 19, 20 | Read fresh package facts (`identifier`, `version`, `active` for the current site, and optional `network_active` for the current network on Multisite — other subsites aren't inspected), or `null` when absent. Return `network_active` in every phase or in none; reporting it only sometimes counts as a change. |
 | `acquire_archive()` | 3 | Download and check the ZIP with `PreparedArchive::download_and_validate()` and return that exact object. |
 | `record_resolved_ref( string $ref )` | 7 | Save the resolved commit SHA before checking the branch head. |
 | `verify_current_head()` | 8 | Confirm on the Git host that the branch head or commit is still valid. |

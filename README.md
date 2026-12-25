@@ -21,7 +21,7 @@
 
 ## How Booster uses it
 
-Booster includes this package through Composer, at an exact version. It needs PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions, and WordPress 6.5 or newer (single-site or Multisite) that uses the `direct` filesystem method. FTP and SSH filesystem methods are not supported. On Multisite, deployments must run in an unswitched blog context (`! ms_is_switched()`), and updates briefly place the whole network in maintenance mode (`.maintenance`) while files are replaced. (Booster itself doesn't support Multisite at this time.)
+Booster includes this package through Composer, at an exact version. It needs PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions, and a single-site WordPress 6.5 or newer that uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
 For each deployment, Booster passes a `BranchTarget` and a `BranchHost` to `BranchDeploymentRunner::run()`. Booster provides the parts that know about the site: where to get the ZIP, what's installed now, and where to record the attempt. This package provides the installer, `WordPressCorePackageExecutor`, and the lock, `WordPressUpdaterLock`, which Booster extends to record who holds it.
 
@@ -29,7 +29,7 @@ For each deployment, Booster passes a `BranchTarget` and a `BranchHost` to `Bran
 
 ## Using it on a site you run yourself
 
-You can also deploy a branch from your own script, for example from the command line, on a single-site or Multisite WordPress install you control (outside any active `switch_to_blog()` stack):
+You can also deploy a branch from your own script, for example from the command line, on a single site you control:
 
 ```php
 $runner = new BranchDeploymentRunner();

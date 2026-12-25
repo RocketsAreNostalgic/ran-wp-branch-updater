@@ -22,7 +22,7 @@ Branches are for development. A branch can change at any time, and it isn't a te
 
 - PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions.
 - WordPress 6.5 or newer loaded, along with Composer's autoloader.
-- WordPress 6.5 or newer (single-site or Multisite) that allows file changes and uses the `direct` filesystem method, running outside an active `switch_to_blog()` stack (`! ms_is_switched()`). FTP and SSH filesystem methods are not supported. On Multisite, updates briefly place the whole network in maintenance mode (`.maintenance`) while files are replaced.
+- A single-site WordPress that allows file changes and uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
 
 This package isn't on Packagist, so add both GitHub repositories to your site's `composer.json`:
 
@@ -188,7 +188,7 @@ A folder you pass has to belong to the system user that runs the script. If the 
 | `detail` | A short piece of text, such as a version number, or `null`. Escape it before you show it. |
 | `cleanup_failed` | `true` if the temporary ZIP, or the folder made for it, couldn't be deleted. |
 
-[Failure reasons](failure-reasons.md) explains every outcome and reason. Three you may meet first are `policy_blocked` with `baseline_unreadable` (the package you're updating isn't installed), `policy_blocked` with no reason (the site doesn't allow file changes, or `switch_to_blog()` is active on Multisite), and `preflight_failed` with `filesystem_unsupported` (the site doesn't use the `direct` filesystem method).
+[Failure reasons](failure-reasons.md) explains every outcome and reason. Three you may meet first are `policy_blocked` with `baseline_unreadable` (the package you're updating isn't installed), `policy_blocked` with no reason (the site doesn't allow file changes, or `switch_to_blog()` is active), and `preflight_failed` with `filesystem_unsupported` (the site doesn't use the `direct` filesystem method).
 
 Two kinds of error are thrown instead:
 

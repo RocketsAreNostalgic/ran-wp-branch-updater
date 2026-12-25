@@ -30,10 +30,10 @@ Shipped code lives under `src/` in four namespaces beneath `RAN\WPBranchUpdater\
 
 | Branch updater | Release updater |
 | --- | --- |
-| Runs one explicit deployment right now with `BranchDeploymentRunner::run()` (or the standalone `deploy_plugin()` and `deploy_theme()` calls). | Joins WordPress's native update schedule with `register()`. |
+| Runs one explicit deployment right now with `BranchDeploymentRunner::run()` (or the single-site `deploy_plugin()` and `deploy_theme()` calls). | Joins WordPress's native update schedule with `register()`. |
 | Runs synchronously in one pass through `BranchDeploymentRunner`. | Spreads its state across separate WordPress callbacks. |
-| Booster supplies Git providers and site state through `BranchHost`; standalone scripts can use `deploy_plugin()` and `deploy_theme()` with their own download callback. | Ships built-in providers, plus per-target functions for other hosts. |
-| Built for Booster and site tooling you manage yourself, loading updater support as an ordinary Composer dependency. | Built to be bundled by third-party plugins, picking the newest compatible copy at runtime with an internal copy of updater support. |
+| Booster supplies Git providers and site state through `BranchHost`; single-site scripts can use `deploy_plugin()` and `deploy_theme()` with their own download callback. | Ships built-in providers, plus per-target functions for other hosts. |
+| Built for Booster and single-site tooling you manage yourself, loading updater support as an ordinary Composer dependency. | Built to be bundled by third-party plugins, picking the newest compatible copy at runtime with an internal copy of updater support. |
 
 ## When code should move into updater support
 
