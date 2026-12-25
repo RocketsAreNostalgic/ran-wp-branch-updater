@@ -23,6 +23,7 @@ final class RAN_WP_Branch_Updater_WordPressState {
 	public static int $hook_calls            = 0;
 	public static int|false $priority        = false;
 	public static bool $maintenance          = false;
+	public static bool $multisite            = false;
 	public static string $fs_method          = 'direct';
 	public static ?object $fs_mutated_global = null;
 	public static bool $use_ziparchive       = true;
@@ -208,6 +209,10 @@ final class RAN_WP_Branch_Updater_WordPressDatabase {
 	}
 }
 
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress multisite stub.
+function is_multisite(): bool {
+	return RAN_WP_Branch_Updater_WordPressState::$multisite;
+}
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress function stubs.
 function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
 	++RAN_WP_Branch_Updater_WordPressState::$hook_calls;
@@ -1536,6 +1541,60 @@ try {
 			'UPGRADER_ERROR_CODES retains Core error code: ' . $extra_code
 		);
 	}
+
+	// Multisite theme update enables $upgrader->maintenance_mode(true) right before directory swap and clears it in finalize_temp_backup(); single-site leaves it off.
+	$ms_theme_zip_path = $root . '/ms-theme.zip';
+	$ms_theme_zip      = new ZipArchive();
+	$ms_theme_zip->open( $ms_theme_zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+	$ms_theme_zip->addFromString( 'repo/demo/style.css', "/*\nTheme Name: Demo Theme\nVersion: 2.0.0\n*/\n" );
+	$ms_theme_zip->addFromString( 'repo/demo/index.php', "<?php\n" );
+	$ms_theme_zip->close();
+	$ms_theme_target = new BranchTarget( 'theme', 'demo', 'update', 'demo', 'demo' );
+	$ms_theme_art    = PreparedArchive::download_and_validate(
+		'abc123',
+		static function ( string $dest ) use ( $ms_theme_zip_path ): void {
+			copy( $ms_theme_zip_path, $dest );
+		},
+		$ms_theme_target,
+		$root . '/ms-theme-stage'
+	);
+	foreach ( array( false, true ) as $is_ms ) {
+		RAN_WP_Branch_Updater_WordPressState::$multisite = $is_ms;
+		$ms_upgrader                                     = new RAN_WP_Branch_Updater_FatalUpgrader();
+		$saw_maint_in_swap                               = false;
+		$ms_exec = new WordPressCorePackageExecutor(
+			static function ( string $action, string $type, string $archive_path ) use ( $ms_upgrader, $admit_source, &$saw_maint_in_swap ): mixed {
+				$extra = array(
+					'type'   => $type,
+					'action' => $action,
+					'theme'  => 'demo',
+				);
+				$pre   = RAN_WP_Branch_Updater_WordPressState::$filters['upgrader_pre_download'] ?? null;
+				if ( is_callable( $pre ) ) {
+					$pre( false, $archive_path, $ms_upgrader, $extra );
+				}
+				$admit_source( $ms_upgrader, $extra );
+				$saw_maint_in_swap = is_file( ABSPATH . '.maintenance' );
+				foreach ( RAN_WP_Branch_Updater_WordPressState::$actions['upgrader_process_complete'][100] ?? array() as $cb ) {
+					$cb( $ms_upgrader, $extra );
+				}
+				return true;
+			}
+		);
+		$ms_res  = $ms_exec->update_theme( $ms_theme_art, 'demo', 'demo', 'demo' );
+		$assert(
+			$ms_res->is_successful()
+				&& $saw_maint_in_swap === $is_ms
+				&& ( $is_ms ? 1 : 0 ) === $ms_upgrader->maintenance_enables
+				&& ( $is_ms ? 1 : 0 ) === $ms_upgrader->maintenance_clears
+				&& ! is_file( ABSPATH . '.maintenance' ),
+			'theme update maintenance_mode matches multisite=' . ( $is_ms ? 'true' : 'false' )
+		);
+	}
+	RAN_WP_Branch_Updater_WordPressState::$multisite = false;
+	$ms_theme_art->cleanup();
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean temporary Multisite theme fixture ZIP.
+	unlink( $ms_theme_zip_path );
 
 	// Subprocess abrupt-termination & real fatal-timeout shutdown proofs:
 	// - shutdown:9 runs before Core's shutdown:100 delete_temp_backup, restores temp_backups & clears .maintenance;

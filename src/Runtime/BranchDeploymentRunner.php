@@ -23,7 +23,7 @@ use Throwable;
  * checks, locked rechecks, unconditional working-copy refusal, mutation fence, direct
  * WordPressCorePackageExecutor invocation, postcondition verification, cleanup, and finish().
  *
- * @phpstan-type TargetSnapshot array{identifier:string,version:string,active:bool}
+ * @phpstan-type TargetSnapshot array{identifier:string,version:string,active:bool,network_active?:bool}
  * @phpstan-type RunState array{artifact:?PreparedArchive,fenced:bool,cleanup_attempted:bool,cleanup_failed:bool,stage:Outcome,reason:?FailureReason,detail:?string}
  * @phpstan-type DeploymentResult array{outcome:Outcome|string,reason:?FailureReason,detail:?string,cleanup_failed:bool}
  */
@@ -463,6 +463,9 @@ final class BranchDeploymentRunner {
 			return Outcome::DEPLOYMENT_MAINTENANCE_ACTIVE;
 		}
 		$host->assert_mutation_allowed();
+		if ( function_exists( 'ms_is_switched' ) && ms_is_switched() ) {
+			return Outcome::POLICY_BLOCKED;
+		}
 		$this->executor->preflight( $target, $artifact );
 		$target_directory = $this->resolve_target_directory( $target );
 		if ( null === $target_directory ) {
@@ -478,6 +481,11 @@ final class BranchDeploymentRunner {
 			};
 			return Outcome::POLICY_BLOCKED;
 		}
+		$pre_install_network_active = 'install' === $target->operation
+			&& 'theme' === $target->package_type
+			&& function_exists( 'is_multisite' )
+			&& is_multisite()
+			&& StandaloneWordPressHost::is_theme_network_allowed( $target->slug );
 		$host->mark_mutation_started();
 		$state['fenced'] = true;
 		$result          = match ( array( $target->operation, $target->package_type ) ) {
@@ -501,7 +509,7 @@ final class BranchDeploymentRunner {
 			return Outcome::MAINTENANCE_REMAINING;
 		}
 		if ( $result->is_successful() ) {
-			return $this->verify_installed_postconditions( $target, $host, $baseline, $artifact, $state );
+			return $this->verify_installed_postconditions( $target, $host, $baseline, $artifact, $state, $pre_install_network_active );
 		}
 		$failure_reason  = $result->get_failure();
 		$state['reason'] = $failure_reason;
@@ -599,7 +607,7 @@ final class BranchDeploymentRunner {
 	 * @param TargetSnapshot|null $baseline
 	 * @param RunState            $state
 	 */
-	private function verify_installed_postconditions( BranchTarget $target, BranchHost $host, ?array $baseline, PreparedArchive $artifact, array &$state ): Outcome {
+	private function verify_installed_postconditions( BranchTarget $target, BranchHost $host, ?array $baseline, PreparedArchive $artifact, array &$state, bool $pre_install_network_active = false ): Outcome {
 		$installed = $host->read_target( 'installed' );
 		if ( null === $installed ) {
 			$state['reason'] = FailureReason::BASELINE_UNREADABLE;
@@ -612,7 +620,14 @@ final class BranchDeploymentRunner {
 		if ( ! hash_equals( $artifact->version, $installed['version'] ) ) {
 			return Outcome::INSTALLED_VERSION_MISMATCH;
 		}
-		if ( ( null !== $baseline && $baseline['active'] !== $installed['active'] ) || ( 'install' === $target->operation && $installed['active'] ) ) {
+		$network_active_changed = null !== $baseline
+			? ( $baseline['network_active'] ?? null ) !== ( $installed['network_active'] ?? null )
+			: ( array_key_exists( 'network_active', $installed ) && $pre_install_network_active !== $installed['network_active'] );
+		if (
+			( null !== $baseline && $baseline['active'] !== $installed['active'] )
+			|| ( 'install' === $target->operation && $installed['active'] )
+			|| $network_active_changed
+		) {
 			return Outcome::ACTIVATION_STATE_CHANGED;
 		}
 		if ( 'install' === $target->operation && ! $host->adopt_managed( $installed['identifier'] ) ) {
@@ -653,7 +668,8 @@ final class BranchDeploymentRunner {
 		if ( null === $current
 			|| $current['identifier'] !== $baseline['identifier']
 			|| $current['version'] !== $baseline['version']
-			|| $current['active'] !== $baseline['active'] ) {
+			|| $current['active'] !== $baseline['active']
+			|| ( $current['network_active'] ?? null ) !== ( $baseline['network_active'] ?? null ) ) {
 			$state['reason'] = null === $current ? FailureReason::BASELINE_UNREADABLE : FailureReason::BASELINE_CHANGED;
 			return Outcome::RESTORATION_UNCERTAIN;
 		}

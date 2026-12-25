@@ -8,14 +8,16 @@ This page is for maintainers changing how packages are installed, updated, or lo
 ordinary tests don't load WordPress. This one uses a real site to install, update, and
 roll back a plugin and a theme.
 
-**Use a site you can throw away, and never one you care about.** The test installs its own
-plugins and themes, and leaves them there so you can look at them.
+**Use a site you can throw away, and never one you care about.** The single-site test
+(`tests/installed-wordpress.php`) installs its own plugins and themes and leaves them there
+so you can look at them; the Multisite proof (`tests/installed-wordpress-multisite.php`)
+removes its test plugins and themes during cleanup.
 
 ## Set up the site
 
 You need:
 
-- an ordinary WordPress 6.5 or newer site, not multisite, on PHP 8.3 or newer
+- an ordinary WordPress 6.5 or newer site (single-site for `tests/installed-wordpress.php`, or Multisite with a subsite for `tests/installed-wordpress-multisite.php`), on PHP 8.3 or newer
 - a fresh site and database for every run
 - a folder outside this repository, or our other checks will pick up WordPress's files
 - exactly `http://localhost` as the site's address, with no port
@@ -36,9 +38,15 @@ From this repository, after `composer install`:
 RAN_BRANCH_DISPOSABLE=1 RAN_BRANCH_WORDPRESS_PATH=/path/to/site php tests/installed-wordpress.php
 ```
 
-It ends with a line that starts with `PASS`. The "Install disposable WordPress and prove
-Branch adapters" step in
-[CI](../.github/workflows/ci.yml) has the exact commands for building the site, and the
+For the Multisite proof (`WP_MULTISITE=1`), against a disposable Multisite install with at least one subsite:
+
+```sh
+WP_MULTISITE=1 RAN_BRANCH_DISPOSABLE=1 RAN_BRANCH_WORDPRESS_PATH=/path/to/site php tests/installed-wordpress-multisite.php
+```
+
+Each ends with a line that starts with `PASS`. The "Install disposable WordPress and prove
+Branch adapters" steps in
+[CI](../.github/workflows/ci.yml) have the exact commands for building the sites, and the
 WordPress versions we test.
 
 ## What does it prove?
@@ -57,8 +65,15 @@ With plugins and themes, it checks that:
   released, and a mid-update PHP crash restores moved backups, clears `.maintenance`, unlinks
   the staged ZIP, and releases `auto_updater.lock` on shutdown
 - the update lock handles two processes, an abandoned lock, and a database error
+- on Multisite (`tests/installed-wordpress-multisite.php`), plugin installs and updates across
+  network-active, subsite-only-active, and inactive states; parent and child theme installs
+  (including a fresh install with a pre-existing `allowedthemes` entry) and network-enabled /
+  subsite-active theme updates with `.maintenance` protection, mid-update `allowedthemes`
+  change detection, and `allowed_themes` filter handling; cross-blog locking; `ms_is_switched()`
+  refusal; and mid-update crash recovery
 
 ## What doesn't it prove?
 
-- That this works with multisite, an object cache, or every kind of database.
+- That this works with an external persistent object cache or every kind of database.
+- Installations with more than one network (the Multisite proof uses one network with one subsite).
 - That the whole deployment works in Booster, from start to finish. Booster tests that.

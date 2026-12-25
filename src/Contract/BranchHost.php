@@ -18,8 +18,12 @@ interface BranchHost {
 	/**
 	 * Read the target snapshot for one lifecycle phase.
 	 *
+	 * Hosts that report optional `network_active` must include it consistently
+	 * across every phase; omitting it in one phase and reporting it in another
+	 * counts as a state change.
+	 *
 	 * @param 'pre_lock'|'locked'|'installed'|'restored' $phase
-	 * @return array{identifier:string,version:string,active:bool}|null
+	 * @return array{identifier:string,version:string,active:bool,network_active?:bool}|null
 	 */
 	public function read_target( string $phase ): ?array;
 

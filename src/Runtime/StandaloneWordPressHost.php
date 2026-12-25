@@ -38,15 +38,16 @@ final class StandaloneWordPressHost implements BranchHost {
 	public function verify_current_head(): void {}
 
 	public function read_target( string $phase ): ?array {
+		$is_multisite = function_exists( 'is_multisite' ) && is_multisite();
 		if ( 'plugin' === $this->target->package_type ) {
-			if ( ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) || ! function_exists( 'wp_clean_plugins_cache' ) )
+			if ( ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) || ! function_exists( 'is_plugin_active_for_network' ) || ! function_exists( 'wp_clean_plugins_cache' ) )
 				&& defined( 'ABSPATH' ) && '' !== trim( ABSPATH ) && is_file( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
 				require_once ABSPATH . 'wp-admin/includes/plugin.php';
 			}
 			if ( function_exists( 'wp_clean_plugins_cache' ) ) {
 				wp_clean_plugins_cache( false );
 			}
-			if ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) ) {
+			if ( ! function_exists( 'get_plugins' ) || ! function_exists( 'is_plugin_active' ) || ( $is_multisite && ! function_exists( 'is_plugin_active_for_network' ) ) ) {
 				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed FailureReason; never rendered directly.
 				throw new BranchFailure( 'WordPress plugin APIs are unavailable.', FailureReason::BASELINE_UNREADABLE );
 			}
@@ -79,9 +80,10 @@ final class StandaloneWordPressHost implements BranchHost {
 				$header = $matches[ $file ];
 			}
 			return array(
-				'identifier' => $file,
-				'version'    => is_string( $header['Version'] ?? null ) ? $header['Version'] : '',
-				'active'     => is_plugin_active( $file ),
+				'identifier'     => $file,
+				'version'        => is_string( $header['Version'] ?? null ) ? $header['Version'] : '',
+				'active'         => is_plugin_active( $file ),
+				'network_active' => $is_multisite && is_plugin_active_for_network( $file ),
 			);
 		}
 		if ( function_exists( 'wp_clean_themes_cache' ) ) {
@@ -101,17 +103,35 @@ final class StandaloneWordPressHost implements BranchHost {
 		}
 		$version = $theme->get( 'Version' );
 		return array(
-			'identifier' => $this->target->slug,
-			'version'    => is_string( $version ) ? $version : '',
-			'active'     => get_stylesheet() === $this->target->slug || get_template() === $this->target->slug,
+			'identifier'     => $this->target->slug,
+			'version'        => is_string( $version ) ? $version : '',
+			'active'         => get_stylesheet() === $this->target->slug || get_template() === $this->target->slug,
+			'network_active' => $is_multisite && self::is_theme_network_allowed( $this->target->slug, $theme ),
 		);
+	}
+
+	/** @internal Check whether a theme stylesheet is currently network-enabled on Multisite without poisoning WP_Theme's static cache. */
+	public static function is_theme_network_allowed( string $slug, ?\WP_Theme $theme = null ): bool {
+		if ( function_exists( 'get_site_option' ) ) {
+			$allowed = get_site_option( 'allowedthemes' );
+			$allowed = is_array( $allowed ) ? $allowed : array();
+			if ( function_exists( 'apply_filters' ) ) {
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Honor WordPress Core's allowed_themes filter without WP_Theme::get_allowed_on_network()'s stale static cache.
+				$allowed = apply_filters( 'allowed_themes', $allowed );
+			}
+			return is_array( $allowed ) && ! empty( $allowed[ $slug ] );
+		}
+		if ( null !== $theme ) {
+			return $theme->is_allowed( 'network' );
+		}
+		return class_exists( \WP_Theme::class ) && ! empty( \WP_Theme::get_allowed_on_network()[ $slug ] );
 	}
 
 	public function assert_mutation_allowed(): void {
 		$file_mods_allowed = function_exists( 'wp_is_file_mod_allowed' )
 			? wp_is_file_mod_allowed( 'ran_branch_updater' )
 			: ! ( defined( 'DISALLOW_FILE_MODS' ) && (bool) constant( 'DISALLOW_FILE_MODS' ) );
-		if ( ( function_exists( 'is_multisite' ) && is_multisite() ) || ! $file_mods_allowed ) {
+		if ( ( function_exists( 'ms_is_switched' ) && ms_is_switched() ) || ! $file_mods_allowed ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed Outcome; never rendered directly.
 			throw new BranchFailure( 'WordPress file modifications are not allowed.', null, Outcome::POLICY_BLOCKED );
 		}

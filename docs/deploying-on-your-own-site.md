@@ -188,7 +188,7 @@ A folder you pass has to belong to the system user that runs the script. If the 
 | `detail` | A short piece of text, such as a version number, or `null`. Escape it before you show it. |
 | `cleanup_failed` | `true` if the temporary ZIP, or the folder made for it, couldn't be deleted. |
 
-[Failure reasons](failure-reasons.md) explains every outcome and reason. Three you may meet first are `policy_blocked` with `baseline_unreadable` (the package you're updating isn't installed), `policy_blocked` with no reason (the site doesn't allow file changes, or it's a multisite), and `preflight_failed` with `filesystem_unsupported` (the site doesn't use the `direct` filesystem method).
+[Failure reasons](failure-reasons.md) explains every outcome and reason. Three you may meet first are `policy_blocked` with `baseline_unreadable` (the package you're updating isn't installed), `policy_blocked` with no reason (the site doesn't allow file changes, or `switch_to_blog()` is active), and `preflight_failed` with `filesystem_unsupported` (the site doesn't use the `direct` filesystem method).
 
 Two kinds of error are thrown instead:
 

@@ -16,7 +16,7 @@ Several checks run before the lock and again after taking it, because the site o
 
 The steps below are the ones Booster uses, through `run()`. [`deploy_plugin()` and `deploy_theme()`](deploying-on-your-own-site.md) follow the same order, with four differences:
 
-- **Steps 1 and 14** refuse multisite, any site where WordPress doesn't allow file changes, and any site not using the `direct` filesystem method. A site without the `direct` method stops at step 1 with `preflight_failed` (`filesystem_unsupported`), not `policy_blocked`. They don't check the user's capabilities.
+- **Steps 1 and 14** refuse any switched Multisite blog context (`ms_is_switched()`), any site where WordPress doesn't allow file changes, and any site not using the `direct` filesystem method. A site without the `direct` method stops at step 1 with `preflight_failed` (`filesystem_unsupported`), not `policy_blocked`. They don't check the user's capabilities.
 - **Steps 2 and 10** read the installed package from WordPress. Updates stop with `policy_blocked` (`baseline_unreadable`) if the package isn't installed; plugin installs stop with `policy_blocked` (`multiple_plugins`) if the target folder already holds more than one plugin file.
 - **Steps 7, 8, and 16** do nothing, and neither does adopting an install in step 19. No attempt is recorded, and the Git host isn't asked.
 - **Step 21** returns the outcome, reason, detail, and cleanup result in an array, instead of passing them to Booster.
@@ -43,10 +43,10 @@ The steps below are the ones Booster uses, through `run()`. [`deploy_plugin()` a
 | 11 | Repeat the downgrade check against the fresh installed version. | `downgrade_blocked` |
 | 12 | Confirm the local ZIP hasn't changed on disk since step 3. | `archive_integrity_failed` |
 | 13 | Stop if WordPress is already in active maintenance mode (`.maintenance` less than 10 minutes old, symlinked, or unreadable/malformed; expired `.maintenance` files are ignored). | `deployment_maintenance_active` |
-| 14 | Check again that the site can modify files, and repeat step 6. | `policy_blocked`, `preflight_failed`, `archive_integrity_failed`, or a Booster code |
+| 14 | Check again that the site can modify files, that `switch_to_blog()` is not active (`ms_is_switched()`), and repeat step 6. | `policy_blocked`, `preflight_failed`, `archive_integrity_failed`, or a Booster code |
 | 15 | Work out the target folder's path. Stop if that isn't possible, if the folder itself is a symlink or directly contains `.git`, `.svn`, `.hg`, or `.bzr` (no override), or if a logical or resolved ancestor folder contains one and `allow_parent_vcs_checkout` isn't enabled. | `policy_blocked` |
 | 16 | Record that file changes are about to begin. | `lock_unavailable` if the lock was lost, `policy_blocked` or another Booster code, or throws `BranchFailure` if saving is uncertain |
-| 17 | Check the ZIP's hash and that `ZipArchive` can be used, then hand it to WordPress's plugin or theme upgrader. WordPress's immediate translation updates are held back during this step. If WordPress fails, restore the old files before releasing the lock. | Continues to step 18, or `interrupted` on an error |
+| 17 | Check the ZIP's hash and that `ZipArchive` can be used, then hand it to WordPress's plugin or theme upgrader. WordPress's immediate translation updates are held back during this step. On Multisite, both plugin and theme updates enter network-wide maintenance mode (`.maintenance`) during file replacement so subsite-active packages are protected. If WordPress fails, restore the old files before releasing the lock. | Continues to step 18, or `interrupted` on an error |
 
 **Failed restore during step 17:** If synchronous temporary-backup restoration fails (either on an upgrader error or after another plugin throws), this package deliberately puts the whole site in maintenance mode (which WordPress ignores after 10 minutes), even if the package was inactive, keeps `auto_updater.lock` on purpose for up to an hour when the run uses `WordPressUpdaterLock::run()`, and reports `restoration_uncertain` (`core_wordpress_uncertain` / `temp_backup_restore_failed`) rather than `maintenance_remaining`.
 
@@ -69,13 +69,13 @@ If deleting the temporary ZIP fails in step 21, the runner passes `cleanup_faile
 
 ## How the lock works
 
-The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Deployments need a single-site WordPress that uses the `direct` filesystem method. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods.
+The update lock (`WordPressUpdaterLock`) makes sure only one package change runs at a time, using the same `auto_updater.lock` option WordPress uses for automatic updates. Multisite is not supported at this time, and neither are FTP or SSH filesystem methods (deployments require WordPress's `direct` filesystem method and refuse runs inside an active `switch_to_blog()` stack).
 
 A lock expires after one hour. When `acquire()` finds an expired lock with a valid timestamp, it takes it over; an unexpired or malformed lock is never taken over. Database, cache, and release errors throw `BranchFailure` with `$ambiguous` set to `true` (`lock_storage` or `lock_release`).
 
 `acquire()` also stops while WordPress itself is being updated. It checks WordPress's `core_updater.lock` before and after taking its own lock. A valid Core lock counts as active for 15 minutes (`core_lock_held`); after that it's ignored, but never deleted. A malformed Core lock also stops the run (`core_lock_invalid`).
 
-The lock row lives in the site's own options table. On a multisite, the lock uses one row for every site: the one on the main network's main site, where WordPress takes the same lock. That alone doesn't make multisite supported, and deployments still refuse it.
+The lock row lives in the site's own options table. On Multisite, the lock uses one shared row for the whole installation: the one on the main network's main site, where WordPress takes the same lock. On installations with more than one network, it also refuses if the current network's main site holds an active or malformed `core_updater.lock` or `auto_updater.lock`.
 
 Subclasses, such as Booster's own lock wrapper, can inspect stored locks with `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`.
 

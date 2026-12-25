@@ -26,13 +26,17 @@ final class RAN_WP_Branch_Updater_PluginEntrypointState {
 	public static array $disk_plugins = array();
 	/** @var list<string> */
 	public static array $active_plugins = array();
+	/** @var list<string> */
+	public static array $network_active = array();
 	public static string $temp_dir      = '';
 	public static bool $multisite       = false;
+	public static bool $switched        = false;
 	public static ?bool $file_mods      = null;
 	public static ?string $file_mod_ctx = null;
 	public static int $cache_clears     = 0;
 	public static int $executes         = 0;
 	public static bool $activate        = false;
+	public static ?bool $set_net_active = null;
 	public static string $next_version  = '1.0.0';
 	public static string $next_file     = 'demo/demo.php';
 
@@ -46,13 +50,16 @@ final class RAN_WP_Branch_Updater_PluginEntrypointState {
 		self::$cached_plugins = array();
 		self::$disk_plugins   = array();
 		self::$active_plugins = array();
+		self::$network_active = array();
 		self::$temp_dir       = $temp_dir;
 		self::$multisite      = false;
+		self::$switched       = false;
 		self::$file_mods      = null;
 		self::$file_mod_ctx   = null;
 		self::$cache_clears   = 0;
 		self::$executes       = 0;
 		self::$activate       = false;
+		self::$set_net_active = null;
 		self::$next_version   = '1.0.0';
 		self::$next_file      = 'demo/demo.php';
 	}
@@ -105,6 +112,10 @@ function is_multisite(): bool {
 	return RAN_WP_Branch_Updater_PluginEntrypointState::$multisite;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
+function ms_is_switched(): bool {
+	return RAN_WP_Branch_Updater_PluginEntrypointState::$switched;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
 function wp_is_file_mod_allowed( string $context ): bool {
 	RAN_WP_Branch_Updater_PluginEntrypointState::$file_mod_ctx = $context;
 	if ( null !== RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods ) {
@@ -127,7 +138,13 @@ function get_plugins( string $plugin_folder = '' ): array {
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress active-plugin stub.
 function is_plugin_active( string $plugin ): bool {
-	return in_array( $plugin, RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins, true );
+	return in_array( $plugin, RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins, true )
+		|| is_plugin_active_for_network( $plugin );
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress network-active-plugin stub.
+function is_plugin_active_for_network( string $plugin ): bool {
+	return RAN_WP_Branch_Updater_PluginEntrypointState::$multisite
+		&& in_array( $plugin, RAN_WP_Branch_Updater_PluginEntrypointState::$network_active, true );
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress plugin cache stub.
 function wp_clean_plugins_cache( bool $clear_update_cache = true ): void {
@@ -203,6 +220,16 @@ try {
 				RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins[ RAN_WP_Branch_Updater_PluginEntrypointState::$next_file ] = array( 'Version' => RAN_WP_Branch_Updater_PluginEntrypointState::$next_version );
 				if ( RAN_WP_Branch_Updater_PluginEntrypointState::$activate ) {
 					RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins[] = RAN_WP_Branch_Updater_PluginEntrypointState::$next_file;
+				}
+				if ( true === RAN_WP_Branch_Updater_PluginEntrypointState::$set_net_active ) {
+					RAN_WP_Branch_Updater_PluginEntrypointState::$network_active[] = RAN_WP_Branch_Updater_PluginEntrypointState::$next_file;
+				} elseif ( false === RAN_WP_Branch_Updater_PluginEntrypointState::$set_net_active ) {
+					RAN_WP_Branch_Updater_PluginEntrypointState::$network_active = array_values(
+						array_filter(
+							RAN_WP_Branch_Updater_PluginEntrypointState::$network_active,
+							static fn ( string $entry ): bool => RAN_WP_Branch_Updater_PluginEntrypointState::$next_file !== $entry
+						)
+					);
 				}
 				$complete = RAN_WP_Branch_Updater_PluginEntrypointState::$actions['upgrader_process_complete'] ?? null;
 				if ( is_callable( $complete ) ) {
@@ -313,10 +340,40 @@ try {
 	$res  = $runner->deploy_plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $lock ) );
 	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_PluginEntrypointState::$cache_clears, 'stale pre-lock plugin cache is refreshed before downgrade check' );
 
-	// 6. Policy, empty download, host_outcome, ambiguous rethrow, and >1 plugin files on install.
+	// 6. Multisite support, network_active continuity, ms_is_switched() refusal, policy, empty download, host_outcome, ambiguous rethrow, and >1 plugin files on install.
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$multisite = true;
-	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'multisite refused' );
+	$res = $runner->deploy_plugin( 'demo', 'ref-ms-1', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() ) );
+	$assert( Outcome::DEPLOYED === $res['outcome'] && ! is_plugin_active_for_network( 'demo/demo.php' ), 'multisite unswitched plugin install succeeds and stays inactive' );
+
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$multisite      = true;
+	RAN_WP_Branch_Updater_PluginEntrypointState::$set_net_active = true;
+	$res = $runner->deploy_plugin( 'demo', 'ref-ms-net', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() ) );
+	$assert( Outcome::ACTIVATION_STATE_CHANGED === $res['outcome'], 'multisite plugin install ending network-active returns ACTIVATION_STATE_CHANGED' );
+
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$multisite                     = true;
+	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$network_active                = array( 'demo/demo.php' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$next_version                  = '2.0.0';
+	$res = $runner->deploy_plugin( 'demo/demo.php', 'ref-ms-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() ) );
+	$assert( Outcome::DEPLOYED === $res['outcome'] && is_plugin_active_for_network( 'demo/demo.php' ), 'multisite network-active plugin update preserves network_active' );
+
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$multisite                     = true;
+	RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$active_plugins                = array( 'demo/demo.php' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$network_active                = array( 'demo/demo.php' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$set_net_active                = false;
+	RAN_WP_Branch_Updater_PluginEntrypointState::$next_version                  = '2.0.0';
+	$res = $runner->deploy_plugin( 'demo/demo.php', 'ref-ms-flip', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_PluginEntrypointLock() ) );
+	$assert( Outcome::ACTIVATION_STATE_CHANGED === $res['outcome'], 'multisite plugin update dropping network_active while staying blog-active returns ACTIVATION_STATE_CHANGED' );
+
+	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
+	RAN_WP_Branch_Updater_PluginEntrypointState::$multisite = true;
+	RAN_WP_Branch_Updater_PluginEntrypointState::$switched  = true;
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop )['outcome'], 'multisite switched blog context refused pre-lock' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
 	RAN_WP_Branch_Updater_PluginEntrypointState::$file_mods = false;
 	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_plugin( 'demo/demo.php', 'ref', $noop )['outcome'] && 'ran_branch_updater' === RAN_WP_Branch_Updater_PluginEntrypointState::$file_mod_ctx, 'file_mod_allowed refused' );

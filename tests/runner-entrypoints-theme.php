@@ -28,6 +28,9 @@ final class RAN_WP_Branch_Updater_ThemeEntrypointState {
 	public static string $theme_root    = '';
 	public static string $temp_dir      = '';
 	public static bool $multisite       = false;
+	public static bool $switched        = false;
+	public static bool $fail_exec       = false;
+	public static ?bool $set_net_allow  = null;
 	public static ?bool $file_mods      = null;
 	public static ?string $file_mod_ctx = null;
 	public static int $cache_clears     = 0;
@@ -39,20 +42,24 @@ final class RAN_WP_Branch_Updater_ThemeEntrypointState {
 	}
 
 	public static function reset( string $theme_root, string $temp_dir ): void {
-		self::$filters      = array();
-		self::$actions      = array();
-		self::$disk_themes  = array();
-		WP_Theme::$themes   = array();
-		self::$stylesheet   = 'default-theme';
-		self::$template     = 'default-theme';
-		self::$theme_root   = $theme_root;
-		self::$temp_dir     = $temp_dir;
-		self::$multisite    = false;
-		self::$file_mods    = null;
-		self::$file_mod_ctx = null;
-		self::$cache_clears = 0;
-		self::$executes     = 0;
-		self::$next_version = '1.0.0';
+		self::$filters             = array();
+		self::$actions             = array();
+		self::$disk_themes         = array();
+		WP_Theme::$themes          = array();
+		WP_Theme::$network_allowed = array();
+		self::$stylesheet          = 'default-theme';
+		self::$template            = 'default-theme';
+		self::$theme_root          = $theme_root;
+		self::$temp_dir            = $temp_dir;
+		self::$multisite           = false;
+		self::$switched            = false;
+		self::$fail_exec           = false;
+		self::$set_net_allow       = null;
+		self::$file_mods           = null;
+		self::$file_mod_ctx        = null;
+		self::$cache_clears        = 0;
+		self::$executes            = 0;
+		self::$next_version        = '1.0.0';
 	}
 }
 
@@ -101,6 +108,10 @@ function has_action( string $hook_name, callable|string|array|false $callback = 
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
 function is_multisite(): bool {
 	return RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite;
+}
+// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
+function ms_is_switched(): bool {
+	return RAN_WP_Branch_Updater_ThemeEntrypointState::$switched;
 }
 // phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- WordPress policy stubs.
 function wp_is_file_mod_allowed( string $context ): bool {
@@ -204,6 +215,12 @@ try {
 				if ( is_callable( $pre ) ) {
 					$pre( false, $archive_path, null, $extra );
 				}
+				if ( null !== RAN_WP_Branch_Updater_ThemeEntrypointState::$set_net_allow ) {
+					WP_Theme::$network_allowed['demo'] = RAN_WP_Branch_Updater_ThemeEntrypointState::$set_net_allow;
+				}
+				if ( RAN_WP_Branch_Updater_ThemeEntrypointState::$fail_exec ) {
+					return new WP_Error( 'copy_failed', 'simulated upgrader failure' );
+				}
 				RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = RAN_WP_Branch_Updater_ThemeEntrypointState::$next_version;
 				$complete = RAN_WP_Branch_Updater_ThemeEntrypointState::$actions['upgrader_process_complete'] ?? null;
 				if ( is_callable( $complete ) ) {
@@ -297,10 +314,122 @@ try {
 	$res  = $runner->deploy_theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $lock ) );
 	$assert( Outcome::DOWNGRADE_BLOCKED === $res['outcome'] && 0 === $lock->calls && 1 === RAN_WP_Branch_Updater_ThemeEntrypointState::$cache_clears, 'stale pre-lock theme cache is refreshed before downgrade check' );
 
-	// 6. Policy, empty download, host_outcome, ambiguous rethrow, and DISALLOW_FILE_MODS.
+	// 6. Multisite support, allowedthemes continuity (success, failure rollback, asymmetric/legacy custom hosts), ms_is_switched() refusal, policy, and DISALLOW_FILE_MODS.
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite = true;
-	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_theme( 'demo', 'ref', $noop )['outcome'], 'multisite refused' );
+	WP_Theme::$network_allowed['demo']                     = true;
+	$res = $runner->deploy_theme( 'demo', 'ref-ms-stale', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() ) );
+	$assert( Outcome::DEPLOYED === $res['outcome'], 'multisite fresh theme install preserves pre-existing stale allowedthemes without false-positive ACTIVATION_STATE_CHANGED' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite     = true;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$set_net_allow = true;
+	$res = $runner->deploy_theme( 'demo', 'ref-ms-new-allow', $copy_zip( $zip_v1 ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() ) );
+	$assert( Outcome::ACTIVATION_STATE_CHANGED === $res['outcome'], 'multisite fresh theme install that newly enables allowedthemes returns ACTIVATION_STATE_CHANGED' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite           = true;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '1.0.0';
+	WP_Theme::$network_allowed['demo']                               = true;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$next_version        = '2.0.0';
+	$res = $runner->deploy_theme( 'demo', 'ref-ms-upd', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() ) );
+	$assert( Outcome::DEPLOYED === $res['outcome'], 'multisite network-allowed theme update preserves network_active' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite           = true;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '1.0.0';
+	WP_Theme::$network_allowed['demo']                               = true;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$set_net_allow       = false;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$next_version        = '2.0.0';
+	$res = $runner->deploy_theme( 'demo', 'ref-ms-drop', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() ) );
+	$assert( Outcome::ACTIVATION_STATE_CHANGED === $res['outcome'], 'multisite theme update dropping allowedthemes returns ACTIVATION_STATE_CHANGED' );
+
+	// Failed update where network_active changed must return RESTORATION_UNCERTAIN/BASELINE_CHANGED instead of UPGRADER_FAILED.
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite           = true;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '1.0.0';
+	WP_Theme::$network_allowed['demo']                               = true;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$set_net_allow       = false;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$fail_exec           = true;
+	$res = $runner->deploy_theme( 'demo', 'ref-ms-fail-flip', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: new RAN_WP_Branch_Updater_ThemeEntrypointLock() ) );
+	$assert( Outcome::RESTORATION_UNCERTAIN === $res['outcome'] && FailureReason::BASELINE_CHANGED === $res['reason'], 'failed multisite update with changed network_active returns RESTORATION_UNCERTAIN/BASELINE_CHANGED' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite = true;
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$switched  = true;
+	$assert( Outcome::POLICY_BLOCKED === $runner->deploy_theme( 'demo', 'ref', $noop )['outcome'], 'multisite switched blog context refused pre-lock' );
+
+	// Shared custom-host helper proving defense-in-depth ms_is_switched(), legacy host omitting network_active, and fail-closed asymmetric network_active.
+	$make_custom_host = static function ( \RAN\WPBranchUpdater\V1\Archive\PreparedArchive $art, callable $read, ?callable $on_lock = null ): object {
+		return new class( $art, $read, $on_lock ) implements \RAN\WPBranchUpdater\V1\Contract\BranchHost {
+			public Outcome|string|null $out = null;
+			public int $fences              = 0;
+			/** @param callable(string): (?array{identifier:string,version:string,active:bool,network_active?:bool}) $read */
+			public function __construct( private \RAN\WPBranchUpdater\V1\Archive\PreparedArchive $art, private mixed $read, private mixed $on_lock ) {}
+			public function acquire_archive(): \RAN\WPBranchUpdater\V1\Archive\PreparedArchive {
+				return $this->art; }
+			public function verify_current_head(): void {}
+			public function read_target( string $phase ): ?array {
+				return ( $this->read )( $phase ); }
+			public function assert_mutation_allowed(): void {}
+			public function adopt_managed( string $identifier ): bool {
+				unset( $identifier );
+				return true; }
+			public function with_lock( callable $operation ): mixed {
+				if ( is_callable( $this->on_lock ) ) {
+					( $this->on_lock )();
+				} return $operation(); }
+			public function record_resolved_ref( string $ref ): void {
+				unset( $ref ); }
+			public function mark_mutation_started(): void {
+				++$this->fences; }
+			public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
+				unset( $reason, $detail, $cleanup_failed );
+				$this->out = $outcome; }
+		};
+	};
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite = true;
+	$t_ins = new BranchTarget( 'theme', 'demo', 'install', 'demo' );
+	$h_sw  = $make_custom_host(
+		\RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate( 'ref-ms-sw', $copy_zip( $zip_v1 ), $t_ins, $root . '/tmp' ),
+		static fn (): ?array => null,
+		static function (): void {
+			RAN_WP_Branch_Updater_ThemeEntrypointState::$switched = true;
+		}
+	);
+	$assert( Outcome::POLICY_BLOCKED === $runner->run( $t_ins, $h_sw ) && 0 === $h_sw->fences && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'execute_locked() refuses ms_is_switched() defense-in-depth for custom BranchHost' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite = true;
+	WP_Theme::$network_allowed['demo']                     = true;
+	$h_leg = $make_custom_host(
+		\RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate( 'ref-ms-leg', $copy_zip( $zip_v1 ), $t_ins, $root . '/tmp' ),
+		static fn ( string $p ): ?array => 'installed' === $p ? array(
+			'identifier' => 'demo',
+			'version'    => '1.0.0',
+			'active'     => false,
+		) : null
+	);
+	$assert( Outcome::DEPLOYED === $runner->run( $t_ins, $h_leg ), 'legacy custom BranchHost omitting network_active succeeds on Multisite install with stale allowedthemes' );
+
+	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
+	RAN_WP_Branch_Updater_ThemeEntrypointState::$multisite = true;
+	$t_upd = new BranchTarget( 'theme', 'demo', 'update', 'demo', 'demo' );
+	$h_asy = $make_custom_host(
+		\RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate( 'ref-ms-asy', $copy_zip( $zip_v2 ), $t_upd, $root . '/tmp' ),
+		static fn ( string $p ): array => 'installed' === $p ? array(
+			'identifier' => 'demo',
+			'version'    => '2.0.0',
+			'active'     => false,
+		) : array(
+			'identifier'     => 'demo',
+			'version'        => '1.0.0',
+			'active'         => false,
+			'network_active' => false,
+		)
+	);
+	$assert( Outcome::ACTIVATION_STATE_CHANGED === $runner->run( $t_upd, $h_asy ), 'asymmetric custom BranchHost dropping network_active fails closed with ACTIVATION_STATE_CHANGED' );
 
 	RAN_WP_Branch_Updater_ThemeEntrypointState::reset( $root . '/themes', $root . '/tmp' );
 	RAN_WP_Branch_Updater_ThemeEntrypointState::$file_mods = false;
