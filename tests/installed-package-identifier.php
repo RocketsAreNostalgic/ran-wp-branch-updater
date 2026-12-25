@@ -5,6 +5,7 @@ declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
 
+use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentOptions;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 
 foreach ( array( 'plugin', 'theme' ) as $package_type ) {
@@ -83,13 +84,27 @@ $blank_subdir = new BranchTarget( 'plugin', 'demo', 'update', subdirectory: '   
 if ( null !== $blank_subdir->subdirectory ) {
 	throw new RuntimeException( 'Blank subdirectory must normalize to null on target construction.' );
 }
-foreach ( array( '../escape', '/demo', 'demo\\sub', 'packages//demo', "demo\n", 'packages/%2e%2e/demo' ) as $invalid_subdir ) {
+foreach ( array( '../escape', '/demo', 'demo\\sub', 'packages//demo', "demo\n", 'packages/%2e%2e/demo', '.git', '  .GIT/  ', 'packages/.git', 'packages/.git/demo', '.svn', 'a/.SVN/b', '.hg/demo', 'a/.bzr' ) as $invalid_subdir ) {
 	try {
 		new BranchTarget( 'plugin', 'demo', 'update', subdirectory: $invalid_subdir, installed_identifier: 'demo/demo.php' );
-		throw new LogicException( 'Invalid subdirectory was admitted on target construction.' );
+		throw new LogicException( 'Invalid subdirectory was admitted on target construction: ' . $invalid_subdir );
 	} catch ( InvalidArgumentException ) {
 		// Expected rejection.
 		$rejected = true;
+	}
+	try {
+		new BranchDeploymentOptions( subdirectory: $invalid_subdir );
+		throw new LogicException( 'Invalid subdirectory was admitted on options construction: ' . $invalid_subdir );
+	} catch ( InvalidArgumentException ) {
+		// Expected rejection.
+		$rejected = true;
+	}
+}
+foreach ( array( '.github/demo', 'packages/.wordpress-org/demo' ) as $allowed_dot_subdir ) {
+	$dot_target  = new BranchTarget( 'plugin', 'demo', 'update', subdirectory: $allowed_dot_subdir, installed_identifier: 'demo/demo.php' );
+	$dot_options = new BranchDeploymentOptions( subdirectory: $allowed_dot_subdir );
+	if ( $allowed_dot_subdir !== $dot_target->subdirectory || $allowed_dot_subdir !== $dot_options->subdirectory ) {
+		throw new RuntimeException( 'Non-VCS dot-prefixed subdirectory must remain allowed: ' . $allowed_dot_subdir );
 	}
 }
 foreach ( array( 'plugin', 'theme' ) as $package_type ) {

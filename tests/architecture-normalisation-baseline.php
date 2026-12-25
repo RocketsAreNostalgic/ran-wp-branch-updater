@@ -276,6 +276,99 @@ foreach ( array( 40, 64 ) as $len ) {
 	$assert( Outcome::PROVIDER_FAILED === $runner->run( $allow_target, $mismatch_host ) && FailureReason::REF_MISMATCH === $mismatch_host->finished_reason, 'mismatched resolved_ref refuses rollback with REF_MISMATCH' );
 }
 
+// 3b. SemVer-safe downgrade check: prereleases (-pre.1/-preview.1/-1), case-insensitive prereleases, zero-padded cores (1.2 == 1.2.0), and +build metadata.
+$version_zip_index = 0;
+$make_version_arch = static function ( BranchTarget $t, string $version, string $ref = 'abc123' ) use ( $root, &$version_zip_index ): PreparedArchive {
+	$path = sprintf( '%s/ver-%02d.zip', $root, ++$version_zip_index );
+	$z    = new ZipArchive();
+	$z->open( $path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+	$z->addFromString( 'repository/demo/demo.php', "<?php\n/*\nPlugin Name: Demo\nVersion: " . $version . "\n*/\n" );
+	$z->close();
+	try {
+		return PreparedArchive::download_and_validate(
+			$ref,
+			static function ( string $dest, int $max ) use ( $path ): void {
+				unset( $max );
+				copy( $path, $dest );
+			},
+			$t,
+			$root . '/custody'
+		);
+	} finally {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up per-case version fixture ZIP.
+		unlink( $path );
+	}
+};
+foreach ( array(
+	array( '1.0.0-pre.1', '1.0.0', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-preview.1', '1.0.0', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-1', '1.0.0', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-0', '1.0.0', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-pre..1', '1.0.0', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0_pre.1', '1.0.0', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-alpha.1', '1.0.0-BETA.2', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-ALPHA.2', '1.0.0-beta.1', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-alpha.2', '1.0.0-alpha.10', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-1', '1.0.0-alpha', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-alpha', '1.0.0-alpha.1', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.2.0-pre.1', '1.2', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-pre.1', '1.0.0+build.42', Outcome::DOWNGRADE_BLOCKED ),
+	array( '1.0.0-BETA.2', '1.0.0-alpha.1', Outcome::DEPLOYED ),
+	array( '1.0.0-alpha.10', '1.0.0-alpha.2', Outcome::DEPLOYED ),
+	array( '1.0.0', '1.0.0-pre.1', Outcome::DEPLOYED ),
+	array( '1.2', '1.2.0', Outcome::DEPLOYED ),
+	array( '1.2.0', '1.2', Outcome::DEPLOYED ),
+	array( '1.0.0', '1.0.0+build.42', Outcome::DEPLOYED ),
+	array( '1.0.0', '1.0.0+20130313-sha.1', Outcome::DEPLOYED ),
+	array( '1.0.0-alpha.1', '1.0.0-alpha.1+build.9', Outcome::DEPLOYED ),
+	array( '0.0.1', '', Outcome::DEPLOYED ),
+) as [$candidate_ver, $installed_ver, $expected_ver_outcome] ) {
+	$snap_base = array(
+		'identifier' => 'demo/demo.php',
+		'version'    => $installed_ver,
+		'active'     => true,
+	);
+	$snap_next = array(
+		'identifier' => 'demo/demo.php',
+		'version'    => $candidate_ver,
+		'active'     => true,
+	);
+	$ver_host  = new RAN_WP_Branch_Updater_ArchHost(
+		static fn (): PreparedArchive => $make_version_arch( $target, $candidate_ver ),
+		pre_lock: $snap_base,
+		locked: $snap_base,
+		installed: $snap_next
+	);
+	$assert(
+		$expected_ver_outcome === $runner->run( $target, $ver_host ),
+		'SemVer downgrade policy: ' . $candidate_ver . ' over ' . $installed_ver . ' expects ' . $expected_ver_outcome->value
+	);
+}
+$pre_commit       = str_repeat( 'c', 40 );
+$allow_pre_target = new BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php', selected_commit: $pre_commit, allow_downgrade: true );
+$allow_pre_base   = array(
+	'identifier' => 'demo/demo.php',
+	'version'    => '1.0.0',
+	'active'     => true,
+);
+$allow_pre_next   = array(
+	'identifier' => 'demo/demo.php',
+	'version'    => '1.0.0-pre.1',
+	'active'     => true,
+);
+$assert(
+	Outcome::DEPLOYED === $runner->run(
+		$allow_pre_target,
+		new RAN_WP_Branch_Updater_ArchHost(
+			static fn (): PreparedArchive => $make_version_arch( $allow_pre_target, '1.0.0-pre.1', $pre_commit ),
+			pre_lock: $allow_pre_base,
+			locked: $allow_pre_base,
+			installed: $allow_pre_next
+		)
+	),
+	'explicit allow_downgrade with selected_commit permits 1.0.0-pre.1 over 1.0.0'
+);
+
 // 4. Maintenance active pre-mutation and remaining post-mutation via constructor $maintenance_path override.
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create temporary maintenance marker in isolated fixture directory.
 file_put_contents( $root . '/.maintenance', '<?php $upgrading = time();' );

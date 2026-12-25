@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\WPBranchUpdater\V1\Runtime;
 
 use InvalidArgumentException;
+use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 use RAN\UpdaterSupport\V1\PluginFileIdentifier;
 
@@ -37,7 +38,7 @@ final readonly class BranchTarget {
 		if ( $allow_downgrade && null === $selected_commit ) {
 			throw new InvalidArgumentException( 'Downgrade requires an explicit selected commit.' );
 		}
-		$this->subdirectory = PackageDirectory::normalize( $subdirectory );
+		$this->subdirectory = self::normalize_subdirectory( $subdirectory );
 		if ( null !== $expected_identifier && ( 'install' !== $operation || ! self::is_valid_identifier( $package_type, $slug, $expected_identifier ) ) ) {
 			throw new InvalidArgumentException( 'Invalid expected installation identifier.' );
 		}
@@ -47,6 +48,25 @@ final readonly class BranchTarget {
 		if ( null !== $installed_identifier && ! self::is_valid_identifier( $package_type, $slug, $installed_identifier ) ) {
 			throw new InvalidArgumentException( 'Invalid installed package identifier.' );
 		}
+	}
+
+	/**
+	 * Normalize an optional repository subdirectory, rejecting VCS-marker segments.
+	 *
+	 * @internal
+	 * @throws InvalidArgumentException When the subdirectory is malformed or contains a VCS-marker segment.
+	 */
+	public static function normalize_subdirectory( ?string $subdirectory ): ?string {
+		$normalized = PackageDirectory::normalize( $subdirectory );
+		if ( null === $normalized ) {
+			return null;
+		}
+		foreach ( explode( '/', $normalized ) as $segment ) {
+			if ( ArchiveSafety::is_vcs_marker( $segment ) ) {
+				throw new InvalidArgumentException( 'The package subdirectory must not contain a version-control marker segment.' );
+			}
+		}
+		return $normalized;
 	}
 
 	private static function is_valid_identifier( string $package_type, string $slug, string $identifier ): bool {

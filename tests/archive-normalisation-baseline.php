@@ -183,6 +183,100 @@ $reject(
 	$target()
 );
 $reject( FailureReason::SUBDIRECTORY_MISSING, $zip( array( 'repository/demo/demo.php' => $plugin() ) ), $target( 'install', 'plugin' ) );
+// Case-variant and Unicode-folded subdirectory entries must reject as PATH_COLLISION instead of bypassing MULTIPLE_PLUGINS.
+$reject(
+	FailureReason::PATH_COLLISION,
+	$zip(
+		array(
+			'repository/demo/demo.php'   => $plugin(),
+			'repository/Demo/second.php' => $plugin( "Plugin Name: Second\nVersion: 1.2.3" ),
+		)
+	),
+	$target()
+);
+$reject(
+	FailureReason::PATH_COLLISION,
+	$zip(
+		array(
+			'repository/packages/demo/demo.php'   => $plugin(),
+			'repository/Packages/demo/second.php' => $plugin( "Plugin Name: Second\nVersion: 1.2.3" ),
+		)
+	),
+	$target( 'install', 'packages/demo' )
+);
+$reject(
+	FailureReason::PATH_COLLISION,
+	$zip( array( 'repository/Demo/demo.php' => $plugin() ) ),
+	$target()
+);
+$dir_case_zip = sprintf( '%s/fixture-%02d.zip', $root, ++$sequence );
+$dir_case_arc = new ZipArchive();
+if ( true !== $dir_case_arc->open( $dir_case_zip, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
+	throw new RuntimeException( 'Cannot create case-variant directory fixture ZIP.' );
+}
+$dir_case_arc->addFromString( 'repository/demo/demo.php', $plugin() );
+$dir_case_arc->addEmptyDir( 'repository/Demo' );
+$dir_case_arc->close();
+$reject( FailureReason::PATH_COLLISION, $dir_case_zip, $target() );
+$assert(
+	'1.2.3' === $validate(
+		$zip(
+			array(
+				'repository/demo/demo.php'         => $plugin(),
+				'repository/demo-other/second.php' => $plugin( "Plugin Name: Sibling\nVersion: 1.2.3" ),
+			)
+		),
+		$target()
+	)['expected_version'],
+	'sibling directory sharing a prefix name does not false-positive as a subdirectory collision'
+);
+// VCS markers directly under a configured subdirectory root must fail closed with path_root_vcs_marker.
+foreach ( array( '.git', '.GIT', '.svn', '.hg', '.bzr' ) as $vcs_marker ) {
+	$reject(
+		FailureReason::PATH_UNSAFE,
+		$zip(
+			array(
+				'repository/demo/demo.php' => $plugin(),
+				'repository/demo/' . $vcs_marker . '/state' => 'marker',
+			)
+		),
+		$target(),
+		'path_root_vcs_marker'
+	);
+	$reject(
+		FailureReason::PATH_UNSAFE,
+		$zip(
+			array(
+				'repository/packages/demo/demo.php'       => $plugin(),
+				'repository/packages/demo/' . $vcs_marker => 'gitdir: ../fake',
+			)
+		),
+		$target( 'install', 'packages/demo' ),
+		'path_root_vcs_marker'
+	);
+}
+$vcs_dir_zip = sprintf( '%s/fixture-%02d.zip', $root, ++$sequence );
+$vcs_dir_arc = new ZipArchive();
+if ( true !== $vcs_dir_arc->open( $vcs_dir_zip, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
+	throw new RuntimeException( 'Cannot create VCS directory fixture ZIP.' );
+}
+$vcs_dir_arc->addFromString( 'repository/demo/demo.php', $plugin() );
+$vcs_dir_arc->addEmptyDir( 'repository/demo/.git' );
+$vcs_dir_arc->close();
+$reject( FailureReason::PATH_UNSAFE, $vcs_dir_zip, $target(), 'path_root_vcs_marker' );
+$assert(
+	'1.2.3' === $validate(
+		$zip(
+			array(
+				'repository/packages/demo/demo.php' => $plugin(),
+				'repository/packages/demo/vendor/pkg/.git/config' => '[core]',
+				'repository/packages/.git/config'   => '[core]',
+			)
+		),
+		$target( 'install', 'packages/demo' )
+	)['expected_version'],
+	'nested VCS markers and outside-subdirectory VCS markers do not false-positive'
+);
 $reject(
 	FailureReason::MULTIPLE_PLUGINS,
 	$zip(
@@ -255,6 +349,10 @@ $assert( '1.2.3' === $validate( $zip( array( 'repository/demo/demo.php' => $plug
 foreach ( array( '6.8-RC1', '6.8-beta1-59800', '6.8-src' ) as $runtime_wp ) {
 	$assert( '1.2.3' === $validate( $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.8" ) ) ), $target(), $runtime_wp )['expected_version'], 'WP prerelease satisfies 6.8: ' . $runtime_wp );
 }
+foreach ( array( '6.7-RC1', '6.7-beta1', '6.7-src' ) as $runtime_wp_67 ) {
+	$assert( '1.2.3' === $validate( $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.7" ) ) ), $target(), $runtime_wp_67 )['expected_version'], 'WP prerelease satisfies Requires at least: 6.7 (matching Core is_wp_version_compatible): ' . $runtime_wp_67 );
+}
+$reject( FailureReason::REQUIRES_NEWER_WP, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.7.1" ) ) ), $target(), '6.7.1', '6.7-RC1' );
 $reject( FailureReason::REQUIRES_NEWER_WP, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3\nRequires at least: 6.8.1" ) ) ), $target(), '6.8.1', '6.8-RC1' );
 $reject( FailureReason::VERSION_INVALID, $zip( array( 'repository/demo/demo.php' => $plugin( "Plugin Name: Demo\nVersion: 1.2.3+build1" ) ) ), $target(), 'Version' );
 
@@ -303,6 +401,16 @@ $nfc_nfd_duplicate = $zip(
 );
 if ( class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) ) {
 	$reject( FailureReason::PATH_COLLISION, $nfc_nfd_duplicate, $target() );
+	$reject(
+		FailureReason::PATH_COLLISION,
+		$zip(
+			array(
+				"repository/caf\u{00E9}/demo.php"    => $plugin(),
+				"repository/cafe\u{0301}/second.php" => $plugin( "Plugin Name: Second\nVersion: 1.2.3" ),
+			)
+		),
+		$target( 'install', "caf\u{00E9}" )
+	);
 } else {
 	$reject( FailureReason::PATH_UNSAFE, $nfc_nfd_duplicate, $target(), 'path_unsafe_character' );
 }

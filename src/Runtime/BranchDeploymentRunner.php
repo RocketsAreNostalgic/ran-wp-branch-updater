@@ -530,10 +530,65 @@ final class BranchDeploymentRunner {
 
 	/** @param TargetSnapshot|null $baseline */
 	private function assert_not_downgrade( BranchTarget $target, ?array $baseline, PreparedArchive $artifact ): void {
-		if ( ! $target->allow_downgrade && null !== $baseline && version_compare( $artifact->version, $baseline['version'], '<' ) ) {
+		if ( ! $target->allow_downgrade && null !== $baseline && self::compare_versions( $artifact->version, $baseline['version'] ) < 0 ) {
 			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal message with closed Outcome; never rendered directly.
 			throw new BranchFailure( 'Downgrade blocked.', null, Outcome::DOWNGRADE_BLOCKED );
 		}
+	}
+
+	/**
+	 * Compare two package version strings using SemVer-safe precedence.
+	 *
+	 * Ignores +build metadata, zero-pads numeric cores (1.2 == 1.2.0), ranks any prerelease
+	 * strictly below its release (-pre.1/-preview.1/-1 < 1.0.0), and compares prerelease
+	 * identifiers case-insensitively with numeric-before-lexical SemVer 2.0.0 rules.
+	 */
+	private static function compare_versions( string $left, string $right ): int {
+		$pattern = '/\A([0-9]+(?:\.[0-9]+)*)(?:[-_]([A-Za-z0-9._-]*)|\.?([A-Za-z][A-Za-z0-9._-]*))?(?:\+[0-9A-Za-z._-]+)?\z/D';
+		if ( 1 !== preg_match( $pattern, trim( $left ), $left_match, PREG_UNMATCHED_AS_NULL )
+			|| 1 !== preg_match( $pattern, trim( $right ), $right_match, PREG_UNMATCHED_AS_NULL ) ) {
+			return version_compare( strtolower( $left ), strtolower( $right ) );
+		}
+		$left_core  = explode( '.', $left_match[1] );
+		$right_core = explode( '.', $right_match[1] );
+		for ( $index = 0, $count = max( count( $left_core ), count( $right_core ) ); $index < $count; ++$index ) {
+			$cmp = self::compare_numeric_segments( $left_core[ $index ] ?? '0', $right_core[ $index ] ?? '0' );
+			if ( 0 !== $cmp ) {
+				return $cmp;
+			}
+		}
+		$left_pre  = $left_match[2] ?? $left_match[3];
+		$right_pre = $right_match[2] ?? $right_match[3];
+		if ( null === $left_pre && null === $right_pre ) {
+			return 0;
+		}
+		if ( null === $left_pre || null === $right_pre ) {
+			return null === $left_pre ? 1 : -1;
+		}
+		$left_parts  = explode( '.', $left_pre );
+		$right_parts = explode( '.', $right_pre );
+		for ( $index = 0, $count = min( count( $left_parts ), count( $right_parts ) ); $index < $count; ++$index ) {
+			$left_num  = 1 === preg_match( '/\A[0-9]+\z/D', $left_parts[ $index ] );
+			$right_num = 1 === preg_match( '/\A[0-9]+\z/D', $right_parts[ $index ] );
+			if ( $left_num && $right_num ) {
+				$cmp = self::compare_numeric_segments( $left_parts[ $index ], $right_parts[ $index ] );
+			} elseif ( $left_num !== $right_num ) {
+				$cmp = $left_num ? -1 : 1;
+			} else {
+				$cmp = strcmp( strtolower( $left_parts[ $index ] ), strtolower( $right_parts[ $index ] ) );
+			}
+			if ( 0 !== $cmp ) {
+				return $cmp;
+			}
+		}
+		return count( $left_parts ) <=> count( $right_parts );
+	}
+
+	private static function compare_numeric_segments( string $left, string $right ): int {
+		$left_trimmed  = ltrim( $left, '0' );
+		$right_trimmed = ltrim( $right, '0' );
+		$len_cmp       = strlen( $left_trimmed ) <=> strlen( $right_trimmed );
+		return 0 !== $len_cmp ? $len_cmp : strcmp( $left_trimmed, $right_trimmed );
 	}
 
 	/**
