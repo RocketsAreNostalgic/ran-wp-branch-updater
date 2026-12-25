@@ -203,8 +203,10 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * Return and clear whether a failed temporary-backup restore requested retaining auto_updater.lock.
 	 *
 	 * Custom BranchHost::with_lock() implementations can call clear_retained_lock() after acquiring
-	 * the lock, then check take_retained_lock() in both their shutdown fallback and finally release
-	 * paths to retain auto_updater.lock on failed temporary-backup restoration.
+	 * the lock, register their shutdown fallback at a priority later than 9 (such as PHP_INT_MAX,
+	 * after WordPressCorePackageExecutor's priority-9 crash recovery), and disarm/remove that
+	 * shutdown fallback before finally calls take_retained_lock() — reading clears the signal, so
+	 * only one path may consume it.
 	 *
 	 * @phpstan-impure
 	 */

@@ -620,9 +620,9 @@ final class BranchDeploymentRunner {
 		if ( ! hash_equals( $artifact->version, $installed['version'] ) ) {
 			return Outcome::INSTALLED_VERSION_MISMATCH;
 		}
-		$has_network_active     = array_key_exists( 'network_active', $installed ) || ( null !== $baseline && array_key_exists( 'network_active', $baseline ) );
-		$network_active_changed = $has_network_active
-			&& ( null !== $baseline ? ( $baseline['network_active'] ?? false ) : $pre_install_network_active ) !== ( $installed['network_active'] ?? false );
+		$network_active_changed = null !== $baseline
+			? ( $baseline['network_active'] ?? null ) !== ( $installed['network_active'] ?? null )
+			: ( array_key_exists( 'network_active', $installed ) && $pre_install_network_active !== $installed['network_active'] );
 		if (
 			( null !== $baseline && $baseline['active'] !== $installed['active'] )
 			|| ( 'install' === $target->operation && $installed['active'] )
@@ -669,7 +669,7 @@ final class BranchDeploymentRunner {
 			|| $current['identifier'] !== $baseline['identifier']
 			|| $current['version'] !== $baseline['version']
 			|| $current['active'] !== $baseline['active']
-			|| ( $current['network_active'] ?? false ) !== ( $baseline['network_active'] ?? false ) ) {
+			|| ( $current['network_active'] ?? null ) !== ( $baseline['network_active'] ?? null ) ) {
 			$state['reason'] = null === $current ? FailureReason::BASELINE_UNREADABLE : FailureReason::BASELINE_CHANGED;
 			return Outcome::RESTORATION_UNCERTAIN;
 		}

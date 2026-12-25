@@ -21,7 +21,7 @@
 
 ## How Booster uses it
 
-Booster includes this package through Composer, at an exact version. It needs PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions, and WordPress 6.5 or newer (single-site or Multisite) that uses the `direct` filesystem method. FTP and SSH filesystem methods are not supported. On Multisite, deployments must run in an unswitched blog context (`! ms_is_switched()`), and updates briefly place the whole network in maintenance mode (`.maintenance`) while files are replaced. (Booster itself still enforces its own Multisite guard until Network Admin screens and routes are wired.)
+Booster includes this package through Composer, at an exact version. It needs PHP 8.3 or newer, with the `hash`, `json`, and `zip` extensions, and WordPress 6.5 or newer (single-site or Multisite) that uses the `direct` filesystem method. FTP and SSH filesystem methods are not supported. On Multisite, deployments must run in an unswitched blog context (`! ms_is_switched()`), and updates briefly place the whole network in maintenance mode (`.maintenance`) while files are replaced. (Booster itself doesn't support Multisite at this time.)
 
 For each deployment, Booster passes a `BranchTarget` and a `BranchHost` to `BranchDeploymentRunner::run()`. Booster provides the parts that know about the site: where to get the ZIP, what's installed now, and where to record the attempt. This package provides the installer, `WordPressCorePackageExecutor`, and the lock, `WordPressUpdaterLock`, which Booster extends to record who holds it.
 

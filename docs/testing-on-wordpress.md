@@ -8,8 +8,10 @@ This page is for maintainers changing how packages are installed, updated, or lo
 ordinary tests don't load WordPress. This one uses a real site to install, update, and
 roll back a plugin and a theme.
 
-**Use a site you can throw away, and never one you care about.** The test installs its own
-plugins and themes, and leaves them there so you can look at them.
+**Use a site you can throw away, and never one you care about.** The single-site test
+(`tests/installed-wordpress.php`) installs its own plugins and themes and leaves them there
+so you can look at them; the Multisite proof (`tests/installed-wordpress-multisite.php`)
+removes its test plugins and themes during cleanup.
 
 ## Set up the site
 
@@ -63,13 +65,15 @@ With plugins and themes, it checks that:
   released, and a mid-update PHP crash restores moved backups, clears `.maintenance`, unlinks
   the staged ZIP, and releases `auto_updater.lock` on shutdown
 - the update lock handles two processes, an abandoned lock, and a database error
-
-- on Multisite (`tests/installed-wordpress-multisite.php`), plugin and theme/child-theme
-  installs and updates across network-active, subsite-only-active, and inactive states,
-  subsite-active theme `.maintenance` protection and `allowedthemes` preservation, cross-blog
-  locking, `ms_is_switched()` refusal, and mid-update crash recovery
+- on Multisite (`tests/installed-wordpress-multisite.php`), plugin installs and updates across
+  network-active, subsite-only-active, and inactive states; parent and child theme installs
+  (including a fresh install with a pre-existing `allowedthemes` entry) and network-enabled /
+  subsite-active theme updates with `.maintenance` protection, mid-update `allowedthemes`
+  change detection, and `allowed_themes` filter handling; cross-blog locking; `ms_is_switched()`
+  refusal; and mid-update crash recovery
 
 ## What doesn't it prove?
 
 - That this works with an external persistent object cache or every kind of database.
+- Installations with more than one network (the Multisite proof uses one network with one subsite).
 - That the whole deployment works in Booster, from start to finish. Booster tests that.

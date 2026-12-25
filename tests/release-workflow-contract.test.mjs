@@ -75,8 +75,8 @@ test('package-specific dependency classification remains in terminal quality top
 test('installed Branch proofs are required by the actual terminal shell gate', () => {
 	const terminal = ciWorkflow.slice(ciWorkflow.indexOf('\n  quality:'));
 	assert.match(terminal, /if: \$\{\{ always\(\) \}\}/);
-	assert.match(terminal, /- installed-wordpress/);
-	assert.match(terminal, /- installed-wordpress-multisite/);
+	assert.match(terminal, /- installed-wordpress$/m);
+	assert.match(terminal, /- installed-wordpress-multisite$/m);
 	assert.match(terminal, /WORDPRESS_RESULT: \$\{\{ needs\.installed-wordpress\.result \}\}/);
 	assert.match(terminal, /MULTISITE_RESULT: \$\{\{ needs\.installed-wordpress-multisite\.result \}\}/);
 	const script = terminal.split('run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n');

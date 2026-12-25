@@ -75,7 +75,7 @@ A lock expires after one hour. When `acquire()` finds an expired lock with a val
 
 `acquire()` also stops while WordPress itself is being updated. It checks WordPress's `core_updater.lock` before and after taking its own lock. A valid Core lock counts as active for 15 minutes (`core_lock_held`); after that it's ignored, but never deleted. A malformed Core lock also stops the run (`core_lock_invalid`).
 
-The lock row lives in the site's own options table. On Multisite, the lock uses one shared row for the whole installation: the one on the main network's main site, where WordPress takes the same lock, while refusing acquisition if the current network's main site holds an active `core_updater.lock` or `auto_updater.lock`.
+The lock row lives in the site's own options table. On Multisite, the lock uses one shared row for the whole installation: the one on the main network's main site, where WordPress takes the same lock. On installations with more than one network, it also refuses if the current network's main site holds an active or malformed `core_updater.lock` or `auto_updater.lock`.
 
 Subclasses, such as Booster's own lock wrapper, can inspect stored locks with `token_timestamp()`, `is_live_token()`, and `protected read_lock_value()`.
 

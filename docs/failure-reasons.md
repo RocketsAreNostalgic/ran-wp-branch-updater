@@ -36,7 +36,7 @@ Never retry these outcomes automatically; inspect the site first.
 | `restoration_uncertain` | WordPress returned an uncertain result, temporary-backup restoration failed (which deliberately puts the whole site in maintenance mode for up to 10 minutes, even if the package was inactive, and keeps `auto_updater.lock` for up to an hour when the run uses `WordPressUpdaterLock::run()`), or WordPress failed and prior state couldn't be confirmed. |
 | `maintenance_remaining` | WordPress left its `.maintenance` file in place after the run without a reported temporary-backup restoration failure. |
 | `installed_version_mismatch` | WordPress succeeded, but the installed `Version` header disagrees with the ZIP. |
-| `activation_state_changed` | An update changed active or network-active/network-allowed state, or a fresh install ended up active or newly network-active/network-allowed (pre-existing stale `allowedthemes` entries for a fresh theme install are preserved without false positives). |
+| `activation_state_changed` | An update changed active (current site) or network-active/network-allowed (current network) state, or a fresh install ended up active on the current site or newly network-active/network-allowed. Other subsites aren't inspected, so a change on another subsite isn't detected. A theme that was already allowed on the network before a fresh install stays allowed, and doesn't cause this outcome. |
 | `persistence_uncertain` | The installed package couldn't be read, its identifier didn't match `expected_identifier`, or `adopt_managed()` returned `false`. |
 
 ## Errors a deployment can throw
