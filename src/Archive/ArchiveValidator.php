@@ -128,6 +128,7 @@ final class ArchiveValidator {
 		$folded_match = $folded_prefix . '/';
 		$files        = array();
 		foreach ( $entries as $name => $entry ) {
+			$name        = (string) $name;
 			$folded_name = ArchiveSafety::collision_key( $name );
 			if ( null === $folded_name ) {
 				$this->fail( FailureReason::PATH_UNSAFE, 'The archive contains an unsafe path.', 'path_unsafe_character' );

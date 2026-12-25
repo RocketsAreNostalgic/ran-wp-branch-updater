@@ -62,7 +62,7 @@ A failure reason refines an outcome; it never replaces it.
 | `entry_limit` | The ZIP has over 10,000 entries. | None |
 | `entry_invalid` | An entry has invalid metadata, size, or type info. | Entry-type or size rule name, or none |
 | `path_unsafe` | A path breaks the path rules or can't be normalized. | Path rule name |
-| `path_collision` | Two entries share a path, or a file shares a parent folder's path. | None |
+| `path_collision` | Two entries share a path, a file shares a parent folder's path, or a folder matches `subdirectory` only after case or Unicode folding. | None |
 | `layout_invalid` | The ZIP is empty, has a loose top-level file, or has more than one top-level folder. | None |
 | `entry_unsupported` | An entry is a symlink, special file, volume label, or unsupported origin. | Entry-type rule name |
 | `entry_encrypted` | An entry in the ZIP is encrypted. | None |

@@ -218,6 +218,21 @@ $dir_case_arc->addFromString( 'repository/demo/demo.php', $plugin() );
 $dir_case_arc->addEmptyDir( 'repository/Demo' );
 $dir_case_arc->close();
 $reject( FailureReason::PATH_COLLISION, $dir_case_zip, $target() );
+// All-digit top-level directory entries remain valid strings despite PHP integer array keys.
+foreach ( array(
+	array( '123/demo/demo.php', $target() ),
+	array( '123/demo.php', $target( 'install', null ) ),
+) as [$numeric_entry, $numeric_target] ) {
+	$num_zip = sprintf( '%s/fixture-%02d.zip', $root, ++$sequence );
+	$num_arc = new ZipArchive();
+	if ( true !== $num_arc->open( $num_zip, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
+		throw new RuntimeException( 'Cannot create numeric-root fixture ZIP.' );
+	}
+	$num_arc->addEmptyDir( '123' );
+	$num_arc->addFromString( $numeric_entry, $plugin() );
+	$num_arc->close();
+	$assert( '1.2.3' === $validate( $num_zip, $numeric_target )['expected_version'], 'numeric top-level directory entry passes validation: ' . $numeric_entry );
+}
 $assert(
 	'1.2.3' === $validate(
 		$zip(
