@@ -364,7 +364,12 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 	$ob_spec     = explode( ':', substr( $cli_args[1], strlen( '--ob-probe=' ) ) );
 	$ob_type     = $ob_spec[0];
 	$ob_action   = $ob_spec[1] ?? 'update';
+	$ob_mode     = $ob_spec[2] ?? 'ok';
 	$report_path = is_string( $cli_args[2] ?? null ) ? $cli_args[2] : '';
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pass source-admission helper and mode into the isolated child WP_Upgrader stub.
+	$GLOBALS['ran_wp_branch_updater_ob_admit'] = $admit_source;
+	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Pass child probe mode into the isolated WP_Upgrader stub.
+	$GLOBALS['ran_wp_branch_updater_ob_mode'] = $ob_mode;
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated child-only WP_Upgrader stub to exercise real run_core_operation() hooks, skin properties, and output-buffer cleanup.
 	file_put_contents(
 		ABSPATH . 'wp-admin/includes/class-wp-upgrader.php',
@@ -378,13 +383,14 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		. "\tpublic mixed \$skin = null;\n"
 		. "\tpublic function __construct( mixed \$skin = null ) { \$this->skin = \$skin; }\n"
 		. "\tpublic function delete_old_plugin(): void {}\n"
-		. "\tpublic function check_package(): void {}\n"
+		. "\tpublic function check_package( mixed \$source = null ): mixed { return \$source; }\n"
 		. "\tpublic function install( string \$package, array \$args = array() ): bool {\n"
 		. "\t\tunset( \$package, \$args );\n"
 		. "\t\tadd_filter( 'upgrader_source_selection', array( \$this, 'check_package' ), 10 );\n"
 		. "\t\tob_start( null, 0, PHP_OUTPUT_HANDLER_FLUSHABLE );\n"
 		. "\t\tob_start();\n"
 		. "\t\t\$GLOBALS['ran_wp_branch_updater_ob_peak'] = ob_get_level();\n"
+		. "\t\t( \$GLOBALS['ran_wp_branch_updater_ob_admit'] )( \$this, array( 'type' => 'plugin', 'action' => 'install' ) );\n"
 		. "\t\t\$async = RAN_WP_Branch_Updater_WordPressState::apply_registered_filters( 'async_update_translation', true );\n"
 		. "\t\tforeach ( RAN_WP_Branch_Updater_WordPressState::\$actions['upgrader_process_complete'][100] ?? array() as \$cb ) {\n"
 		. "\t\t\t\$cb( \$this, array( 'type' => 'plugin', 'action' => 'install' ) );\n"
@@ -406,10 +412,35 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		. "\t\tob_start( null, 0, PHP_OUTPUT_HANDLER_FLUSHABLE );\n"
 		. "\t\tob_start();\n"
 		. "\t\t\$GLOBALS['ran_wp_branch_updater_ob_peak'] = ob_get_level();\n"
+		. "\t\tif ( 'noop' === ( \$GLOBALS['ran_wp_branch_updater_ob_mode'] ?? 'ok' ) ) {\n"
+		. "\t\t\tforeach ( RAN_WP_Branch_Updater_WordPressState::\$actions['upgrader_process_complete'][100] ?? array() as \$cb ) {\n"
+		. "\t\t\t\t\$cb( \$this, array( 'type' => 'plugin', 'action' => 'update', 'bulk' => true, 'plugins' => \$plugins ) );\n"
+		. "\t\t\t}\n"
+		. "\t\t\treturn array( \$plugins[0] => true );\n"
+		. "\t\t}\n"
+		. "\t\t\$src = ( \$GLOBALS['ran_wp_branch_updater_ob_admit'] )( \$this, array( 'plugin' => \$plugins[0] ) );\n"
 		. "\t\tforeach ( RAN_WP_Branch_Updater_WordPressState::\$actions['upgrader_process_complete'][100] ?? array() as \$cb ) {\n"
+		. "\t\t\tif ( 'foreign_complete' === ( \$GLOBALS['ran_wp_branch_updater_ob_mode'] ?? 'ok' ) ) {\n"
+		. "\t\t\t\t\$cb( new WP_Upgrader(), array( 'type' => 'translation', 'action' => 'update' ) );\n"
+		. "\t\t\t\t\$cb( new WP_Upgrader(), array( 'type' => 'plugin', 'action' => 'update', 'bulk' => true, 'plugins' => array( 'other/other.php' ) ) );\n"
+		. "\t\t\t} elseif ( 'foreign_match' === ( \$GLOBALS['ran_wp_branch_updater_ob_mode'] ?? 'ok' ) ) {\n"
+		. "\t\t\t\t\$cb( new WP_Upgrader(), array( 'type' => 'plugin', 'action' => 'update', 'bulk' => true, 'plugins' => \$plugins ) );\n"
+		. "\t\t\t} elseif ( 'self_mismatch' === ( \$GLOBALS['ran_wp_branch_updater_ob_mode'] ?? 'ok' ) ) {\n"
+		. "\t\t\t\t\$cb( \$this, array( 'type' => 'translation', 'action' => 'update' ) );\n"
+		. "\t\t\t}\n"
 		. "\t\t\t\$cb( \$this, array( 'type' => 'plugin', 'action' => 'update', 'bulk' => true, 'plugins' => \$plugins ) );\n"
 		. "\t\t}\n"
-		. "\t\treturn array( \$plugins[0] => true );\n"
+		. "\t\treturn array(\n"
+		. "\t\t\t\$plugins[0] => array(\n"
+		. "\t\t\t\t'source'             => is_string( \$src ) ? \$src : '/tmp/demo/',\n"
+		. "\t\t\t\t'source_files'       => array( 'demo.php' ),\n"
+		. "\t\t\t\t'destination'        => '/tmp/plugins/demo/',\n"
+		. "\t\t\t\t'destination_name'   => 'demo',\n"
+		. "\t\t\t\t'local_destination'  => '/tmp/plugins',\n"
+		. "\t\t\t\t'remote_destination' => '/tmp/plugins/demo/',\n"
+		. "\t\t\t\t'clear_destination'  => true,\n"
+		. "\t\t\t),\n"
+		. "\t\t);\n"
 		. "\t}\n"
 		. "}\n"
 		. "class Theme_Upgrader extends WP_Upgrader {\n"
@@ -418,7 +449,7 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		. "\tpublic function current_before(): void {}\n"
 		. "\tpublic function current_after(): void {}\n"
 		. "\tpublic function delete_old_theme(): void {}\n"
-		. "\tpublic function check_package(): void {}\n"
+		. "\tpublic function check_package( mixed \$source = null ): mixed { return \$source; }\n"
 		. "\tpublic function check_parent_theme_filter(): void {}\n"
 		. "\tpublic function install( string \$package, array \$args = array() ): bool {\n"
 		. "\t\tunset( \$package, \$args );\n"
@@ -428,6 +459,7 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		. "\t\tob_start( null, 0, PHP_OUTPUT_HANDLER_FLUSHABLE );\n"
 		. "\t\tob_start();\n"
 		. "\t\t\$GLOBALS['ran_wp_branch_updater_ob_peak'] = ob_get_level();\n"
+		. "\t\t( \$GLOBALS['ran_wp_branch_updater_ob_admit'] )( \$this, array( 'type' => 'theme', 'action' => 'install' ) );\n"
 		. "\t\t\$async = RAN_WP_Branch_Updater_WordPressState::apply_registered_filters( 'async_update_translation', true );\n"
 		. "\t\tforeach ( RAN_WP_Branch_Updater_WordPressState::\$actions['upgrader_process_complete'][100] ?? array() as \$cb ) {\n"
 		. "\t\t\t\$cb( \$this, array( 'type' => 'theme', 'action' => 'install' ) );\n"
@@ -443,6 +475,9 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		. "\t\tob_start( null, 0, PHP_OUTPUT_HANDLER_FLUSHABLE );\n"
 		. "\t\tob_start();\n"
 		. "\t\t\$GLOBALS['ran_wp_branch_updater_ob_peak'] = ob_get_level();\n"
+		. "\t\tif ( 'noop' !== ( \$GLOBALS['ran_wp_branch_updater_ob_mode'] ?? 'ok' ) ) {\n"
+		. "\t\t\t( \$GLOBALS['ran_wp_branch_updater_ob_admit'] )( \$this, array( 'type' => 'theme', 'action' => 'update', 'theme' => \$theme ) );\n"
+		. "\t\t}\n"
 		. "\t\tforeach ( RAN_WP_Branch_Updater_WordPressState::\$actions['upgrader_process_complete'][100] ?? array() as \$cb ) {\n"
 		. "\t\t\t\$cb( \$this, array( 'type' => 'theme', 'action' => 'update', 'theme' => \$theme ) );\n"
 		. "\t\t}\n"
@@ -470,12 +505,15 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 	$ob_lock         = new WordPressUpdaterLock();
 	$ob_target       = new BranchTarget( $ob_type, 'demo', $ob_action, 'demo', 'update' === $ob_action ? ( 'plugin' === $ob_type ? 'demo/demo.php' : 'demo' ) : null );
 	$ob_zip          = $make_zip( 'plugin' === $ob_type ? $plugin_zip : $theme_zip() );
-	$ob_host         = new class( $ob_zip, $ob_target, $root, $ob_lock ) implements BranchHost {
+	$ob_host         = new class( $ob_zip, $ob_target, $root, $ob_lock, $ob_mode ) implements BranchHost {
+		public ?FailureReason $last_reason = null;
+		public ?string $last_detail        = null;
 		public function __construct(
 			private string $zip,
 			private BranchTarget $target,
 			private string $root,
-			private WordPressUpdaterLock $lock
+			private WordPressUpdaterLock $lock,
+			private string $mode
 		) {}
 		public function acquire_archive(): PreparedArchive {
 			$provider = new GitHubFixtureProvider( $this->zip, 'abc123' );
@@ -486,9 +524,11 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 			if ( 'install' === $this->target->operation && 'installed' !== $phase ) {
 				return null;
 			}
+			// In noop mode the package version on disk is unchanged across commits (1.2.3 == archive 1.2.3) so postcondition alone cannot detect a skipped update.
+			$version = 'noop' === $this->mode ? '1.2.3' : ( 'installed' === $phase ? '1.2.3' : '1.0.0' );
 			return array(
 				'identifier' => 'plugin' === $this->target->package_type ? 'demo/demo.php' : 'demo',
-				'version'    => 'installed' === $phase ? '1.2.3' : '1.0.0',
+				'version'    => $version,
 				'active'     => false,
 			);
 		}
@@ -505,7 +545,9 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 		}
 		public function mark_mutation_started(): void {}
 		public function finish( Outcome|string $outcome, ?FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
-			unset( $outcome, $reason, $detail, $cleanup_failed );
+			unset( $outcome, $cleanup_failed );
+			$this->last_reason = $reason;
+			$this->last_detail = $detail;
 		}
 	};
 	$notices         = 0;
@@ -547,6 +589,8 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 			$remaining_upgrader_filters,
 			$theme_cache_remaining,
 			$theme_cache_args_after,
+			null !== $ob_host->last_reason ? $ob_host->last_reason->value : '-',
+			$ob_host->last_detail ?? '-',
 		)
 	);
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist child OB-cleanup summary before non-removable buffer prevents stdout flush.
@@ -1707,12 +1751,17 @@ try {
 		'abrupt termination during best-effort delete_temp_backup after healthy update does not enable maintenance and still releases auto_updater.lock'
 	);
 
-	// Non-removable output buffer, install translation deferral, check_package/theme-cache hook cleanup (verifying zero remaining filters and exact priority-9 accepted_args), and defensive skin property declaration across plugin/theme install and update.
+	// Non-removable output buffer, install translation deferral, check_package/theme-cache hook cleanup, no-op up_to_date / unadmitted source refusal, foreign completion filtering, and defensive skin property declaration across plugin/theme install and update.
 	foreach ( array(
-		'plugin:update'  => 'deployed,1,0,1,0,0,0,-1',
-		'theme:update'   => 'deployed,1,0,1,0,0,0,-1',
-		'plugin:install' => 'deployed,1,0,1,0,0,0,-1',
-		'theme:install'  => 'deployed,1,0,1,0,0,1,2',
+		'plugin:update'                  => 'deployed,1,0,1,0,0,0,-1,-,-',
+		'plugin:update:noop'             => 'upgrader_failed,1,0,1,0,0,0,-1,core_wordpress_failed,up_to_date',
+		'plugin:update:foreign_complete' => 'deployed,1,0,1,0,0,0,-1,-,-',
+		'plugin:update:foreign_match'    => 'restoration_uncertain,1,0,1,0,0,0,-1,core_operation_mismatch,-',
+		'plugin:update:self_mismatch'    => 'restoration_uncertain,1,0,1,0,0,0,-1,core_operation_mismatch,-',
+		'theme:update'                   => 'deployed,1,0,1,0,0,0,-1,-,-',
+		'theme:update:noop'              => 'upgrader_failed,1,0,1,0,0,0,-1,core_wordpress_refused,-',
+		'plugin:install'                 => 'deployed,1,0,1,0,0,0,-1,-,-',
+		'theme:install'                  => 'deployed,1,0,1,0,0,1,2,-,-',
 	) as $ob_spec => $ob_expected ) {
 		$ob_report = $root . '/ob-probe-' . str_replace( ':', '-', $ob_spec ) . '.txt';
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fresh child PHP process isolates real run_core_operation() hooks, skin properties, and non-removable output buffer.
