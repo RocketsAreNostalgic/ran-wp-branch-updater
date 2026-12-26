@@ -259,7 +259,7 @@ class WordPressCorePackageExecutor {
 			$effective_result = ( ! ( $result instanceof WP_Error ) && false !== $result && $install_package_error instanceof WP_Error )
 				? $install_package_error
 				: $result;
-			return $this->map_result( $effective_result, $type, $action, $identifier, $completions );
+			return $this->map_result( $effective_result, $type, $action, $identifier, $completions, null === $this->core_operation && ! $source_admitted );
 		} catch ( Throwable $failure ) {
 			$restored_ok = true;
 			if ( 'pending' === $finalization_state ) {
@@ -918,11 +918,20 @@ class WordPressCorePackageExecutor {
 	 */
 	private function completion_collector( string $type, string $action, ?string $identifier, array &$completions, ?\WP_Upgrader &$captured_upgrader ): Closure {
 		return static function ( mixed $upgrader = null, mixed $extra = array() ) use ( $type, $action, $identifier, &$completions, &$captured_upgrader ): void {
+			$is_foreign_upgrader = $captured_upgrader instanceof \WP_Upgrader
+				&& $upgrader instanceof \WP_Upgrader
+				&& $upgrader !== $captured_upgrader;
 			if ( ! is_array( $extra ) ) {
-				$completions[] = array();
+				if ( ! $is_foreign_upgrader ) {
+					$completions[] = array();
+				}
 				return;
 			}
-			if ( $upgrader instanceof \WP_Upgrader && self::matches_completion( $extra, $type, $action, $identifier ) ) {
+			$matches = self::matches_completion( $extra, $type, $action, $identifier );
+			if ( $is_foreign_upgrader && ! $matches ) {
+				return;
+			}
+			if ( null === $captured_upgrader && $upgrader instanceof \WP_Upgrader && $matches ) {
 				$captured_upgrader = $upgrader;
 			}
 			$completions[] = $extra;
@@ -930,7 +939,7 @@ class WordPressCorePackageExecutor {
 	}
 
 	/** @param list<array<array-key,mixed>> $completions */
-	private function map_result( mixed $result, string $type, string $action, ?string $identifier, array $completions ): CorePackageExecutionResult {
+	private function map_result( mixed $result, string $type, string $action, ?string $identifier, array $completions, bool $source_unadmitted = false ): CorePackageExecutionResult {
 		$successful_installation = $this->is_canonical_installation_result( $result );
 		if ( array() !== $completions || true === $result || $successful_installation ) {
 			$match = 1 === count( $completions ) && self::matches_completion( $completions[0], $type, $action, $identifier );
@@ -939,7 +948,9 @@ class WordPressCorePackageExecutor {
 			}
 		}
 		if ( true === $result || $successful_installation ) {
-			return CorePackageExecutionResult::succeeded();
+			return $source_unadmitted
+				? CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_REFUSED )
+				: CorePackageExecutionResult::succeeded();
 		}
 		if ( false === $result ) {
 			return CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_REFUSED );
@@ -1017,7 +1028,10 @@ class WordPressCorePackageExecutor {
 			ob_start();
 			try {
 				$results = $upgrader->bulk_upgrade( array( $identifier ), array( 'clear_update_cache' => false ) );
-				return is_array( $results ) && array( $identifier ) === array_keys( $results ) ? $results[ $identifier ] : false;
+				if ( ! is_array( $results ) || array( $identifier ) !== array_keys( $results ) ) {
+					return false;
+				}
+				return true === $results[ $identifier ] ? new WP_Error( 'up_to_date', '' ) : $results[ $identifier ];
 			} finally {
 				WordPressUpgraderSupport::cleanup_upgrader_hooks( $upgrader );
 				WordPressUpgraderSupport::clean_output_buffers( $ob_level );
