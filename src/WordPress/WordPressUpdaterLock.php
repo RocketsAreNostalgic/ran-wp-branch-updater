@@ -30,21 +30,12 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	}
 
 	/**
-	 * Signal an active run() guard to retain auto_updater.lock after a failed temporary-backup restore.
+	 * Signal an active run() guard (normal return or shutdown) to retain auto_updater.lock after a failed temporary-backup restore.
 	 *
 	 * @internal
 	 */
 	public static function retain_lock(): void {
 		self::$retain_lock = true;
-	}
-
-	/**
-	 * Signal an active run() shutdown guard to retain auto_updater.lock after a failed crash recovery.
-	 *
-	 * @internal
-	 */
-	public static function retain_lock_on_shutdown(): void {
-		self::retain_lock();
 	}
 
 	/**
@@ -122,11 +113,7 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @throws BranchFailure When reading lock storage fails (LOCK_STORAGE, ambiguous).
 	 */
 	public function current_token(): ?string {
-		try {
-			return parent::current_token();
-		} catch ( WordPressUpdaterLockException $failure ) {
-			self::fail_storage( $failure->getMessage(), $failure->getPrevious() );
-		}
+		return self::guard_storage( fn (): ?string => parent::current_token() );
 	}
 
 	/**
@@ -135,11 +122,7 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @throws BranchFailure When reading lock storage fails (LOCK_STORAGE, ambiguous).
 	 */
 	public function verify( string $token ): bool {
-		try {
-			return parent::verify( $token );
-		} catch ( WordPressUpdaterLockException $failure ) {
-			self::fail_storage( $failure->getMessage(), $failure->getPrevious() );
-		}
+		return self::guard_storage( fn (): bool => parent::verify( $token ) );
 	}
 
 	/**
@@ -174,11 +157,7 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @throws BranchFailure When database access fails (LOCK_STORAGE, ambiguous).
 	 */
 	public function release( string $token ): bool {
-		try {
-			return parent::release( $token );
-		} catch ( WordPressUpdaterLockException $failure ) {
-			self::fail_storage( $failure->getMessage(), $failure->getPrevious() );
-		}
+		return self::guard_storage( fn (): bool => parent::release( $token ) );
 	}
 
 	/**
@@ -187,11 +166,7 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 	 * @throws BranchFailure When reading lock storage fails (LOCK_STORAGE, ambiguous).
 	 */
 	protected function read_lock_value(): ?string {
-		try {
-			return parent::read_lock_value();
-		} catch ( WordPressUpdaterLockException $failure ) {
-			self::fail_storage( $failure->getMessage(), $failure->getPrevious() );
-		}
+		return self::guard_storage( fn (): ?string => parent::read_lock_value() );
 	}
 
 	/** Core retains its established diagnostic without retaining the algorithm. */
@@ -214,6 +189,20 @@ class WordPressUpdaterLock extends SharedUpdaterLock {
 		$retain            = self::$retain_lock;
 		self::$retain_lock = false;
 		return $retain;
+	}
+
+	/**
+	 * @template T
+	 * @param callable(): T $operation
+	 * @return T
+	 * @throws BranchFailure When lock storage fails (LOCK_STORAGE, ambiguous).
+	 */
+	private static function guard_storage( callable $operation ): mixed {
+		try {
+			return $operation();
+		} catch ( WordPressUpdaterLockException $failure ) {
+			self::fail_storage( $failure->getMessage(), $failure->getPrevious() );
+		}
 	}
 
 	private static function fail_storage( string $message = 'WordPress updater database is unavailable.', ?Throwable $previous = null ): never {

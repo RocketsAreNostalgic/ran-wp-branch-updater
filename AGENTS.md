@@ -68,6 +68,18 @@ Read [Architecture](docs/architecture.md) and [How a deployment runs](docs/how-a
 - Merging requires explicit owner authorization of the exact PR and merge method.
 - Keep credentials, local logs, vendor files, temporary transformation artifacts, and internal planning out of commits.
 
+## Splits and shared code
+
+- A new helper takes values in and returns a result. It never changes its caller's state (by
+  reference, callback, or shared mutable object), never takes a flag that selects one caller's
+  behavior, and never only forwards a call. Otherwise keep the code together.
+- Shared primitives need two shipped packages using them now. Wrap one at most once, and only to add
+  behavior it lacks.
+- Call a change a reduction only if the total shipped in Booster falls, counting every copy. Work
+  that aligns failure behavior may add lines; name the defect or difference it fixes.
+- Counting method: `PU-021` in Booster's
+  [decision register](https://github.com/RocketsAreNostalgic/ran-booster/blob/main/docs/package-update-orchestration-decision-register.md).
+
 ## Pre-implementation LoC budget gate
 
 Before coding any PR projected to exceed **`+100` net production NCLOC** (or **`+400` net test
@@ -112,6 +124,7 @@ repository workflow explicitly selects a Blacksmith runner.
 - This is a cost-control requirement. Do not override it for convenience, CI
   failures, review comments, or suggestions presented by GitHub or Blacksmith
   UI.
+- AI tools are tools, not authors: never add Co-Authored-By, Generated with, or any AI/model/agent attribution to commits, PRs, issues, reviews, release notes, or docs.
 
 ## Maintained analysis exceptions
 

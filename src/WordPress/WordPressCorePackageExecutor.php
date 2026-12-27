@@ -110,11 +110,7 @@ class WordPressCorePackageExecutor {
 	public static function is_direct_filesystem_available( bool $require_wordpress = false ): bool {
 		$available  = WordPressDirectFilesystem::is_available( $require_wordpress, false );
 		$filesystem = $GLOBALS['wp_filesystem'] ?? null;
-		return $available && ( null === $filesystem || self::is_direct_filesystem_instance( $filesystem ) );
-	}
-
-	private static function is_direct_filesystem_instance( mixed $filesystem ): bool {
-		return WordPressDirectFilesystem::is_direct_instance( $filesystem );
+		return $available && ( null === $filesystem || WordPressDirectFilesystem::is_direct_instance( $filesystem ) );
 	}
 
 	/**
@@ -545,7 +541,7 @@ class WordPressCorePackageExecutor {
 				return self::invalid_package_source( 'source_invalid' );
 			}
 			global $wp_filesystem;
-			if ( ! self::is_direct_filesystem_instance( $wp_filesystem ) ) {
+			if ( ! WordPressDirectFilesystem::is_direct_instance( $wp_filesystem ) ) {
 				return self::invalid_package_source( 'filesystem_unsupported' );
 			}
 			$source_root = realpath( $source );
@@ -764,7 +760,7 @@ class WordPressCorePackageExecutor {
 			}
 			$shutdown_armed = false;
 			if ( 'running' === $finalization_state ) {
-				WordPressUpdaterLock::retain_lock_on_shutdown();
+				WordPressUpdaterLock::retain_lock();
 				self::enable_maintenance_after_failed_restore( $captured_upgrader );
 				return;
 			}
@@ -774,7 +770,7 @@ class WordPressCorePackageExecutor {
 			$finalization_state = 'done';
 			$restored_ok        = $this->finalize_temp_backup( $captured_upgrader, $action, $source_admitted, $install_package_error, true, $live_target_dir, $target_existed_before, $finalization_state );
 			if ( ! $restored_ok ) {
-				WordPressUpdaterLock::retain_lock_on_shutdown();
+				WordPressUpdaterLock::retain_lock();
 			}
 		};
 	}
