@@ -1,5 +1,12 @@
 <?php
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Standalone process-local variables never enter WordPress runtime; declarations remain checked.
+/**
+ * Standalone failure-detail screening, corpus redaction, allow-list, and doc-parity proofs.
+ *
+ * Verifies FailureText::strict() raw-before-truncation screening, closed UPGRADER_ERROR_CODES
+ * and ArchiveSafety detail allow-lists, source call-site origins, and docs/failure-reasons.md parity.
+ */
+
 declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
@@ -8,29 +15,23 @@ use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\Runtime\Outcome;
+use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
 use RAN\WPBranchUpdater\V1\WordPress\CorePackageExecutionResult;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 
-$assert = static function ( bool $actual, string $message ): void {
-	if ( ! $actual ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML; preserve the actual failing fixture detail.
-		throw new RuntimeException( 'FAIL: ' . $message );
-	}
-};
-
 foreach ( FailureReason::cases() as $vocabulary ) {
-	$assert( 1 === preg_match( '/\A[a-z][a-z0-9_]{0,47}\z/D', $vocabulary->value ), 'reason id is well formed: ' . $vocabulary->value );
+	TestWorkspace::assert_that( 1 === preg_match( '/\A[a-z][a-z0-9_]{0,47}\z/D', $vocabulary->value ), 'reason id is well formed: ' . $vocabulary->value );
 }
-$assert( count( FailureReason::cases() ) === count( array_unique( array_map( static fn( FailureReason $vocabulary ): string => $vocabulary->value, FailureReason::cases() ) ) ), 'reason ids are unique' );
-$assert( null === FailureReason::tryFrom( 'journal_uncertain' ), 'dead journal_uncertain reason is removed' );
-$assert( 16 === count( Outcome::cases() ), 'Outcome enum defines all 16 runner-owned outcomes' );
+TestWorkspace::assert_that( count( FailureReason::cases() ) === count( array_unique( array_map( static fn( FailureReason $vocabulary ): string => $vocabulary->value, FailureReason::cases() ) ) ), 'reason ids are unique' );
+TestWorkspace::assert_that( null === FailureReason::tryFrom( 'journal_uncertain' ), 'dead journal_uncertain reason is removed' );
+TestWorkspace::assert_that( 16 === count( Outcome::cases() ), 'Outcome enum defines all 16 runner-owned outcomes' );
 foreach ( Outcome::cases() as $outcome_case ) {
-	$assert( 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $outcome_case->value ), 'outcome id is well formed: ' . $outcome_case->value );
+	TestWorkspace::assert_that( 1 === preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $outcome_case->value ), 'outcome id is well formed: ' . $outcome_case->value );
 }
 
 // Safe detail is kept verbatim.
 foreach ( array( 'Requires at least', 'Requires PHP', 'Version', 'Plugin Name', 'Template', 'incompatible_archive', 'plugin_update_fatal_error_rollback_successful', 'http_404', 'wordpress 6.4.1', '8.4', '6.8.1', '8.4.0-RC1' ) as $safe ) {
-	$assert( BranchFailure::screen_detail( $safe ) === $safe, 'safe detail is kept: ' . $safe );
+	TestWorkspace::assert_that( BranchFailure::screen_detail( $safe ) === $safe, 'safe detail is kept: ' . $safe );
 }
 
 // Unsafe detail is dropped whole, never redacted or partly kept.
@@ -81,39 +82,39 @@ $unsafe = array(
 	'oversized'                  => str_repeat( 'x', 5000 ),
 );
 foreach ( $unsafe as $label => $input ) {
-	$assert( null === BranchFailure::screen_detail( $input ), 'unsafe detail is dropped: ' . $label );
+	TestWorkspace::assert_that( null === BranchFailure::screen_detail( $input ), 'unsafe detail is dropped: ' . $label );
 }
 
 // The complete input is screened before it is bounded.
 $padding = str_repeat( 'a ', 30 );
-$assert( null === BranchFailure::screen_detail( $padding . $digest ), 'a digest after the bound drops the detail' );
-$assert( null === BranchFailure::screen_detail( substr( $padding, 0, 50 ) . $digest ), 'a digest straddling the bound drops the detail' );
-$assert( null === BranchFailure::screen_detail( substr( $padding, 0, 52 ) . '/etc/passwd' ), 'a path after the bound drops the detail' );
-$assert( null === BranchFailure::screen_detail( substr( $padding, 0, 50 ) . 'token=abc' ), 'a credential word after the bound drops the detail' );
+TestWorkspace::assert_that( null === BranchFailure::screen_detail( $padding . $digest ), 'a digest after the bound drops the detail' );
+TestWorkspace::assert_that( null === BranchFailure::screen_detail( substr( $padding, 0, 50 ) . $digest ), 'a digest straddling the bound drops the detail' );
+TestWorkspace::assert_that( null === BranchFailure::screen_detail( substr( $padding, 0, 52 ) . '/etc/passwd' ), 'a path after the bound drops the detail' );
+TestWorkspace::assert_that( null === BranchFailure::screen_detail( substr( $padding, 0, 50 ) . 'token=abc' ), 'a credential word after the bound drops the detail' );
 $bounded = BranchFailure::screen_detail( str_repeat( 'archive failed ', 10 ) );
-$assert( null !== $bounded && strlen( $bounded ) <= BranchFailure::MAXIMUM_DETAIL_LENGTH, 'a safe long detail is bounded to 64 characters' );
+TestWorkspace::assert_that( null !== $bounded && strlen( $bounded ) <= BranchFailure::MAXIMUM_DETAIL_LENGTH, 'a safe long detail is bounded to 64 characters' );
 
-$assert( 'tokenizer_failed' === BranchFailure::screen_detail( 'tokenizer_failed' ), 'a harmless word that merely contains a credential word is kept' );
-$assert( 'session_expired' === BranchFailure::screen_detail( 'session_expired' ), 'a harmless session word is kept' );
-$assert( 'monkey' === BranchFailure::screen_detail( 'monkey' ), 'a word that only contains key survives' );
-$assert( 'key rejected' === BranchFailure::screen_detail( 'key rejected' ), 'a bare key word is not a shape the shared screener drops' );
-$assert( 'abc1234' === BranchFailure::screen_detail( 'abc1234' ), 'a short hex-looking word is below the shared hex shape' );
-$assert( 'plugins..demo' === BranchFailure::screen_detail( 'plugins..demo' ), 'a dot run without a path separator is not a shape the shared screener drops' );
-$assert( 'word word' === BranchFailure::screen_detail( 'word word' ), 'short repeated words are kept' );
-$assert( null === BranchFailure::screen_detail( str_repeat( 'word ', 20 ) ), 'six or more four-character words in a row look like an application password and are dropped' );
-$assert( null === BranchFailure::screen_detail( str_repeat( 'a ', 40 ) . '!' ), 'a disallowed character past the bound drops the detail' );
-$assert( null === BranchFailure::screen_detail( 'plugin (beta)' ), 'a character outside the allow-list that the shared screener accepts is dropped' );
-$assert( 'archive failed' === BranchFailure::screen_detail( '  archive failed  ' ), 'surrounding spaces are trimmed' );
+TestWorkspace::assert_that( 'tokenizer_failed' === BranchFailure::screen_detail( 'tokenizer_failed' ), 'a harmless word that merely contains a credential word is kept' );
+TestWorkspace::assert_that( 'session_expired' === BranchFailure::screen_detail( 'session_expired' ), 'a harmless session word is kept' );
+TestWorkspace::assert_that( 'monkey' === BranchFailure::screen_detail( 'monkey' ), 'a word that only contains key survives' );
+TestWorkspace::assert_that( 'key rejected' === BranchFailure::screen_detail( 'key rejected' ), 'a bare key word is not a shape the shared screener drops' );
+TestWorkspace::assert_that( 'abc1234' === BranchFailure::screen_detail( 'abc1234' ), 'a short hex-looking word is below the shared hex shape' );
+TestWorkspace::assert_that( 'plugins..demo' === BranchFailure::screen_detail( 'plugins..demo' ), 'a dot run without a path separator is not a shape the shared screener drops' );
+TestWorkspace::assert_that( 'word word' === BranchFailure::screen_detail( 'word word' ), 'short repeated words are kept' );
+TestWorkspace::assert_that( null === BranchFailure::screen_detail( str_repeat( 'word ', 20 ) ), 'six or more four-character words in a row look like an application password and are dropped' );
+TestWorkspace::assert_that( null === BranchFailure::screen_detail( str_repeat( 'a ', 40 ) . '!' ), 'a disallowed character past the bound drops the detail' );
+TestWorkspace::assert_that( null === BranchFailure::screen_detail( 'plugin (beta)' ), 'a character outside the allow-list that the shared screener accepts is dropped' );
+TestWorkspace::assert_that( 'archive failed' === BranchFailure::screen_detail( '  archive failed  ' ), 'surrounding spaces are trimmed' );
 
 foreach ( range( 100, 599 ) as $http_status ) {
 	$http_detail = 'http_' . $http_status;
-	$assert( BranchFailure::screen_detail( $http_detail ) === $http_detail, 'http status detail survives: ' . $http_detail );
+	TestWorkspace::assert_that( BranchFailure::screen_detail( $http_detail ) === $http_detail, 'http status detail survives: ' . $http_detail );
 }
 
 $upgrader_codes  = ( new ReflectionClassConstant( WordPressCorePackageExecutor::class, 'UPGRADER_ERROR_CODES' ) )->getValue();
 $custody_details = ( new ReflectionClassConstant( WordPressCorePackageExecutor::class, 'CUSTODY_DETAILS' ) )->getValue();
-$assert( is_array( $upgrader_codes ) && count( $upgrader_codes ) >= 43, 'expanded upgrader error code allow-list is present' );
-$assert( is_array( $custody_details ) && 3 === count( $custody_details ), 'closed custody detail map is present' );
+TestWorkspace::assert_that( is_array( $upgrader_codes ) && count( $upgrader_codes ) >= 43, 'expanded upgrader error code allow-list is present' );
+TestWorkspace::assert_that( is_array( $custody_details ) && 3 === count( $custody_details ), 'closed custody detail map is present' );
 foreach ( array_merge(
 	$upgrader_codes,
 	array_values( $custody_details ),
@@ -122,78 +123,70 @@ foreach ( array_merge(
 	ArchiveSafety::ENTRY_SIZE_FAILURES,
 	array( 'archive_expanded_limit' )
 ) as $closed_detail ) {
-	$assert( is_string( $closed_detail ) && BranchFailure::screen_detail( $closed_detail ) === $closed_detail, 'closed allow-listed detail survives: ' . (string) $closed_detail );
+	TestWorkspace::assert_that( is_string( $closed_detail ) && BranchFailure::screen_detail( $closed_detail ) === $closed_detail, 'closed allow-listed detail survives: ' . (string) $closed_detail );
 }
 
 // Shared failure-text corpus from pinned rocketsarenostalgic/updater-support.
 $corpus_path = dirname( __DIR__ ) . '/vendor/rocketsarenostalgic/updater-support/tests/fixtures/failure-text-corpus.php';
-$assert( is_file( $corpus_path ), 'the shared failure-text corpus is installed with the pinned package' );
+TestWorkspace::assert_that( is_file( $corpus_path ), 'the shared failure-text corpus is installed with the pinned package' );
 $corpus = require $corpus_path;
-$assert( count( $corpus['hostile'] ) >= 200 && count( $corpus['strict_only'] ) >= 40 && count( $corpus['benign'] ) >= 40, 'the shared corpus has its expected size' );
+TestWorkspace::assert_that( count( $corpus['hostile'] ) >= 200 && count( $corpus['strict_only'] ) >= 40 && count( $corpus['benign'] ) >= 40, 'the shared corpus has its expected size' );
 $through_failure = static fn( string $text ): ?string => ( new BranchFailure( 'corpus', FailureReason::REF_MISMATCH, null, $text ) )->detail;
 $through_core    = static fn( string $text ): ?string => CorePackageExecutionResult::failed( FailureReason::CORE_WORDPRESS_FAILED, $text )->get_detail();
 foreach ( array( 'hostile', 'strict_only' ) as $group ) {
 	foreach ( $corpus[ $group ] as $label => $text ) {
-		$assert( null === BranchFailure::screen_detail( $text ), $group . ' corpus entry is dropped: ' . $label );
-		$assert( null === $through_failure( $text ) && null === $through_core( $text ), $group . ' corpus entry is dropped through BranchFailure and CorePackageExecutionResult: ' . $label );
+		TestWorkspace::assert_that( null === BranchFailure::screen_detail( $text ), $group . ' corpus entry is dropped: ' . $label );
+		TestWorkspace::assert_that( null === $through_failure( $text ) && null === $through_core( $text ), $group . ' corpus entry is dropped through BranchFailure and CorePackageExecutionResult: ' . $label );
 	}
 }
 $survivors = 0;
 foreach ( $corpus['benign'] as $label => $text ) {
 	$inside = 1 === preg_match( '/\A[A-Za-z0-9 ._-]+\z/D', $text );
 	$expect = $inside ? rtrim( substr( $text, 0, BranchFailure::MAXIMUM_DETAIL_LENGTH ) ) : null;
-	$assert( BranchFailure::screen_detail( $text ) === $expect, 'benign corpus entry is kept or dropped by the allow-list: ' . $label );
-	$assert( $through_failure( $text ) === $expect && $through_core( $text ) === $expect, 'benign corpus entry through BranchFailure and CorePackageExecutionResult: ' . $label );
+	TestWorkspace::assert_that( BranchFailure::screen_detail( $text ) === $expect, 'benign corpus entry is kept or dropped by the allow-list: ' . $label );
+	TestWorkspace::assert_that( $through_failure( $text ) === $expect && $through_core( $text ) === $expect, 'benign corpus entry through BranchFailure and CorePackageExecutionResult: ' . $label );
 	$survivors += $inside ? 1 : 0;
 }
-$assert( $survivors >= 30, 'the allow-list keeps the benign corpus entries it can represent (' . $survivors . ')' );
+TestWorkspace::assert_that( $survivors >= 30, 'the allow-list keeps the benign corpus entries it can represent (' . $survivors . ')' );
 
 // BranchFailure outcome validation, host_outcome pass-through, ambiguous preservation, and chain lookup.
 $runner_outcome = BranchFailure::host_outcome( 'archive_integrity_failed', FailureReason::ZIP_INVALID, 'Requires PHP' );
-$assert( Outcome::ARCHIVE_INTEGRITY_FAILED === $runner_outcome->outcome && FailureReason::ZIP_INVALID === $runner_outcome->reason && 'Requires PHP' === $runner_outcome->detail, 'runner-owned code normalizes to Outcome enum' );
+TestWorkspace::assert_that( Outcome::ARCHIVE_INTEGRITY_FAILED === $runner_outcome->outcome && FailureReason::ZIP_INVALID === $runner_outcome->reason && 'Requires PHP' === $runner_outcome->detail, 'runner-owned code normalizes to Outcome enum' );
 $host_only = BranchFailure::host_outcome( 'already_managed', null, '/home/demo/.ssh/id_rsa' );
-$assert( 'already_managed' === $host_only->outcome && null === $host_only->reason && null === $host_only->detail, 'host outcome stays string while unsafe detail is dropped' );
+TestWorkspace::assert_that( 'already_managed' === $host_only->outcome && null === $host_only->reason && null === $host_only->detail, 'host outcome stays string while unsafe detail is dropped' );
 foreach ( array( 'Already_Managed', 'bad-outcome', '123bad', '', str_repeat( 'a', 65 ), 'a/b' ) as $bad_outcome ) {
-	try {
-		BranchFailure::host_outcome( $bad_outcome );
-		$assert( false, 'invalid host outcome must be rejected: ' . $bad_outcome );
-	} catch ( InvalidArgumentException $expected ) {
-		$assert( 'The branch failure outcome is invalid.' === $expected->getMessage(), 'invalid host outcome throws fixed InvalidArgumentException' );
-	}
+	$expected = TestWorkspace::assert_throws( static fn () => BranchFailure::host_outcome( $bad_outcome ), InvalidArgumentException::class, 'invalid host outcome must be rejected: ' . $bad_outcome );
+	TestWorkspace::assert_that( 'The branch failure outcome is invalid.' === $expected->getMessage(), 'invalid host outcome throws fixed InvalidArgumentException' );
 }
-try {
-	CorePackageExecutionResult::failed( FailureReason::ZIP_INVALID );
-	$assert( false, 'non-core FailureReason must be rejected by CorePackageExecutionResult::failed()' );
-} catch ( InvalidArgumentException $expected ) {
-	$assert( 'Core execution failure must use a core FailureReason.' === $expected->getMessage(), 'CorePackageExecutionResult rejects non-core FailureReason' );
-}
+$non_core = TestWorkspace::assert_throws( static fn () => CorePackageExecutionResult::failed( FailureReason::ZIP_INVALID ), InvalidArgumentException::class, 'non-core FailureReason must be rejected by CorePackageExecutionResult::failed()' );
+TestWorkspace::assert_that( 'Core execution failure must use a core FailureReason.' === $non_core->getMessage(), 'CorePackageExecutionResult rejects non-core FailureReason' );
 
 $inner = new BranchFailure( 'inner', FailureReason::ZIP_INVALID );
 $outer = new RuntimeException( 'outer', 0, new RuntimeException( 'middle', 0, $inner ) );
-$assert( BranchFailure::find( $outer ) === $inner, 'find returns the nearest BranchFailure in the chain' );
-$assert( null === BranchFailure::find( new RuntimeException( 'plain' ) ), 'find returns null without a BranchFailure' );
+TestWorkspace::assert_that( BranchFailure::find( $outer ) === $inner, 'find returns the nearest BranchFailure in the chain' );
+TestWorkspace::assert_that( null === BranchFailure::find( new RuntimeException( 'plain' ) ), 'find returns null without a BranchFailure' );
 $cleanup_wrapper = new BranchFailure( 'cleanup', FailureReason::CLEANUP_ALSO_FAILED, null, null, false, true, $inner );
-$assert( BranchFailure::find( $cleanup_wrapper ) === $inner, 'non-ambiguous find walks past CLEANUP_ALSO_FAILED to primary cause' );
+TestWorkspace::assert_that( BranchFailure::find( $cleanup_wrapper ) === $inner, 'non-ambiguous find walks past CLEANUP_ALSO_FAILED to primary cause' );
 $reasonless_host = BranchFailure::host_outcome( 'provider_rate_limited' );
-$assert( BranchFailure::find( $reasonless_host ) === $reasonless_host, 'find treats reason-less host_outcome as primary failure' );
+TestWorkspace::assert_that( BranchFailure::find( $reasonless_host ) === $reasonless_host, 'find treats reason-less host_outcome as primary failure' );
 $cleanup_wrapping_host = new BranchFailure( 'cleanup', FailureReason::CLEANUP_ALSO_FAILED, null, null, false, true, $reasonless_host );
-$assert( BranchFailure::find( $cleanup_wrapping_host ) === $reasonless_host, 'non-ambiguous find walks past CLEANUP_ALSO_FAILED to reason-less host_outcome' );
+TestWorkspace::assert_that( BranchFailure::find( $cleanup_wrapping_host ) === $reasonless_host, 'non-ambiguous find walks past CLEANUP_ALSO_FAILED to reason-less host_outcome' );
 $outer_host = BranchFailure::host_outcome( 'outer_code', null, null, BranchFailure::host_outcome( 'inner_code' ) );
-$assert( BranchFailure::find( $outer_host ) === $outer_host, 'outer non-ambiguous host_outcome takes precedence over inner host_outcome' );
+TestWorkspace::assert_that( BranchFailure::find( $outer_host ) === $outer_host, 'outer non-ambiguous host_outcome takes precedence over inner host_outcome' );
 $ambiguous = BranchFailure::ambiguous( FailureReason::LOCK_RELEASE, 'release failed', $inner );
-$assert( BranchFailure::find( $ambiguous ) === $ambiguous && FailureReason::LOCK_RELEASE === $ambiguous->reason, 'ambiguous failure preserves its own reason over previous' );
+TestWorkspace::assert_that( BranchFailure::find( $ambiguous ) === $ambiguous && FailureReason::LOCK_RELEASE === $ambiguous->reason, 'ambiguous failure preserves its own reason over previous' );
 $outer_ambiguous = BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN, 'outer ambiguous', $ambiguous );
-$assert( BranchFailure::find( $outer_ambiguous ) === $outer_ambiguous, 'outer ambiguous failure takes precedence over inner ambiguous failure' );
+TestWorkspace::assert_that( BranchFailure::find( $outer_ambiguous ) === $outer_ambiguous, 'outer ambiguous failure takes precedence over inner ambiguous failure' );
 $host_wrapping_ambig = BranchFailure::host_outcome( 'provider_failed', FailureReason::ZIP_INVALID, null, $ambiguous );
-$assert( BranchFailure::find( $host_wrapping_ambig ) === $ambiguous, 'ambiguous failure takes precedence over non-ambiguous outer host_outcome wrapper' );
+TestWorkspace::assert_that( BranchFailure::find( $host_wrapping_ambig ) === $ambiguous, 'ambiguous failure takes precedence over non-ambiguous outer host_outcome wrapper' );
 $reasonless_host_wrapping_ambig = BranchFailure::host_outcome( 'outer_code', null, null, $ambiguous );
-$assert( BranchFailure::find( $reasonless_host_wrapping_ambig ) === $ambiguous, 'ambiguous failure takes precedence over reason-less outer host_outcome wrapper' );
+TestWorkspace::assert_that( BranchFailure::find( $reasonless_host_wrapping_ambig ) === $ambiguous, 'ambiguous failure takes precedence over reason-less outer host_outcome wrapper' );
 $cleanup_wrapping_ambig = new BranchFailure( 'cleanup', FailureReason::CLEANUP_ALSO_FAILED, null, null, false, true, $ambiguous );
-$assert( BranchFailure::find( $cleanup_wrapping_ambig ) === $ambiguous, 'ambiguous failure takes precedence over outer CLEANUP_ALSO_FAILED wrapper' );
+TestWorkspace::assert_that( BranchFailure::find( $cleanup_wrapping_ambig ) === $ambiguous, 'ambiguous failure takes precedence over outer CLEANUP_ALSO_FAILED wrapper' );
 $runtime_wrapping_ambig = new RuntimeException( 'outer runtime', 0, $ambiguous );
-$assert( BranchFailure::find( $runtime_wrapping_ambig ) === $ambiguous, 'ambiguous failure is found through plain RuntimeException wrapper' );
+TestWorkspace::assert_that( BranchFailure::find( $runtime_wrapping_ambig ) === $ambiguous, 'ambiguous failure is found through plain RuntimeException wrapper' );
 $with_cleanup = $ambiguous->with_cleanup_failed();
-$assert( $with_cleanup->ambiguous && $with_cleanup->cleanup_failed && FailureReason::LOCK_RELEASE === $with_cleanup->reason, 'with_cleanup_failed preserves ambiguity and reason' );
+TestWorkspace::assert_that( $with_cleanup->ambiguous && $with_cleanup->cleanup_failed && FailureReason::LOCK_RELEASE === $with_cleanup->reason, 'with_cleanup_failed preserves ambiguity and reason' );
 
 // Call-site guard: every detail origin in src/ is a closed literal or an explicitly allow-listed expression.
 $allowed_origins = array(
@@ -295,35 +288,35 @@ foreach ( $src_files as $source_path => $source ) {
 			++$checked;
 			if ( 1 === preg_match( '/\A\'([^\'\\\\]*)\'\z/', $origin, $literal ) ) {
 				if ( 'self::invalid_package_source' === $call ) {
-					$assert( in_array( $literal[1], ( new ReflectionClassConstant( WordPressCorePackageExecutor::class, 'SOURCE_FAILURES' ) )->getValue(), true ), 'invalid_package_source takes only a SOURCE_FAILURES cause: ' . $literal[1] );
+					TestWorkspace::assert_that( in_array( $literal[1], ( new ReflectionClassConstant( WordPressCorePackageExecutor::class, 'SOURCE_FAILURES' ) )->getValue(), true ), 'invalid_package_source takes only a SOURCE_FAILURES cause: ' . $literal[1] );
 				}
-				$assert( BranchFailure::screen_detail( $literal[1] ) === $literal[1], $file->getFilename() . ': literal detail survives the screen: ' . $literal[1] );
+				TestWorkspace::assert_that( BranchFailure::screen_detail( $literal[1] ) === $literal[1], $file->getFilename() . ': literal detail survives the screen: ' . $literal[1] );
 				continue;
 			}
 			if ( in_array( $origin, array( '$headers[\'Requires PHP\']', '$headers[\'Requires at least\']' ), true ) ) {
 				$expected_reason = '$headers[\'Requires PHP\']' === $origin ? 'FailureReason::REQUIRES_NEWER_PHP' : 'FailureReason::REQUIRES_NEWER_WP';
-				$assert( 'ArchiveValidator.php' === $file->getFilename() && $expected_reason === $arguments[0], $file->getFilename() . ': header version detail is only allowed on incompatibility rejections: ' . $origin );
+				TestWorkspace::assert_that( 'ArchiveValidator.php' === $file->getFilename() && $expected_reason === $arguments[0], $file->getFilename() . ': header version detail is only allowed on incompatibility rejections: ' . $origin );
 				continue;
 			}
-			$assert( in_array( $origin, $allowed_origins, true ), $file->getFilename() . ': detail origin is not allow-listed: ' . $origin );
+			TestWorkspace::assert_that( in_array( $origin, $allowed_origins, true ), $file->getFilename() . ': detail origin is not allow-listed: ' . $origin );
 			preg_match_all( '/\'([^\']*)\'/', $origin, $literals );
 			foreach ( $literals[1] as $literal_text ) {
-				$assert( BranchFailure::screen_detail( $literal_text ) === $literal_text, 'allow-listed literal survives the screen: ' . $literal_text );
+				TestWorkspace::assert_that( BranchFailure::screen_detail( $literal_text ) === $literal_text, 'allow-listed literal survives the screen: ' . $literal_text );
 			}
 		}
 	}
 }
-$assert( $checked >= 30, 'the call-site guard found the detail call sites (' . $checked . ')' );
+TestWorkspace::assert_that( $checked >= 30, 'the call-site guard found the detail call sites (' . $checked . ')' );
 
 // The documentation names every reason, and is linked from the README and agent guidance.
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local documentation to keep the vocabulary and its documentation in step.
 $inventory = (string) file_get_contents( dirname( __DIR__ ) . '/docs/failure-reasons.md' );
 foreach ( FailureReason::cases() as $vocabulary ) {
-	$assert( str_contains( $inventory, '`' . $vocabulary->value . '`' ), 'the failure reasons page documents ' . $vocabulary->value );
+	TestWorkspace::assert_that( str_contains( $inventory, '`' . $vocabulary->value . '`' ), 'the failure reasons page documents ' . $vocabulary->value );
 }
 foreach ( array( 'README.md', 'AGENTS.md' ) as $document ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local documentation to keep the links in step.
-	$assert( str_contains( (string) file_get_contents( dirname( __DIR__ ) . '/' . $document ), 'docs/failure-reasons.md' ), $document . ' links the failure reasons page' );
+	TestWorkspace::assert_that( str_contains( (string) file_get_contents( dirname( __DIR__ ) . '/' . $document ), 'docs/failure-reasons.md' ), $document . ' links the failure reasons page' );
 }
 
 echo "PASS failure detail screening and reason vocabulary\n";
