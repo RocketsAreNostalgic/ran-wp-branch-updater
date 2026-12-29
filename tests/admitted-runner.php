@@ -22,6 +22,7 @@ use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\Tests\Support\ConfigurableBranchHost;
 use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 
 final class RAN_WP_Branch_Updater_RunnerHooks {
 	/** @var array<string,callable> */
@@ -260,17 +261,27 @@ foreach ( array(
 	);
 }
 
-$tamper_staged = static function ( ?PreparedArchive $archive ): void {
-	if ( null !== $archive ) {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper staged archive so cleanup fails before finish() or alongside ambiguous lock failure.
-		file_put_contents( $archive->get_path(), 'tampered' );
-	}
+$make_tamper_lock = static function ( ?Throwable $failure = null ) use ( $custody ): WordPressUpdaterLock {
+	return new class( $custody, $failure ) extends WordPressUpdaterLock {
+		public function __construct( private string $custody, private ?Throwable $failure ) {}
+		public function run( callable $operation ): mixed {
+			// phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Empty glob fallback before tampering staged archive.
+			foreach ( glob( $this->custody . '/*' ) ?: array() as $staged ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper staged archive so cleanup fails before finish() or alongside ambiguous lock failure.
+				file_put_contents( $staged, 'tampered' );
+			}
+			if ( null !== $this->failure ) {
+				throw $this->failure;
+			}
+			return $operation();
+		}
+	};
 };
 
 // Wrapped ambiguous failure thrown by finish() preserves cleanup_failed=true when staged cleanup failed.
 $finish_ambig_host = new ConfigurableBranchHost(
 	$acquire_zip( $plugin_zip, $plugin_target ),
-	before_lock: $tamper_staged,
+	lock: $make_tamper_lock(),
 	finish_failure: new RuntimeException( 'db wrapper', 0, BranchFailure::ambiguous( FailureReason::DURABILITY_UNCERTAIN, 'finish lost' ) ),
 );
 $caught_finish     = TestWorkspace::assert_throws(
@@ -290,8 +301,7 @@ $workspace->make_dir( 'custody' );
 // 5. Ambiguous failure escapes AND preserves cleanup_failed=true via with_cleanup_failed() when staged file was tampered/cannot clean.
 $tamper_ambig_host = new ConfigurableBranchHost(
 	$acquire_zip( $plugin_zip, $plugin_target ),
-	before_lock: $tamper_staged,
-	lock_failure: BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'db down' ),
+	lock: $make_tamper_lock( BranchFailure::ambiguous( FailureReason::LOCK_STORAGE, 'db down' ) ),
 );
 $escaped_ambig     = TestWorkspace::assert_throws(
 	static fn () => $runner->run( $plugin_target, $tamper_ambig_host ),

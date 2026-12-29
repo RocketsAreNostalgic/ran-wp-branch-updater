@@ -21,6 +21,7 @@ use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\Tests\Support\RecordingUpdaterLock;
 use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 
 final class RAN_WP_Branch_Updater_PluginEntrypointState {
 	/** @var array<string,callable> */
@@ -285,12 +286,12 @@ foreach ( array(
 }
 RAN_WP_Branch_Updater_PluginEntrypointState::reset( $root . '/tmp' );
 RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
-$vanish_lock = new RecordingUpdaterLock(
-	null,
-	static function (): void {
+$vanish_lock = new class() extends WordPressUpdaterLock {
+	public function run( callable $operation ): mixed {
 		RAN_WP_Branch_Updater_PluginEntrypointState::$disk_plugins = array();
+		return $operation();
 	}
-);
+};
 $res         = $runner->deploy_plugin( 'demo/demo.php', 'ref-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $vanish_lock ) );
 TestWorkspace::assert_that( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_PluginEntrypointState::$executes, 'update refused when plugin disappears before locked phase' );
 

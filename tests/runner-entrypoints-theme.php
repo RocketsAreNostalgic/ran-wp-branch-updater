@@ -24,6 +24,7 @@ use RAN\WPBranchUpdater\V1\Tests\Support\ConfigurableBranchHost;
 use RAN\WPBranchUpdater\V1\Tests\Support\RecordingUpdaterLock;
 use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 
 final class RAN_WP_Branch_Updater_ThemeEntrypointState {
 	/** @var array<string,callable> */
@@ -260,12 +261,12 @@ $res  = $runner->deploy_theme(
 TestWorkspace::assert_that( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && ! $dl && 0 === $lock->calls && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'missing theme update refused before download, lock, or Core' );
 
 RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes['demo'] = '1.0.0';
-$vanish_lock = new RecordingUpdaterLock(
-	null,
-	static function (): void {
+$vanish_lock = new class() extends WordPressUpdaterLock {
+	public function run( callable $operation ): mixed {
 		RAN_WP_Branch_Updater_ThemeEntrypointState::$disk_themes = array();
+		return $operation();
 	}
-);
+};
 $res         = $runner->deploy_theme( 'demo', 'ref-2', $copy_zip( $zip_v2 ), new BranchDeploymentOptions( subdirectory: 'demo', lock: $vanish_lock ) );
 TestWorkspace::assert_that( Outcome::POLICY_BLOCKED === $res['outcome'] && FailureReason::BASELINE_UNREADABLE === $res['reason'] && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'theme update refused when disappearing before locked phase' );
 
@@ -329,8 +330,11 @@ $t_ins = new BranchTarget( 'theme', 'demo', 'install', 'demo' );
 $h_sw  = new ConfigurableBranchHost(
 	PreparedArchive::download_and_validate( 'ref-ms-sw', $copy_zip( $zip_v1 ), $t_ins, $root . '/tmp' ),
 	read_target: static fn (): ?array => null,
-	before_lock: static function (): void {
-		RAN_WP_Branch_Updater_ThemeEntrypointState::$switched = true;
+	lock: new class() extends WordPressUpdaterLock {
+		public function run( callable $operation ): mixed {
+			RAN_WP_Branch_Updater_ThemeEntrypointState::$switched = true;
+			return $operation();
+		}
 	},
 );
 TestWorkspace::assert_that( Outcome::POLICY_BLOCKED === $runner->run( $t_ins, $h_sw ) && 0 === $h_sw->fence_calls && 0 === RAN_WP_Branch_Updater_ThemeEntrypointState::$executes, 'execute_locked() refuses ms_is_switched() defense-in-depth for custom BranchHost' );

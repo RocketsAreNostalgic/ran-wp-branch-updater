@@ -25,17 +25,16 @@ final class ConfigurableBranchHost implements BranchHost {
 	/** @var list<string> */
 	public array $events = array();
 
-	public int $lock_calls                = 0;
-	public int $fence_calls               = 0;
-	public int $finish_calls              = 0;
-	public int $verify_calls              = 0;
-	public int $adopt_calls               = 0;
-	public ?string $adopted_identifier    = null;
-	public Outcome|string|null $outcome   = null;
-	public ?FailureReason $reason         = null;
-	public ?string $detail                = null;
-	public bool $cleanup_failed           = false;
-	public ?PreparedArchive $last_archive = null;
+	public int $lock_calls              = 0;
+	public int $fence_calls             = 0;
+	public int $finish_calls            = 0;
+	public int $verify_calls            = 0;
+	public int $adopt_calls             = 0;
+	public ?string $adopted_identifier  = null;
+	public Outcome|string|null $outcome = null;
+	public ?FailureReason $reason       = null;
+	public ?string $detail              = null;
+	public bool $cleanup_failed         = false;
 
 	private int $policy_calls = 0;
 
@@ -49,7 +48,6 @@ final class ConfigurableBranchHost implements BranchHost {
 	 * @param array{identifier:string,version:string,active:bool,network_active?:bool}|null                                                             $installed
 	 * @param array{identifier:string,version:string,active:bool,network_active?:bool}|null                                                             $restored
 	 * @param (Closure('pre_lock'|'locked'|'installed'|'restored'): (?array{identifier:string,version:string,active:bool,network_active?:bool}))|null   $read_target
-	 * @param (Closure(?PreparedArchive): void)|null                                                                                                    $before_lock
 	 * @param array<string,Throwable>                                                                                                                   $read_failures
 	 */
 	public function __construct(
@@ -77,7 +75,6 @@ final class ConfigurableBranchHost implements BranchHost {
 		private ?Closure $read_target = null,
 		private bool $adopt = true,
 		private ?WordPressUpdaterLock $lock = null,
-		private ?Closure $before_lock = null,
 		private ?Throwable $acquire_failure = null,
 		private ?Throwable $head_failure = null,
 		private ?Throwable $policy_failure = null,
@@ -97,8 +94,7 @@ final class ConfigurableBranchHost implements BranchHost {
 		if ( null !== $this->acquire_failure ) {
 			throw $this->acquire_failure;
 		}
-		$this->last_archive = ( $this->acquire )();
-		return $this->last_archive;
+		return ( $this->acquire )();
 	}
 
 	public function verify_current_head(): void {
@@ -143,9 +139,6 @@ final class ConfigurableBranchHost implements BranchHost {
 	public function with_lock( callable $operation ): mixed {
 		++$this->lock_calls;
 		$this->events[] = 'host.lock.enter';
-		if ( null !== $this->before_lock ) {
-			( $this->before_lock )( $this->last_archive );
-		}
 		if ( null !== $this->lock_failure ) {
 			throw $this->lock_failure;
 		}

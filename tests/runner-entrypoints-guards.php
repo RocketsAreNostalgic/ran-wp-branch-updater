@@ -23,6 +23,7 @@ use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\Tests\Support\RecordingUpdaterLock;
 use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
+use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
 
 final class RAN_WP_Branch_Updater_GuardState {
 	/** @var array<string,callable> */
@@ -288,19 +289,22 @@ foreach ( array(
 ) as $toctou => $expected_reason ) {
 	RAN_WP_Branch_Updater_GuardState::reset( $root . '/themes', $root . '/tmp' );
 	$seen = null;
-	$lock = new RecordingUpdaterLock(
-		null,
-		static function () use ( $toctou, $workspace ): void {
-			if ( 'disk' === $toctou || 'vcs' === $toctou ) {
-				$workspace->make_dir( 'plugins/demo' );
-				if ( 'vcs' === $toctou ) {
-					$workspace->write_file( 'plugins/demo/.git', 'gitdir: /tmp/fake' );
+	$lock = new class( $toctou, $workspace ) extends WordPressUpdaterLock {
+		public int $calls = 0;
+		public function __construct( private string $toctou, private TestWorkspace $workspace ) {}
+		public function run( callable $operation ): mixed {
+			++$this->calls;
+			if ( 'disk' === $this->toctou || 'vcs' === $this->toctou ) {
+				$this->workspace->make_dir( 'plugins/demo' );
+				if ( 'vcs' === $this->toctou ) {
+					$this->workspace->write_file( 'plugins/demo/.git', 'gitdir: /tmp/fake' );
 				}
 			} else {
 				RAN_WP_Branch_Updater_GuardState::$disk_plugins['demo/demo.php'] = array( 'Version' => '1.0.0' );
 			}
+			return $operation();
 		}
-	);
+	};
 	$res  = $runner->deploy_plugin( 'demo', 'ref-1', $copy_zip( $plugin_zip, $seen ), new BranchDeploymentOptions( operation: 'install', subdirectory: 'demo', lock: $lock ) );
 	TestWorkspace::assert_that( Outcome::POLICY_BLOCKED === $res['outcome'] && $expected_reason === $res['reason'] && ! $res['cleanup_failed'] && 1 === $lock->calls && 0 === RAN_WP_Branch_Updater_GuardState::$executes && is_string( $seen ) && ! is_dir( dirname( $seen ) ), 'locked TOCTOU install refused (' . $toctou . ')' );
 	if ( 'disk' === $toctou || 'vcs' === $toctou ) {

@@ -571,7 +571,7 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 	$probe_upgrader->delete_should_exit  = ( 'mid_delete' === $probe_mode );
 	$probe_live_dir                      = $workspace->make_dir( 'wp/wp-content/plugins/demo' );
 	register_shutdown_function(
-		static function () use ( $probe_upgrader, $probe_db, $report_path, $root ): void {
+		static function () use ( $probe_upgrader, $probe_db, $report_path, $root, $workspace ): void {
 			RAN_WP_Branch_Updater_WordPressState::run_action_hook( 'shutdown' );
 			$delete_queries = 0;
 			foreach ( $probe_db->queries as $sql ) {
@@ -593,6 +593,7 @@ if ( isset( $cli_args[1] ) && is_string( $cli_args[1] ) && str_starts_with( $cli
 			);
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Persist child shutdown summary for parent assertion.
 			file_put_contents( $report_path, $summary );
+			$workspace->cleanup();
 		}
 	);
 	$probe_target = new BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php' );
