@@ -228,7 +228,7 @@ try {
 	ran_wp_branch_updater_assert( false !== file_put_contents( $root . '/' . $probe_path, "<?php\n\ndeclare(strict_types=1);\n" ) && false !== file_put_contents( $root . '/' . $case_probe, "<?php\n" ), 'Could not create discovery probes.' );
 	[$baseline_status, $discovery] = ran_wp_branch_updater_naming_report( $root );
 	ran_wp_branch_updater_assert( 0 === $baseline_status && 0 === $discovery['totals']['errors'] && 0 === $discovery['totals']['warnings'], 'Unchanged repository source did not pass the clean .phpcs.xml baseline.' );
-	ran_wp_branch_updater_assert( array() === array_diff( array_merge( $tracked, array( $probe_path ) ), $relative_keys( $discovery['files'] ) ) && ! isset( $discovery['files'][ $root . '/' . $case_probe ] ), 'Actual PHPCS discovery failed its positive root-file or uppercase-extension control.' );
+	ran_wp_branch_updater_assert( array() === array_diff( array_merge( $tracked, array( $probe_path ) ), $relative_keys( $discovery['files'] ) ) && null === ran_wp_branch_updater_report_file( $discovery, $root . '/' . $case_probe, $root ), 'Actual PHPCS discovery failed its positive root-file or uppercase-extension control.' );
 	$caught_case = false;
 	try {
 		ran_wp_branch_updater_maintained_php( $root );
@@ -302,10 +302,11 @@ try {
 	}
 
 	// The legacy setting directive must not replace the reviewed global prefixes.
-	$legacy_prefix     = "<?php\n// @codingStandardsChangeSetting WordPress.NamingConventions.PrefixAllGlobals prefixes rogue\nfunction rogue_function() {}\n";
-	$legacy_file       = ran_wp_branch_updater_write_probe( $workspace, 'tests/LegacyPrefix.php', $legacy_prefix );
-	$outside_file      = ran_wp_branch_updater_write_probe( $workspace, 'tests/OutsidePrefix.php', "<?php\nfunction rogue_function() {}\n" );
-	[, $prefix_report] = ran_wp_branch_updater_naming_report( $root, array( $legacy_file, $outside_file ), '.phpcs.xml', array( '--sniffs=WordPress.NamingConventions.PrefixAllGlobals' ) );
+	$legacy_prefix = "<?php\n// @codingStandardsChangeSetting WordPress.NamingConventions.PrefixAllGlobals prefixes rogue\nfunction rogue_function() {}\n";
+	$legacy_file   = ran_wp_branch_updater_write_probe( $workspace, 'tests/LegacyPrefix.php', $legacy_prefix );
+	$outside_file  = ran_wp_branch_updater_write_probe( $workspace, 'tests/OutsidePrefix.php', "<?php\nfunction rogue_function() {}\n" );
+	// Scan $outside_file before $legacy_file so the legacy setting directive cannot bleed into $outside_file under serial execution.
+	[, $prefix_report] = ran_wp_branch_updater_naming_report( $root, array( $outside_file, $legacy_file ), '.phpcs.xml', array( '--sniffs=WordPress.NamingConventions.PrefixAllGlobals' ) );
 	ran_wp_branch_updater_assert( 0 === ( ran_wp_branch_updater_report_file( $prefix_report, $legacy_file )['errors'] ?? -1 ) && 1 === ( ran_wp_branch_updater_report_file( $prefix_report, $outside_file )['errors'] ?? -1 ) && ran_wp_branch_updater_has_blanket_directive( $legacy_prefix, 'tests/LegacyPrefix.php' ), 'Legacy prefix setting bypass escaped its independent guard.' );
 
 	// Prove the locked checker honours each suppression bypass that the independent guard rejects, while preserving exact local annotations.
