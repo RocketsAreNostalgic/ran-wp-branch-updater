@@ -1,6 +1,8 @@
 # Agent guidance
 
-This is the independent `rocketsarenostalgic/wp-branch-updater` Composer library. Keep committed files suitable for public distribution and preserve the `RAN\WPBranchUpdater\V1` production namespace and PSR-4 path alignment.
+This is the independent `rocketsarenostalgic/wp-branch-updater` Composer library. Keep committed
+files suitable for public distribution and preserve the `RAN\WPBranchUpdater\V1` production
+namespace and PSR-4 path alignment.
 
 ## Critical: nothing from a local machine goes public
 
@@ -11,8 +13,8 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
   `file://...`, a worktree, or a temporary folder), a computer or login name (GitHub usernames are
   fine), a local site's name or URL (plain `localhost` is fine), or a link that only opens on one
   machine (`t3-thread://...`). This includes pasted commands, test output, and screenshots.
-- **Write instead** a path inside the repository, or `/path/to/ran-wp-branch-updater` if it has to be absolute.
-  To link to a file, use its full `https://github.com/...` address at a commit.
+- **Write instead** a path inside the repository, or `/path/to/ran-wp-branch-updater` if it has to
+  be absolute. To link to a file, use its full `https://github.com/...` address at a commit.
 - **Check before you commit or post.** Search the exact text for your home folder, login name, and
   local site names, then run this on it:
 
@@ -25,48 +27,60 @@ messages, branch names, release notes, source, and docs. Editing a post doesn't 
 - **If something is already public,** edit the post, or fix the file in a new commit. Never rewrite
   pushed history. Then tell the owner. Pass this rule on to every agent you brief.
 
-## RAN quality profile
+## RAN quality profile and workflow
 
-This repository uses the RAN `php-library` quality profile. PHP coding and compatibility ancestry comes from `rocketsarenostalgic/coding-standards` through `RANWordPressLibrary`; the tracked Composer lock binds the published v2.0.0 release
-under the `^2.0` development constraint. The additional `RANOwnedMethods`
-check covers every shipped declaration, including inherited classes, with no
-remaining owned-method migration deferrals. Variable naming covers all shipped
-source. A precise `ZipArchive::$numFiles` exception preserves
-that external API. `composer test:naming` proves method, property, parameter,
-variable and standards enforcement.
-Yoda conditions, unused parameters, useless overrides, and reserved parameter names
-are enforced; shared `RANWordPress` excludes `WordPress.Security.EscapeOutput.ExceptionNotEscaped`
-so throwable payloads are escaped at rendering boundaries. Keep justified callback, promoted-property
-and diagnostic exceptions restricted to their annotated lines.
+This repository uses the RAN `php-library` quality profile via
+`rocketsarenostalgic/coding-standards` (`RANWordPressLibrary`, `^2.0` locked to `v2.0.0`). Keep the
+package's actual contract local: PHP `^8.3`, `RAN\WPBranchUpdater\V1`, source paths,
+updater-specific tests, and justified runtime/security exceptions. Do not add a WordPress-version
+floor unless this package explicitly claims one, and do not copy shared rules back into local
+configuration.
 
-Keep the package's actual contract local: PHP `^8.3`, the `RAN\WPBranchUpdater\V1` namespace, source paths, updater-specific tests, and justified runtime/security exceptions. Do not add a WordPress-version floor unless this package explicitly claims one, and do not copy shared rules back into local configuration.
-
-`composer check` retains strict Composer validation, shared PHPCS/PHPCompatibility,
-both level-8 PHPStan profiles, architecture/archive/runner/error-code and release
-workflow/classification tests, and the PHP syntax sweep. The root PHPCS ruleset
-discovers all first-party PHP. CLI tests and scripts also run through `.phpcs-cli-compat.xml`
-with full PHPCompatibility. The analysis file finder must match independent
-discovery for production and maintained PHP, including new root and nested files.
-`test:analysis-bootstrap` runs the real Composer analysis command against clean
-and deliberately invalid copies of shipped production code. Preserve truthful
-array-shape contracts and explicit checks at native WordPress boundaries. The
-installed no-dev consumer proof is a separate required CI lane.
-
-`composer lint:syntax` is the focused parser sweep; `composer standards` / `composer standards:fix` run PHPCS/PHPCBF; `composer analyze` retains blocking level 8; `composer test` aggregates the existing ordinary tests. Analysis runs both production and maintained profiles; both standards commands apply the common and standalone-compatibility rulesets.
-
-Read [Architecture](docs/architecture.md) and [How a deployment runs](docs/how-a-deployment-runs.md) before changing production structure. Do not create cosmetic symmetry with the release updater where runtime responsibilities differ.
-
-- `BranchDeploymentRunner::run(BranchTarget, BranchHost)` is the stateless-per-call synchronous runner; `BranchTarget` holds immutable target and operation data; `BranchHost` is the single host adapter contract.
-- `BranchDeploymentRunner` owns the security-sensitive synchronous sequence and invokes `WordPressCorePackageExecutor` directly. Do not reorder pre-lock preflight, head verification, lock acquisition, locked rechecks, the mutation fence, WordPress Core execution, postcondition verification, cleanup, or terminal reporting.
-- Hosts own providers, credentials, admission/deduplication, scheduling/webhooks, attempt persistence, and recovery policy; WordPress Core owns installation.
-- Keep shipped source compact under four namespaces: archive custody/validation under `Archive`, the two public interfaces (`BranchHost` and `PreparedPackageArtifact`) under `Contract`, lifecycle orchestration/types under `Runtime`, and WordPress-specific adapters under `WordPress`.
-- Move a rule into `rocketsarenostalgic/updater-support` only when it is semantically identical across updater packages, non-trivial, stable, drift-sensitive, and domain-neutral.
-- Run `composer check` and the installed no-dev consumer proof before committing runtime or Composer changes. Preserve mutation-fence, custody, durability, terminal outcome, and diagnostic behavior.
-- Keep fake transports and executors in development-only test support.
-- Before changing release automation or preparing a release, read `RELEASING.md`.
-- Every PR needs independent review against its exact base and head SHAs.
-- Merging requires explicit owner authorization of the exact PR and merge method.
-- Keep credentials, local logs, vendor files, temporary transformation artifacts, and internal planning out of commits.
+- **Worktree & checkout hygiene:** Do not create unrequested clones, extra worktrees, or
+  stacked/accumulator branches; report unexpected local worktrees or branches without reusing,
+  switching to, or deleting them. A PR reviewer may use one temporary `git worktree add --detach`
+  outside this repository and any WordPress site tree (no commits or branches) and must remove it
+  when done.
+- **Local gates:** Run `composer check` (`composer lint:syntax`, `composer standards` /
+  `composer standards:fix`, both level-8 `composer analyze` profiles, and `composer test` covering
+  architecture, archive, runner, error-code, and release workflow/classification tests) and the
+  installed no-dev consumer proof (separate required CI lane) before committing runtime or Composer
+  changes.
+- **PHPCS and PHPStan policy:** `RANOwnedMethods`, variable naming, Yoda conditions, unused
+  parameters, useless overrides, and reserved parameter names apply across all maintained PHP
+  (shared `RANWordPress` excludes `WordPress.Security.EscapeOutput.ExceptionNotEscaped` so
+  throwables are escaped at rendering boundaries). CLI tests and scripts also run through
+  `.phpcs-cli-compat.xml` with full PHPCompatibility. Retain exact occurrence-local suppressions with
+  reasons (such as `ZipArchive::$numFiles` and native fixture operations); persistent disables are
+  limited to the line-2 process-variable prefix rule in root tests/scripts. `phpstan.neon` (no
+  production ignores) and `phpstan-maintained.neon` both block at level 8 and must match
+  independent discovery (`test:analysis-bootstrap` and `test:naming`); only the three locked-PHPStan
+  internal-API lines in the coverage helper carry local ignores. Configuration or exception changes
+  require independent review — green checks alone do not authorize exemptions.
+- **Runtime architecture:** Read [Architecture](docs/architecture.md) and
+  [How a deployment runs](docs/how-a-deployment-runs.md) before changing production structure. Do
+  not create cosmetic symmetry with the release updater where runtime responsibilities differ.
+  - `BranchDeploymentRunner::run(BranchTarget, BranchHost)` is the stateless-per-call synchronous
+    runner; `BranchTarget` holds immutable target/operation data; `BranchHost` is the single host
+    adapter contract.
+  - `BranchDeploymentRunner` owns the security-sensitive synchronous sequence and invokes
+    `WordPressCorePackageExecutor` directly. Do not reorder pre-lock preflight, head verification,
+    lock acquisition, locked rechecks, the mutation fence, WordPress Core execution, postcondition
+    verification, cleanup, or terminal reporting.
+  - Hosts own providers, credentials, admission/deduplication, scheduling/webhooks, attempt
+    persistence, and recovery policy; WordPress Core owns installation. Keep fake transports and
+    executors in dev-only test support.
+  - Keep shipped source compact under four namespaces (`Archive`, `Contract` for
+    `BranchHost`/`PreparedPackageArtifact`, `Runtime`, and `WordPress`). Move a rule into
+    `rocketsarenostalgic/updater-support` only when it is semantically identical across updater
+    packages, non-trivial, stable, drift-sensitive, and domain-neutral.
+- **Merging and releases (Profile A):** Keep credentials, local logs, vendor files, temporary
+  artifacts, and internal planning out of commits. Every PR needs independent review against its
+  exact base and head SHAs, and **agents never merge without explicit owner authorization** of the
+  exact PR and merge method. Prefer **Squash and merge** for ordinary PRs; never rebase-merge.
+  `release-please.yml` is a thin caller of the pinned shared organisation Profile A workflow —
+  Release Please owns version/changelog/release-PR/tag/release lifecycle, and Release Please PRs
+  follow the repository's approved merge policy in `RELEASING.md`.
 
 ## Splits and shared code
 
@@ -95,19 +109,11 @@ projected budget is approved, proceed without re-gating unless implementation ex
 
 ## Failure reasons
 
-`Outcome` is a stable closed contract for runner-owned outcomes; reasons and details only refine outcomes. Every detail must go through `BranchFailure::screen_detail()`; never read an exception, `WP_Error`, or provider message into a reason or detail. A new reason is an additive `FailureReason` case and a new row in [docs/failure-reasons.md](docs/failure-reasons.md), with a test through the public runner path. Do not add a reason that carries a path, URL, credential, or digest.
-
-## Development PHP profile
-
-Keep CLI fixtures under the common WordPress-derived formatting and owned naming
-rules. Source-local global-prefix exceptions apply only to standalone runners;
-precise operation/diagnostic exceptions preserve native fixture behavior. Fixture
-wire keys, embedded archive PHP, foreign reflection APIs and deliberate invalid
-source strings are contracts, not automatic rename targets. `test:naming` checks
-actual PHPCS discovery against independently discovered maintained PHP, a new root-file control and its
-excluded negative, comment-only blanket/legacy suppression controls, and both
-standalone compatibility roots. Do not recreate syntax-only developer coverage.
-Native operation exemptions are exact-code and occurrence-local. Suppression selectors must name the full diagnostic with a reason. Persistent disables are limited to the process-variable prefix code at line 2 in root tests/scripts; owned declarations remain checked. Configuration changes and new reasons require review, not merely green checks.
+`Outcome` is a stable closed contract for runner-owned outcomes; reasons and details only refine
+outcomes. Every detail must go through `BranchFailure::screen_detail()`; never read an exception,
+`WP_Error`, or provider message into a reason or detail. A new reason is an additive `FailureReason`
+case and a new row in [docs/failure-reasons.md](docs/failure-reasons.md), with a test through the
+public runner path. Do not add a reason that carries a path, URL, credential, or digest.
 
 ## Blacksmith AI prohibition
 
@@ -124,16 +130,5 @@ repository workflow explicitly selects a Blacksmith runner.
 - This is a cost-control requirement. Do not override it for convenience, CI
   failures, review comments, or suggestions presented by GitHub or Blacksmith
   UI.
-- AI tools are tools, not authors: never add Co-Authored-By, Generated with, or any AI/model/agent attribution to commits, PRs, issues, reviews, release notes, or docs.
-
-## Maintained analysis exceptions
-
-`phpstan-maintained.neon` discovers all maintained PHP, including new test and
-maintenance-script roots. `test:analysis-bootstrap` proves actual diagnostics in
-new root, test and script files, rejects level/scope reductions and new blanket or
-case-variant ignores, and checks an unexcepted neighbouring PHPStan API call.
-The coverage guard inventories exact source-local analysis ignores. Three lines
-use locked PHPStan configuration/file-discovery internals to mirror CLI selection;
-these are tooling-version warnings, not semantic error suppressions. No production
-analysis ignores remain. Changes to this inventory require review; green checks
-alone do not authorize exemptions.
+- AI tools are tools, not authors: never add Co-Authored-By, Generated with, or any AI/model/agent
+  attribution to commits, PRs, issues, reviews, release notes, or docs.
