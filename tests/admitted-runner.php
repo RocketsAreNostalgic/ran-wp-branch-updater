@@ -10,8 +10,7 @@
 declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
-require_once __DIR__ . '/Support/WordPressErrorStub.php';
-require_once __DIR__ . '/Support/WordPressThemeStub.php';
+require_once __DIR__ . '/Support/wordpress-function-stubs.php';
 
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
@@ -21,49 +20,9 @@ use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\Tests\Support\ConfigurableBranchHost;
 use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
+use RAN\WPBranchUpdater\V1\Tests\Support\WordPressStubState;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressUpdaterLock;
-
-final class RAN_WP_Branch_Updater_RunnerHooks {
-	/** @var array<string,callable> */
-	public static array $filters = array();
-	/** @var array<string,callable> */
-	public static array $actions = array();
-	public static int $executes  = 0;
-	public static function executes(): int {
-		return self::$executes;
-	}
-}
-
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
-function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-	RAN_WP_Branch_Updater_RunnerHooks::$filters[ $hook_name ] = $callback;
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
-function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool {
-	unset( RAN_WP_Branch_Updater_RunnerHooks::$filters[ $hook_name ] );
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
-function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-	RAN_WP_Branch_Updater_RunnerHooks::$actions[ $hook_name ] = $callback;
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
-function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool {
-	unset( RAN_WP_Branch_Updater_RunnerHooks::$actions[ $hook_name ] );
-	return true;
-}
-/** @param callable|string|array<int,mixed>|false $callback */
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner proof.
-function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
-	return isset( RAN_WP_Branch_Updater_RunnerHooks::$actions[ $hook_name ] ) ? 10 : false;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Stub wp_get_theme() for pre-lock child-theme preflight unit proof.
-function wp_get_theme( string $stylesheet = '' ): WP_Theme {
-	return new WP_Theme( $stylesheet );
-}
 
 $workspace   = TestWorkspace::create( 'ran-branch-runner-faults' );
 $custody     = $workspace->make_dir( 'custody' );
@@ -86,10 +45,16 @@ $acquire_zip = static fn( string $fixture, BranchTarget $t ): Closure => static 
 	$custody
 );
 
+$executes = new class() {
+	public int $count = 0;
+	public function total(): int {
+		return $this->count;
+	}
+};
 $executor = new WordPressCorePackageExecutor(
-	static function ( string $action, string $type, string $archive_path, ?object $offer ): mixed {
+	static function ( string $action, string $type, string $archive_path, ?object $offer ) use ( $executes ): mixed {
 		unset( $offer );
-		++RAN_WP_Branch_Updater_RunnerHooks::$executes;
+		++$executes->count;
 		$extra = array(
 			'type'   => $type,
 			'action' => $action,
@@ -97,28 +62,22 @@ $executor = new WordPressCorePackageExecutor(
 		if ( 'update' === $action ) {
 			$extra[ $type ] = 'plugin' === $type ? 'demo/demo.php' : 'demo';
 		}
-		$pre = RAN_WP_Branch_Updater_RunnerHooks::$filters['upgrader_pre_download'] ?? null;
-		if ( is_callable( $pre ) ) {
-			$pre( false, $archive_path, null, $extra );
-		}
-		$complete = RAN_WP_Branch_Updater_RunnerHooks::$actions['upgrader_process_complete'] ?? null;
-		if ( is_callable( $complete ) ) {
-			$complete( new stdClass(), $extra );
-		}
+		WordPressStubState::apply_filters( 'upgrader_pre_download', false, $archive_path, null, $extra );
+		WordPressStubState::do_action( 'upgrader_process_complete', new stdClass(), $extra );
 		return true;
 	}
 );
 $runner   = new BranchDeploymentRunner( $executor, $workspace->path( '.maintenance' ), static fn ( BranchTarget $t ): string => $plugins_dir . '/' . $t->slug );
 
 // 1. Pre-lock child-theme preflight proof (Bug #1 fix): missing parent theme fails BEFORE with_lock() and mark_mutation_started().
-$child_target                                = new BranchTarget( 'theme', 'demo', 'install', 'demo' );
-$child_host                                  = new ConfigurableBranchHost(
+$child_target    = new BranchTarget( 'theme', 'demo', 'install', 'demo' );
+$child_host      = new ConfigurableBranchHost(
 	$acquire_zip( $missing_child_zip, $child_target ),
 	pre_lock: null,
 	locked: null,
 );
-RAN_WP_Branch_Updater_RunnerHooks::$executes = 0;
-$child_out                                   = $runner->run( $child_target, $child_host );
+$executes->count = 0;
+$child_out       = $runner->run( $child_target, $child_host );
 TestWorkspace::assert_that(
 	Outcome::PREFLIGHT_FAILED === $child_out
 		&& Outcome::PREFLIGHT_FAILED === $child_host->outcome
@@ -126,7 +85,7 @@ TestWorkspace::assert_that(
 		&& 'theme_parent_missing' === $child_host->detail
 		&& 0 === $child_host->lock_calls
 		&& 0 === $child_host->fence_calls
-		&& 0 === RAN_WP_Branch_Updater_RunnerHooks::executes()
+		&& 0 === $executes->total()
 		&& array() === glob( $custody . '/*' ),
 	'missing child-theme parent must fail pre-lock before with_lock(), mark_mutation_started(), or Core execution, and clean up'
 );
