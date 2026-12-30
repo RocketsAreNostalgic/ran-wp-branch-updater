@@ -1,49 +1,62 @@
 <?php
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Standalone process-local variables never enter WordPress runtime; declarations remain checked.
+/**
+ * Meta-test verifying repository PHPCS naming, standards, discovery, suppression,
+ * ruleset-structure, and standalone PHP compatibility enforcement.
+ */
 
 declare(strict_types=1);
 
 $root          = dirname( __DIR__ );
 $method_code   = 'RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase';
 $variable_code = 'WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase';
-$cases         = array(
-	array( 'src/Archive/PreparedArchive.php', 'final class PreparedArchive implements PreparedPackageArtifact {', 'final class PreparedArchive implements PreparedPackageArtifact { public function silence_probe(): void { @strlen( "probe" ); }', 'WordPress.PHP.NoSilencedErrors.Discouraged' ),
+$property_code = 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase';
+$yoda_code     = 'WordPress.PHP.YodaConditions.NotYoda';
+$json_code     = 'WordPress.WP.AlternativeFunctions.json_encode_json_encode';
 
-	array( 'src/Archive/ArchiveValidator.php', 'final class ArchiveValidator {', 'final class ArchiveValidator { public function native_operation_probe(): void { json_encode( array() ); }', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode' ),
-	array( 'src/Archive/PreparedArchive.php', 'final class PreparedArchive implements PreparedPackageArtifact {', 'final class PreparedArchive implements PreparedPackageArtifact { public function native_operation_probe(): void { json_encode( array() ); }', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode' ),
-	array( 'src/Runtime/BranchDeploymentRunner.php', 'final class BranchDeploymentRunner {', 'final class BranchDeploymentRunner { public function native_operation_probe(): void { json_encode( array() ); }', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode' ),
-	array( 'src/Contract/BranchHost.php', 'function record_resolved_ref(', 'function recordResolvedRef(', $method_code ),
-	array( 'src/Contract/BranchHost.php', 'function read_target(', 'function readTarget(', $method_code ),
+/** @var list<array{0:string,1:string,2:string,3:string,4?:string}> $cases */
+$cases = array(
+	array( 'src/Archive/PreparedArchive.php', 'final class PreparedArchive implements PreparedPackageArtifact {', 'final class PreparedArchive implements PreparedPackageArtifact { public function silence_probe(): void { @strlen( "probe" ); }', 'WordPress.PHP.NoSilencedErrors.Discouraged' ),
+	array( 'src/Archive/PreparedArchive.php', 'public function silence_probe(): void { @strlen( "probe" ); }', 'public function silence_probe(): void { @strlen( "probe" ); } public function native_operation_probe(): void { json_encode( array() ); }', $json_code ),
+	array( 'src/Archive/PreparedArchive.php', 'function download_and_validate(', 'function downloadAndValidate(', $method_code, 'downloadAndValidate' ),
+	array( 'src/Archive/PreparedArchive.php', '1 !== $stat[\'nlink\']', '$stat[\'nlink\'] !== 1', $yoda_code ),
+	array( 'src/Archive/ArchiveValidator.php', 'final class ArchiveValidator {', 'final class ArchiveValidator { public function native_operation_probe(): void { json_encode( array() ); }', $json_code ),
+	array( 'src/Archive/ArchiveValidator.php', 'function assert_package_identity(', 'function assertPackageIdentity(', $method_code, 'assertPackageIdentity' ),
+	array( 'src/Runtime/BranchDeploymentRunner.php', 'final class BranchDeploymentRunner {', 'final class BranchDeploymentRunner { public function native_operation_probe(): void { json_encode( array() ); }', $json_code ),
 	array( 'src/Runtime/BranchDeploymentRunner.php', '$cleanup_failure', '$cleanupFailure', $variable_code ),
-	array( 'src/Runtime/BranchDeploymentRunner.php', 'null !== $target->selected_commit', '$target->selected_commit !== null', 'WordPress.PHP.YodaConditions.NotYoda' ),
-	array( 'src/Archive/PreparedArchive.php', 'function download_and_validate(', 'function downloadAndValidate(', $method_code ),
-	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'function update_plugin(', 'function updatePlugin(', $method_code ),
-	array( 'src/Runtime/BranchTarget.php', '$package_type', '$packageType', $variable_code ),
-	array( 'src/Runtime/BranchFailure.php', 'function host_outcome(', 'function hostOutcome(', $method_code ),
-	array( 'src/Runtime/BranchDeploymentRunner.php', '->cleanup_failed', '->cleanupFailed', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
-	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'external-contract WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase' ),
-	array( 'src/Archive/PreparedArchive.php', '1 !== $stat[\'nlink\']', '$stat[\'nlink\'] !== 1', 'WordPress.PHP.YodaConditions.NotYoda' ),
+	array( 'src/Runtime/BranchDeploymentRunner.php', 'null !== $target->selected_commit', '$target->selected_commit !== null', $yoda_code ),
+	array( 'src/Runtime/BranchDeploymentRunner.php', '->cleanup_failed', '->cleanupFailed', $property_code ),
+	array( 'src/Contract/BranchHost.php', 'function record_resolved_ref(', 'function recordResolvedRef(', $method_code, 'recordResolvedRef' ),
+	array( 'src/Contract/BranchHost.php', 'function read_target(', 'function readTarget(', $method_code, 'readTarget' ),
+	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'function update_plugin(', 'function updatePlugin(', $method_code, 'updatePlugin' ),
+	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'function execute_operation(', 'function executeOperation(', $method_code, 'executeOperation' ),
+	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', 'external-contract WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase', $property_code ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'class WordPressCorePackageExecutor {', 'class WordPressCorePackageExecutor { private function unused_param_probe( string $used, string $unused ): string { return $used; }', 'Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed' ),
 	array( 'src/WordPress/WordPressCorePackageExecutor.php', '$parent_path', '$parent', 'Universal.NamingConventions.NoReservedKeywordParameterNames.parentFound' ),
-	array( 'src/Archive/ArchiveValidator.php', 'function assert_package_identity(', 'function assertPackageIdentity(', $method_code ),
-	array( 'src/WordPress/CorePackageExecutionResult.php', 'function is_successful(', 'function isSuccessful(', $method_code ),
-	array( 'src/WordPress/WordPressCorePackageExecutor.php', 'function execute_operation(', 'function executeOperation(', $method_code ),
-	array( 'src/WordPress/WordPressUpdaterLock.php', 'function contention_failure(', 'function contentionFailure(', $method_code ),
+	array( 'src/Runtime/BranchTarget.php', '$package_type', '$packageType', $variable_code ),
+	array( 'src/Runtime/BranchFailure.php', 'function host_outcome(', 'function hostOutcome(', $method_code, 'hostOutcome' ),
+	array( 'src/WordPress/CorePackageExecutionResult.php', 'function is_successful(', 'function isSuccessful(', $method_code, 'isSuccessful' ),
+	array( 'src/WordPress/WordPressUpdaterLock.php', 'function contention_failure(', 'function contentionFailure(', $method_code, 'contentionFailure' ),
 );
 
-/**
- * Run the real repository rules against an in-memory source copy at its actual path.
- *
- * @param list<string> $extra
- * @return array{int,array{totals:array<string,int>,files:array<string,array{errors:int,warnings:int,messages:list<array<string,mixed>>}>}}
- */
-function ran_wp_branch_updater_naming_report( string $root, string $path, ?string $source, string $standard = '.phpcs.xml', array $extra = array() ): array {
-	$command = array_merge( array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $root . '/' . $standard, '--report=json', '-q', '--no-colors' ), $extra );
-	if ( null !== $source ) {
-		$command[] = '--stdin-path=' . $root . '/' . $path;
-		$command[] = '-';
+/** Assert a naming meta-test invariant or throw immediately. */
+function ran_wp_branch_updater_assert( bool $condition, string $message ): void {
+	if ( ! $condition ) {
+		throw new RuntimeException( $message );
 	}
-	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- The standalone proof must launch a real checker or fresh worker and observe its process status.
+}
+
+/**
+ * Run the locked PHPCS binary against repository roots or explicit probe target paths.
+ *
+ * @param list<string> $targets
+ * @param list<string> $extra
+ * @return array{int,array{totals:array<string,int>,files:array<string,array{errors:int,warnings:int,messages:list<array{source:string,message:string}>}>}}
+ */
+function ran_wp_branch_updater_naming_report( string $root, array $targets = array(), string $standard = '.phpcs.xml', array $extra = array() ): array {
+	$standard_path = str_starts_with( $standard, '/' ) ? $standard : $root . '/' . $standard;
+	$command       = array_merge( array( PHP_BINARY, $root . '/vendor/bin/phpcs', '--standard=' . $standard_path, '--report=json', '-q', '--no-colors' ), $extra, $targets );
+	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- The standalone proof must launch the locked checker and observe its exit status.
 	$process = proc_open(
 		$command,
 		array(
@@ -57,57 +70,61 @@ function ran_wp_branch_updater_naming_report( string $root, string $path, ?strin
 	if ( ! is_resource( $process ) ) {
 		throw new RuntimeException( 'Could not run the repository naming gate.' );
 	}
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone checker/child-process proof uses the exact native pipe descriptor.
-	fwrite( $pipes[0], $source ?? '' );
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Standalone checker/child-process proof uses the exact native pipe descriptor.
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Standalone checker proof closes exact native pipe descriptors.
 	fclose( $pipes[0] );
-	$output = stream_get_contents( $pipes[1] );
-	$error  = stream_get_contents( $pipes[2] );
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Standalone checker/child-process proof uses the exact native pipe descriptor.
+	$stdout = stream_get_contents( $pipes[1] );
+	$stderr = stream_get_contents( $pipes[2] );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Standalone checker proof closes exact native pipe descriptors.
 	fclose( $pipes[1] );
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Standalone checker/child-process proof uses the exact native pipe descriptor.
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Standalone checker proof closes exact native pipe descriptors.
 	fclose( $pipes[2] );
-	$status = proc_close( $process );
-	$report = json_decode( $output, true, 512, JSON_THROW_ON_ERROR );
-	if ( ! isset( $report['files'], $report['totals'] ) ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML; preserve the actual failing fixture detail.
-		throw new RuntimeException( 'Invalid PHPCS report: ' . $error );
-	}
-	return array( $status, $report );
+	$exit_code = proc_close( $process );
+	$report    = json_decode( false === $stdout ? '' : $stdout, true, 512, JSON_THROW_ON_ERROR );
+	ran_wp_branch_updater_assert( is_array( $report ) && isset( $report['files'], $report['totals'] ), 'Invalid PHPCS report: ' . ( false === $stderr ? '' : $stderr ) );
+	return array( $exit_code, $report );
 }
 
-// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture variable does not share WordPress runtime globals.
-foreach ( $cases as [$path, $before, $after, $expected] ) {
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read only the local installed fixture or checked source bytes; no WordPress runtime is loaded.
-	$source = file_get_contents( $root . '/' . $path );
-	if ( false === $source || ! str_contains( $source, $before ) ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML; preserve the actual failing fixture detail.
-		throw new RuntimeException( 'Naming fixture anchor missing: ' . $path );
+/** Write a probe fixture inside an isolated temporary workspace and return its real path. */
+function ran_wp_branch_updater_write_probe( string $workspace, string $relative_path, string $content ): string {
+	$target = $workspace . '/' . $relative_path;
+	$dir    = dirname( $target );
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir, WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated inert probe fixtures outside the repository.
+	ran_wp_branch_updater_assert( ( is_dir( $dir ) || mkdir( $dir, 0700, true ) || is_dir( $dir ) ) && false !== file_put_contents( $target, $content ), 'Could not write probe fixture: ' . $relative_path );
+	$resolved = realpath( $target );
+	if ( false === $resolved ) {
+		throw new RuntimeException( 'Could not resolve probe fixture: ' . $relative_path );
 	}
-	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture variable does not share WordPress runtime globals.
-	[$status, $report] = ran_wp_branch_updater_naming_report( $root, $path, $source );
-	if ( 0 !== $status || 0 !== $report['totals']['errors'] || 0 !== $report['totals']['warnings'] ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML; preserve the actual failing fixture detail.
-		throw new RuntimeException( 'Unchanged source did not pass: ' . $path );
-	}
-	// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture variable does not share WordPress runtime globals.
-	[$status, $report] = ran_wp_branch_updater_naming_report( $root, $path, str_replace( $before, $after, $source ) );
-	$caught            = false;
-	foreach ( $report['files'] as $file ) {
-		foreach ( $file['messages'] as $message ) {
-			$caught = $caught || $message['source'] === $expected;
+	return $resolved;
+}
+
+/**
+ * Resolve one file entry from a PHPCS report across rulesets with or without basepath stripping.
+ *
+ * @param array{totals:array<string,int>,files:array<string,array{errors:int,warnings:int,messages:list<array{source:string,message:string}>}>} $report
+ * @return ?array{errors:int,warnings:int,messages:list<array{source:string,message:string}>}
+ */
+function ran_wp_branch_updater_report_file( array $report, string $target, string $base_dir = '' ): ?array {
+	$relative = '' !== $base_dir && str_starts_with( $target, $base_dir . '/' ) ? substr( $target, strlen( $base_dir ) + 1 ) : '';
+	return $report['files'][ $target ] ?? $report['files'][ ltrim( $target, '/' ) ] ?? ( '' !== $relative ? ( $report['files'][ $relative ] ?? null ) : null );
+}
+
+/**
+ * Check whether a PHPCS report records a specific sniff code and optional message needle for a target file.
+ *
+ * @param array{totals:array<string,int>,files:array<string,array{errors:int,warnings:int,messages:list<array{source:string,message:string}>}>} $report
+ */
+function ran_wp_branch_updater_report_has( array $report, string $target, string $expected_code, ?string $needle = null, string $base_dir = '' ): bool {
+	$file_report = ran_wp_branch_updater_report_file( $report, $target, $base_dir );
+	foreach ( null !== $file_report ? $file_report['messages'] : array() as $message ) {
+		if ( $message['source'] === $expected_code && ( null === $needle || str_contains( $message['message'], $needle ) ) ) {
+			return true;
 		}
 	}
-	if ( 0 === $status || ! $caught ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML; preserve the actual failing fixture detail.
-		throw new RuntimeException( 'Naming regression escaped its expected check: ' . $path );
-	}
+	return false;
 }
 
-echo 'PASS naming and standards enforcement: ' . count( $cases ) . " positive/negative pairs, including inherited owned methods\n";
-
 /** Inspect comments only: intentional malformed PHP strings remain inert test inputs. */
-function ran_wp_branch_updater_has_blanket_directive( string $source, string $path = '' ): bool {
+function ran_wp_branch_updater_has_blanket_directive( string $source, string $relative_path = '' ): bool {
 	foreach ( token_get_all( $source ) as $token ) {
 		if ( ! is_array( $token ) || ! in_array( $token[0], array( T_COMMENT, T_DOC_COMMENT ), true ) ) {
 			continue;
@@ -118,11 +135,8 @@ function ran_wp_branch_updater_has_blanket_directive( string $source, string $pa
 		preg_match_all( '/phpcs:(ignorefile\S*|disable\S*|ignore\S*|set\S*)([^\r\n]*)/i', $token[1], $directives, PREG_SET_ORDER );
 		foreach ( $directives as $directive ) {
 			$operation = strtolower( $directive[1] );
-			if ( ! in_array( $operation, array( 'ignore', 'disable' ), true ) ) {
-				return true;
-			}
-			$parts = explode( ' -- ', trim( $directive[2], ' 	*/' ), 2 );
-			if ( 2 !== count( $parts ) || '' === trim( $parts[1] ) ) {
+			$parts     = explode( ' -- ', trim( $directive[2], " \t*/" ), 2 );
+			if ( ! in_array( $operation, array( 'ignore', 'disable' ), true ) || 2 !== count( $parts ) || '' === trim( $parts[1] ) ) {
 				return true;
 			}
 			foreach ( explode( ',', $parts[0] ) as $code ) {
@@ -131,9 +145,7 @@ function ran_wp_branch_updater_has_blanket_directive( string $source, string $pa
 				}
 			}
 			// Only standalone process variables retain a persistent exemption.
-			if ( 'disable' === $operation && ( 2 !== $token[2]
-				|| ! preg_match( '~^(?:tests|scripts)/~', $path )
-				|| 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound' !== trim( $parts[0] ) ) ) {
+			if ( 'disable' === $operation && ( 2 !== $token[2] || ! preg_match( '~^(?:tests|scripts)/~', $relative_path ) || 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound' !== trim( $parts[0] ) ) ) {
 				return true;
 			}
 		}
@@ -141,173 +153,42 @@ function ran_wp_branch_updater_has_blanket_directive( string $source, string $pa
 	return false;
 }
 
-foreach ( array( 'phpcs:disable', 'phpcs:ignore -- blanket', 'phpcs:ignoreFile', 'PHPCS:IGNOREfileXYZ', 'phpcs:ignore WordPress -- Too broad', 'phpcs:disable WordPress.WP.AlternativeFunctions -- Too broad', 'phpcs:ignore WordPress.PHP.YodaConditions.NotYoda', 'phpcs:set WordPress.PHP.YodaConditions check true', '@codingStandardsIgnoreStart', '@codingStandardsChangeSetting WordPress.NamingConventions.PrefixAllGlobals prefixes rogue', '@CODINGSTANDARDSCHANGESETTING WordPress.NamingConventions.PrefixAllGlobals prefixes rogue' ) as $directive ) {
-	if ( ! ran_wp_branch_updater_has_blanket_directive( "<?php /**\n * " . $directive . "\n * Reason\n */" ) || ! ran_wp_branch_updater_has_blanket_directive( "<?php\n// " . $directive . "\n" ) || ! ran_wp_branch_updater_has_blanket_directive( '<?php /* ' . $directive . ' */' ) || ! ran_wp_branch_updater_has_blanket_directive( '<?php /** ' . $directive . "\n */" ) || ran_wp_branch_updater_has_blanket_directive( "<?php\n\$literal = '" . $directive . "';\n" ) ) {
-		throw new RuntimeException( 'Blanket-directive comment/string discrimination failed.' );
-	}
-}
-// The legacy setting directive must not replace the reviewed global prefixes.
-$legacy_prefix      = "<?php\n// @codingStandardsChangeSetting WordPress.NamingConventions.PrefixAllGlobals prefixes rogue\nfunction rogue_function() {}\n";
-[, $legacy_report]  = ran_wp_branch_updater_naming_report( $root, 'tests/LegacyPrefix.php', $legacy_prefix, '.phpcs.xml', array( '--sniffs=WordPress.NamingConventions.PrefixAllGlobals' ) );
-[, $outside_report] = ran_wp_branch_updater_naming_report( $root, 'tests/LegacyPrefix.php', "<?php\nfunction rogue_function() {}\n", '.phpcs.xml', array( '--sniffs=WordPress.NamingConventions.PrefixAllGlobals' ) );
-if ( 0 !== $legacy_report['totals']['errors'] || 1 !== $outside_report['totals']['errors'] || ! ran_wp_branch_updater_has_blanket_directive( $legacy_prefix, 'tests/LegacyPrefix.php' ) ) {
-	throw new RuntimeException( 'Legacy prefix setting bypass escaped its independent guard.' );
-}
-// Prove the locked checker honours each bypass which the separate guard rejects.
-foreach ( array( 'PHPCS:DISABLE', 'PHPCS:IGNOREfileXYZ', 'phpcs:ignore RANOwnedMethods -- Broad standard', 'phpcs:disable RANOwnedMethods.NamingConventions -- Broad category', 'phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName -- Broad sniff', 'phpcs:disable RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Persistent waiver', 'phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase' ) as $directive ) {
-	$source     = "<?php\n// " . $directive . "\nclass NamingProbe { public function hiddenBadName() {} }\n";
-	[, $report] = ran_wp_branch_updater_naming_report( $root, 'tests/Probe.php', $source, '.phpcs.xml', array( '--sniffs=RANOwnedMethods.NamingConventions.ValidMethodName' ) );
-	if ( 0 !== $report['totals']['errors'] || ! ran_wp_branch_updater_has_blanket_directive( $source, 'tests/Probe.php' ) ) {
-		throw new RuntimeException( 'Real suppression bypass did not meet its rejection contract.' );
-	}
-}
-$source     = "<?php\n// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Synthetic external signature.\nclass NamingProbe { public function hiddenBadName() {} }\nclass OtherNamingProbe { public function visibleBadName() {} }\n";
-[, $report] = ran_wp_branch_updater_naming_report( $root, 'tests/Probe.php', $source, '.phpcs.xml', array( '--sniffs=RANOwnedMethods.NamingConventions.ValidMethodName' ) );
-if ( 1 !== $report['totals']['errors'] || ran_wp_branch_updater_has_blanket_directive( $source, 'tests/Probe.php' ) ) {
-	throw new RuntimeException( 'Exact local annotation must preserve the adjacent diagnostic.' );
-}
-foreach ( array( 'tests/admitted-runner.php', 'tests/naming-enforcement.php' ) as $fixture_path ) {
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the existing fixture in memory without executing or editing it.
-	$source = file_get_contents( $root . '/' . $fixture_path );
-	if ( false === $source ) {
-		throw new RuntimeException( 'Cannot read the naming fixture.' );
-	}
-	$source    .= "\nfunction unprefixed_future_declaration() {}\n";
-	[, $report] = ran_wp_branch_updater_naming_report( $root, $fixture_path, $source, '.phpcs.xml', array( '--sniffs=WordPress.NamingConventions.PrefixAllGlobals' ) );
-	if ( 1 !== $report['totals']['errors'] ) {
-		throw new RuntimeException( 'Process-variable exemption must not cover future declarations.' );
-	}
-}
 /** Reject conditional or path-scoped rules and unreviewed checker arguments. */
 function ran_wp_branch_updater_has_unreviewed_arguments( string $source, bool $standalone ): bool {
 	$xml = new DOMDocument();
 	if ( ! $xml->loadXML( $source, LIBXML_NONET ) ) {
 		return true;
 	}
-	$xpath     = new DOMXPath( $xml );
-	$selectors = $xpath->query( '//include-pattern | //rule//exclude-pattern | //rule/exclude | //*[@phpcs-only or @phpcbf-only]' );
-	if ( false === $selectors || 0 !== $selectors->length ) {
-		return true;
-	}
+	$xpath          = new DOMXPath( $xml );
+	$selectors      = $xpath->query( '//include-pattern | //rule//exclude-pattern | //rule/exclude | //*[@phpcs-only or @phpcbf-only]' );
 	$configurations = $xpath->query( '//config' );
-	if ( false === $configurations || 1 !== $configurations->length ) {
-		return true;
-	}
-	$config = $configurations->item( 0 );
-	if ( ! $config instanceof DOMElement || 'testVersion' !== $config->getAttribute( 'name' ) || '8.3-' !== $config->getAttribute( 'value' ) || 2 !== $config->attributes->length ) {
+	$config         = false !== $configurations && 1 === $configurations->length ? $configurations->item( 0 ) : null;
+	if ( false === $selectors || 0 !== $selectors->length || ! $config instanceof DOMElement || 'testVersion' !== $config->getAttribute( 'name' ) || '8.3-' !== $config->getAttribute( 'value' ) || 2 !== $config->attributes->length ) {
 		return true;
 	}
 	$exclusions      = array();
 	$exclusion_nodes = $xpath->query( '/ruleset/exclude-pattern' );
-	if ( false === $exclusion_nodes ) {
-		return true;
-	}
-	foreach ( $exclusion_nodes as $node ) {
+	foreach ( false !== $exclusion_nodes ? $exclusion_nodes : array() as $node ) {
 		if ( ! $node instanceof DOMElement || $node->hasAttributes() ) {
 			return true;
 		}
 		$exclusions[] = trim( (string) $xpath->evaluate( 'string(.)', $node ) );
 	}
-	$expected_exclusions = $standalone ? array( '/tests/build/' ) : array( '/vendor/', '/node_modules/', '/tests/build/' );
-	if ( $expected_exclusions !== $exclusions ) {
+	if ( false === $exclusion_nodes || ( $standalone ? array( '/tests/build/' ) : array( '/vendor/', '/node_modules/', '/tests/build/' ) ) !== $exclusions ) {
 		return true;
 	}
 	$arguments      = array();
 	$argument_nodes = $xpath->query( '//arg' );
-	if ( false === $argument_nodes ) {
-		return true;
-	}
-	foreach ( $argument_nodes as $node ) {
+	foreach ( false !== $argument_nodes ? $argument_nodes : array() as $node ) {
 		if ( ! $node instanceof DOMElement ) {
 			return true;
 		}
 		$arguments[] = array( $node->getAttribute( 'name' ), $node->getAttribute( 'value' ) );
 	}
 	$expected = $standalone ? array( array( 'extensions', 'php' ) ) : array( array( 'basepath', '.' ), array( 'colors', '' ), array( 'extensions', 'php' ), array( 'parallel', '4' ), array( '', 'sp' ) );
-	return $expected !== $arguments;
+	return false === $argument_nodes || $expected !== $arguments;
 }
-$profiles = array();
-foreach ( array(
-	'.phpcs.xml'            => false,
-	'.phpcs-cli-compat.xml' => true,
-) as $ruleset => $is_standalone ) {
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the reviewed local ruleset command arguments without executing it.
-	$profile = file_get_contents( $root . '/' . $ruleset );
-	if ( false === $profile || ran_wp_branch_updater_has_unreviewed_arguments( $profile, $is_standalone ) ) {
-		throw new RuntimeException( 'Review PHPCS conditional rules, path selectors and command arguments before certifying standards.' );
-	}
-	$profiles[ $ruleset ] = $profile;
-}
-// Both the WordPress and standalone profiles must retain the actual PHP 8.3 diagnostic.
-foreach ( $profiles as $ruleset => $profile ) {
-	[, $floor_report]  = ran_wp_branch_updater_naming_report( $root, 'tests/FloorProbe.php', '<?php mb_trim( "x" );', $ruleset, array( '--sniffs=PHPCompatibility.FunctionUse.NewFunctions' ) );
-	[, $raised_report] = ran_wp_branch_updater_naming_report( $root, 'tests/FloorProbe.php', '<?php mb_trim( "x" );', $ruleset, array( '--sniffs=PHPCompatibility.FunctionUse.NewFunctions', '--runtime-set', 'testVersion', '8.4-' ) );
-	if ( 0 !== $raised_report['totals']['errors'] || 1 !== $floor_report['totals']['errors'] ) {
-		throw new RuntimeException( 'PHP 8.4 mb_trim must remain incompatible with the supported PHP 8.3 floor.' );
-	}
-	foreach ( array( '8.4-', '', '8.3-" phpcs-only="true' ) as $target ) {
-		if ( ! ran_wp_branch_updater_has_unreviewed_arguments( str_replace( 'value="8.3-"', 'value="' . $target . '"', $profile ), '.phpcs-cli-compat.xml' === $ruleset ) ) {
-			throw new RuntimeException( 'Changed compatibility target escaped the profile guard.' );
-		}
-	}
-	if ( ! ran_wp_branch_updater_has_unreviewed_arguments( str_replace( '</ruleset>', '<config name="testVersion" value="8.4-"/></ruleset>', $profile ), '.phpcs-cli-compat.xml' === $ruleset ) ) {
-		throw new RuntimeException( 'Duplicate compatibility target escaped the profile guard.' );
-	}
-}
-$argument_probe = 'standards-argument-' . bin2hex( random_bytes( 8 ) ) . '.xml';
-try {
-	foreach ( array( '<arg name="exclude" value="RANOwnedMethods.NamingConventions.ValidMethodName"/>', '<arg name="sniffs" value="WordPress.PHP.YodaConditions"/>' ) as $argument ) {
-		$xml = '<ruleset><rule ref="RANOwnedMethods"/>' . $argument . '</ruleset>';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create only this unique inert ruleset to demonstrate the actual command-argument bypass.
-		file_put_contents( $root . '/' . $argument_probe, $xml );
-		[, $report] = ran_wp_branch_updater_naming_report( $root, 'tests/ArgumentProbe.php', '<?php class Probe { public function badName() {} }', $argument_probe );
-		if ( 0 !== $report['totals']['errors'] || ! ran_wp_branch_updater_has_unreviewed_arguments( $xml, false ) || ! ran_wp_branch_updater_has_unreviewed_arguments( $xml, true ) ) {
-			throw new RuntimeException( 'Ruleset argument bypass escaped its independent guard.' );
-		}
-	}
-	$path_probe   = '<?php json_encode( array() );';
-	$json_code    = 'WordPress.WP.AlternativeFunctions.json_encode_json_encode';
-	[, $baseline] = ran_wp_branch_updater_naming_report( $root, 'src/unreviewed-future.php', $path_probe );
-	$has_json     = static function ( array $report ) use ( $json_code ): bool {
-		foreach ( $report['files'] as $file ) {
-			foreach ( $file['messages'] as $message ) {
-				if ( $json_code === $message['source'] ) {
-					return true;
-				}
-			}
-		}
-		return false;
-	};
-	if ( ! $has_json( $baseline ) ) {
-		throw new RuntimeException( 'A new source path must enforce the native JSON diagnostic.' );
-	}
-	foreach ( array(
-		'<exclude-pattern>*/src/unreviewed-future.php</exclude-pattern>',
-		'<rule ref="WordPress.WP.AlternativeFunctions.json_encode_json_encode"><include-pattern>^(?!*unreviewed-future[.]php)</include-pattern></rule>',
-		'<rule ref="WordPress.WP.AlternativeFunctions.json_encode_json_encode"><exclude-pattern>*/src/unreviewed-future.php</exclude-pattern></rule>',
-		'<rule ref="RANWordPressLibrary" phpcbf-only="true"/>',
-	) as $selector ) {
-		$xml = str_contains( $selector, 'phpcbf-only' )
-			? str_replace( '<rule ref="RANWordPressLibrary"/>', $selector, $profiles['.phpcs.xml'] )
-			: str_replace( '</ruleset>', $selector . '</ruleset>', $profiles['.phpcs.xml'] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write the disposable selector mutant for the locked checker diagnostic proof.
-		file_put_contents( $root . '/' . $argument_probe, $xml );
-		[, $mutant]     = ran_wp_branch_updater_naming_report( $root, 'src/unreviewed-future.php', $path_probe, $argument_probe );
-		$standalone_xml = str_replace( '</ruleset>', $selector . '</ruleset>', $profiles['.phpcs-cli-compat.xml'] );
-		if ( $has_json( $mutant ) || ! ran_wp_branch_updater_has_unreviewed_arguments( $xml, false ) || ! ran_wp_branch_updater_has_unreviewed_arguments( $standalone_xml, true ) ) {
-			throw new RuntimeException( 'A diagnostic-hiding selector escaped the structural profile guard. ' . $selector );
-		}
-		if ( ! str_contains( $selector, 'phpcbf-only' ) ) {
-			[, $outside] = ran_wp_branch_updater_naming_report( $root, 'src/adjacent-future.php', $path_probe, $argument_probe );
-			if ( ! $has_json( $outside ) ) {
-				throw new RuntimeException( 'The targeted selector control must leave the adjacent path checked.' );
-			}
-		}
-	}
-} finally {
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this unique ruleset-control file.
-	unlink( $root . '/' . $argument_probe );
-}
+
 /**
  * Discover maintained PHP independently, including untracked files and extension-case variants.
  *
@@ -316,16 +197,12 @@ try {
 function ran_wp_branch_updater_maintained_php( string $root ): array {
 	$iterator = new RecursiveCallbackFilterIterator(
 		new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ),
-		static function ( SplFileInfo $entry ) use ( $root ): bool {
-			return ! $entry->isDir() || ! in_array( substr( $entry->getPathname(), strlen( $root ) + 1 ), array( '.git', 'vendor', 'node_modules', 'tests/build' ), true );
-		}
+		static fn( SplFileInfo $entry ): bool => ! $entry->isDir() || ! in_array( substr( $entry->getPathname(), strlen( $root ) + 1 ), array( '.git', 'vendor', 'node_modules', 'tests/build' ), true )
 	);
 	$paths    = array();
 	foreach ( new RecursiveIteratorIterator( $iterator ) as $entry ) {
 		if ( $entry->isFile() && 0 === strcasecmp( $entry->getExtension(), 'php' ) ) {
-			if ( 'php' !== $entry->getExtension() ) {
-				throw new RuntimeException( 'Unsupported maintained PHP extension must not evade standards.' );
-			}
+			ran_wp_branch_updater_assert( 'php' === $entry->getExtension(), 'Unsupported maintained PHP extension must not evade standards.' );
 			$paths[] = substr( $entry->getPathname(), strlen( $root ) + 1 );
 		}
 	}
@@ -334,74 +211,193 @@ function ran_wp_branch_updater_maintained_php( string $root ): array {
 	}
 	return $paths;
 }
-$tracked = ran_wp_branch_updater_maintained_php( $root );
+
+$relative_keys = static fn( array $files ): array => array_map( static fn( string $file ): string => str_replace( $root . '/', '', $file ), array_keys( $files ) );
+$tracked       = ran_wp_branch_updater_maintained_php( $root );
 foreach ( $tracked as $tracked_path ) {
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect maintained source comments without executing fixture bytes.
 	$source = file_get_contents( $root . '/' . $tracked_path );
-	if ( false === $source || ran_wp_branch_updater_has_blanket_directive( $source, $tracked_path ) ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI failure identifies the exact local source path; this diagnostic is not rendered HTML.
-		throw new RuntimeException( 'Cannot read maintained PHP or found a broad or unexplained suppression: ' . $tracked_path );
-	}
+	ran_wp_branch_updater_assert( false !== $source && ! ran_wp_branch_updater_has_blanket_directive( $source, $tracked_path ), 'Cannot read maintained PHP or found a broad or unexplained suppression: ' . $tracked_path );
 }
+
+// Run the clean .phpcs.xml baseline once alongside positive root-file and uppercase-extension discovery controls.
 $probe_path = 'standards-discovery-' . bin2hex( random_bytes( 8 ) ) . '.php';
-try {
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary first-party-root fixture proves the checker's real file discovery.
-	if ( false === file_put_contents( $root . '/' . $probe_path, "<?php\n" ) ) {
-		throw new RuntimeException( 'Could not create discovery probe.' );
-	}
-	foreach ( array( false, true ) as $exclude_probe ) {
-		[, $discovery] = ran_wp_branch_updater_naming_report( $root, '', null, '.phpcs.xml', $exclude_probe ? array( '--ignore=' . $probe_path ) : array() );
-		$selected      = array_map( static fn( string $file ): string => str_replace( $root . '/', '', $file ), array_keys( $discovery['files'] ) );
-		$missing       = array_diff( array_merge( $tracked, array( $probe_path ) ), $selected );
-		if ( ( ! $exclude_probe && array() !== $missing ) || ( $exclude_probe && array( $probe_path ) !== array_values( $missing ) ) ) {
-			throw new RuntimeException( 'Actual PHPCS discovery failed its positive or excluded-root control.' );
-		}
-	}
-} finally {
-	if ( is_file( $root . '/' . $probe_path ) ) {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this uniquely named discovery fixture.
-		unlink( $root . '/' . $probe_path );
-	}
-}
-// The real checker omits uppercase development extensions; independent discovery must reject them.
 $case_probe = 'tests/standards-case-' . bin2hex( random_bytes( 8 ) ) . '.PHP';
 try {
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create only this uniquely named inert development-discovery control.
-	file_put_contents( $root . '/' . $case_probe, "<?php\n" );
-	[, $discovery] = ran_wp_branch_updater_naming_report( $root, '', null );
-	if ( isset( $discovery['files'][ $root . '/' . $case_probe ] ) ) {
-		throw new RuntimeException( 'Reassess the uppercase-extension control after checker selection changes.' );
-	}
-	$caught = false;
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary discovery probes verify real PHPCS root and extension selection.
+	ran_wp_branch_updater_assert( false !== file_put_contents( $root . '/' . $probe_path, "<?php\n\ndeclare(strict_types=1);\n" ) && false !== file_put_contents( $root . '/' . $case_probe, "<?php\n" ), 'Could not create discovery probes.' );
+	[$baseline_status, $discovery] = ran_wp_branch_updater_naming_report( $root );
+	ran_wp_branch_updater_assert( 0 === $baseline_status && 0 === $discovery['totals']['errors'] && 0 === $discovery['totals']['warnings'], 'Unchanged repository source did not pass the clean .phpcs.xml baseline.' );
+	ran_wp_branch_updater_assert( array() === array_diff( array_merge( $tracked, array( $probe_path ) ), $relative_keys( $discovery['files'] ) ) && null === ran_wp_branch_updater_report_file( $discovery, $root . '/' . $case_probe, $root ), 'Actual PHPCS discovery failed its positive root-file or uppercase-extension control.' );
+	$caught_case = false;
 	try {
 		ran_wp_branch_updater_maintained_php( $root );
-	} catch ( RuntimeException $error ) {
-		$caught = 'Unsupported maintained PHP extension must not evade standards.' === $error->getMessage();
+	} catch ( RuntimeException $exception ) {
+		$caught_case = 'Unsupported maintained PHP extension must not evade standards.' === $exception->getMessage();
 	}
-	if ( ! $caught ) {
-		throw new RuntimeException( 'Uppercase development PHP escaped independent discovery.' );
-	}
+	ran_wp_branch_updater_assert( $caught_case, 'Uppercase development PHP escaped independent discovery.' );
+	[, $excluded_discovery] = ran_wp_branch_updater_naming_report( $root, array(), '.phpcs.xml', array( '--ignore=' . $probe_path ) );
+	ran_wp_branch_updater_assert( array( $probe_path ) === array_values( array_diff( array_merge( $tracked, array( $probe_path ) ), $relative_keys( $excluded_discovery['files'] ) ) ), 'Actual PHPCS discovery failed its excluded-root control.' );
 } finally {
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only this uniquely named development-discovery control.
-	unlink( $root . '/' . $case_probe );
-}
-$standalone = array_values( array_filter( $tracked, static fn( string $path ): bool => str_starts_with( $path, 'tests/' ) || str_starts_with( $path, 'scripts/' ) ) );
-foreach ( array( false, true ) as $exclude_scripts ) {
-	[, $discovery] = ran_wp_branch_updater_naming_report( $root, '', null, '.phpcs-cli-compat.xml', $exclude_scripts ? array( '--ignore=*/scripts/*' ) : array() );
-	$selected      = array_map( static fn( string $file ): string => str_replace( $root . '/', '', $file ), array_keys( $discovery['files'] ) );
-	$expected      = $exclude_scripts ? array_filter( $standalone, static fn( string $path ): bool => ! str_starts_with( $path, 'scripts/' ) ) : $standalone;
-	if ( array() !== array_diff( $expected, $selected ) || array() !== array_diff( $selected, $expected ) || ( $exclude_scripts && count( $selected ) === count( $standalone ) ) ) {
-		throw new RuntimeException( 'Standalone file discovery failed its positive or omitted-root control.' );
-	}
-}
-foreach ( array( 'tests/compatibility-probe.php', 'scripts/compatibility-probe.php' ) as $compatibility_path ) {
-	foreach ( array( '.phpcs.xml', '.phpcs-cli-compat.xml' ) as $compatibility_standard ) {
-		[, $compatibility_report] = ran_wp_branch_updater_naming_report( $root, $compatibility_path, "<?php\narray_find( array(), static fn() => true );\n", $compatibility_standard );
-		$diagnostics              = array_merge( ...array_column( array_values( $compatibility_report['files'] ), 'messages' ) );
-		$caught_compatibility     = in_array( 'PHPCompatibility.FunctionUse.NewFunctions.array_findFound', array_column( $diagnostics, 'source' ), true );
-		if ( ( '.phpcs-cli-compat.xml' === $compatibility_standard ) !== $caught_compatibility ) {
-			throw new RuntimeException( 'Standalone compatibility must reject a WordPress-polyfilled future function.' );
+	foreach ( array( $probe_path, $case_probe ) as $temporary_file ) {
+		if ( is_file( $root . '/' . $temporary_file ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the uniquely named discovery fixtures created above.
+			unlink( $root . '/' . $temporary_file );
 		}
 	}
 }
+
+$workspace = sys_get_temp_dir() . '/ran-branch-naming-' . bin2hex( random_bytes( 8 ) );
+// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create an isolated temporary workspace for batched negative PHPCS probes.
+ran_wp_branch_updater_assert( mkdir( $workspace, 0700, true ), 'Could not create temporary naming workspace.' );
+$resolved_workspace = realpath( $workspace );
+if ( false === $resolved_workspace ) {
+	throw new RuntimeException( 'Could not resolve temporary naming workspace.' );
+}
+$workspace = $resolved_workspace;
+
+try {
+	// Batch all 21 non-overlapping negative mutations across 9 shipped files plus new-path, PHP 8.3 floor, and WP-polyfill probes.
+	$mutated_sources  = array();
+	$expected_by_file = array();
+	foreach ( $cases as $case ) {
+		$relative_path = $case[0];
+		if ( ! isset( $mutated_sources[ $relative_path ] ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local checked source bytes; no WordPress runtime is loaded.
+			$loaded = file_get_contents( $root . '/' . $relative_path );
+			ran_wp_branch_updater_assert( false !== $loaded, 'Cannot read naming fixture: ' . $relative_path );
+			$mutated_sources[ $relative_path ] = (string) $loaded;
+		}
+		ran_wp_branch_updater_assert( str_contains( $mutated_sources[ $relative_path ], $case[1] ), 'Naming fixture anchor missing: ' . $relative_path );
+		$mutated_sources[ $relative_path ]    = str_replace( $case[1], $case[2], $mutated_sources[ $relative_path ] );
+		$expected_by_file[ $relative_path ][] = array( $case[3], $case[4] ?? null );
+	}
+	$mutated_targets = array();
+	foreach ( $mutated_sources as $relative_path => $mutated_source ) {
+		$mutated_targets[ $relative_path ] = ran_wp_branch_updater_write_probe( $workspace, $relative_path, $mutated_source );
+	}
+	$path_probe           = '<?php json_encode( array() );';
+	$unreviewed_probe     = ran_wp_branch_updater_write_probe( $workspace, 'src/unreviewed-future.php', $path_probe );
+	$adjacent_probe       = ran_wp_branch_updater_write_probe( $workspace, 'src/adjacent-future.php', $path_probe );
+	$floor_probe          = ran_wp_branch_updater_write_probe( $workspace, 'tests/FloorProbe.php', '<?php mb_trim( "x" );' );
+	$compat_targets       = array(
+		ran_wp_branch_updater_write_probe( $workspace, 'tests/compatibility-probe.php', "<?php\narray_find( array(), static fn() => true );\n" ),
+		ran_wp_branch_updater_write_probe( $workspace, 'scripts/compatibility-probe.php', "<?php\narray_find( array(), static fn() => true );\n" ),
+	);
+	[$mut_status, $batch] = ran_wp_branch_updater_naming_report( $root, array_merge( array_values( $mutated_targets ), array( $unreviewed_probe, $floor_probe ), $compat_targets ) );
+	ran_wp_branch_updater_assert( 0 !== $mut_status, 'Batched negative naming probes unexpectedly passed.' );
+	foreach ( $expected_by_file as $relative_path => $expectations ) {
+		foreach ( $expectations as [$expected_code, $needle] ) {
+			ran_wp_branch_updater_assert( ran_wp_branch_updater_report_has( $batch, $mutated_targets[ $relative_path ], $expected_code, $needle ), 'Naming regression escaped its expected check: ' . $relative_path . ' (' . $expected_code . ')' );
+		}
+	}
+	ran_wp_branch_updater_assert( ran_wp_branch_updater_report_has( $batch, $unreviewed_probe, $json_code ) && ran_wp_branch_updater_report_has( $batch, $floor_probe, 'PHPCompatibility.FunctionUse.NewFunctions.mb_trimFound' ), 'New-path JSON diagnostic or .phpcs.xml PHP 8.3 floor probe failed.' );
+	foreach ( $compat_targets as $compat_file ) {
+		ran_wp_branch_updater_assert( ! ran_wp_branch_updater_report_has( $batch, $compat_file, 'PHPCompatibility.FunctionUse.NewFunctions.array_findFound' ), 'WordPress-polyfilled array_find should remain allowed under .phpcs.xml.' );
+	}
+	echo 'PASS naming and standards enforcement: ' . count( $cases ) . " negative probes against clean baseline, including inherited owned methods\n";
+
+	foreach ( array( 'phpcs:disable', 'phpcs:ignore -- blanket', 'phpcs:ignoreFile', 'PHPCS:IGNOREfileXYZ', 'phpcs:ignore WordPress -- Too broad', 'phpcs:disable WordPress.WP.AlternativeFunctions -- Too broad', 'phpcs:ignore WordPress.PHP.YodaConditions.NotYoda', 'phpcs:set WordPress.PHP.YodaConditions check true', '@codingStandardsIgnoreStart', '@codingStandardsChangeSetting WordPress.NamingConventions.PrefixAllGlobals prefixes rogue', '@CODINGSTANDARDSCHANGESETTING WordPress.NamingConventions.PrefixAllGlobals prefixes rogue' ) as $directive ) {
+		ran_wp_branch_updater_assert( ran_wp_branch_updater_has_blanket_directive( "<?php /**\n * " . $directive . "\n * Reason\n */" ) && ran_wp_branch_updater_has_blanket_directive( "<?php\n// " . $directive . "\n" ) && ran_wp_branch_updater_has_blanket_directive( '<?php /* ' . $directive . ' */' ) && ran_wp_branch_updater_has_blanket_directive( '<?php /** ' . $directive . "\n */" ) && ! ran_wp_branch_updater_has_blanket_directive( "<?php\n\$literal = '" . $directive . "';\n" ), 'Blanket-directive comment/string discrimination failed.' );
+	}
+
+	// The legacy setting directive must not replace the reviewed global prefixes.
+	$legacy_prefix = "<?php\n// @codingStandardsChangeSetting WordPress.NamingConventions.PrefixAllGlobals prefixes rogue\nfunction rogue_function() {}\n";
+	$legacy_file   = ran_wp_branch_updater_write_probe( $workspace, 'tests/LegacyPrefix.php', $legacy_prefix );
+	$outside_file  = ran_wp_branch_updater_write_probe( $workspace, 'tests/OutsidePrefix.php', "<?php\nfunction rogue_function() {}\n" );
+	// Scan $outside_file before $legacy_file so the legacy setting directive cannot bleed into $outside_file under serial execution.
+	[, $prefix_report] = ran_wp_branch_updater_naming_report( $root, array( $outside_file, $legacy_file ), '.phpcs.xml', array( '--sniffs=WordPress.NamingConventions.PrefixAllGlobals' ) );
+	ran_wp_branch_updater_assert( 0 === ( ran_wp_branch_updater_report_file( $prefix_report, $legacy_file )['errors'] ?? -1 ) && 1 === ( ran_wp_branch_updater_report_file( $prefix_report, $outside_file )['errors'] ?? -1 ) && ran_wp_branch_updater_has_blanket_directive( $legacy_prefix, 'tests/LegacyPrefix.php' ), 'Legacy prefix setting bypass escaped its independent guard.' );
+
+	// Prove the locked checker honours each suppression bypass that the independent guard rejects, while preserving exact local annotations.
+	$inline_bypasses = array( 'PHPCS:DISABLE', 'phpcs:disable RANOwnedMethods.NamingConventions -- Broad category', 'phpcs:disable RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Persistent waiver', 'phpcs:ignore RANOwnedMethods -- Broad standard', 'phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName -- Broad sniff', 'phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase' );
+	$inline_source   = "<?php\n";
+	foreach ( array_merge( array( 'PHPCS:IGNOREfileXYZ' ), $inline_bypasses ) as $index => $directive ) {
+		ran_wp_branch_updater_assert( ran_wp_branch_updater_has_blanket_directive( "<?php\n// " . $directive . "\nclass NamingProbe { public function hiddenBadName() {} }\n", 'tests/Probe.php' ), 'Suppression bypass escaped the independent blanket-directive guard.' );
+		if ( $index > 0 ) {
+			$inline_source .= '// ' . $directive . "\nclass BypassProbe" . $index . ' { public function badName' . $index . "() {} }\n" . ( str_contains( strtolower( $directive ), 'disable' ) ? "// phpcs:enable\n" : '' );
+		}
+	}
+	$exact_annotation = "// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- Synthetic external signature.\nclass NamingProbe { public function hiddenBadName() {} }\nclass OtherNamingProbe { public function visibleBadName() {} }\n";
+	ran_wp_branch_updater_assert( ! ran_wp_branch_updater_has_blanket_directive( "<?php\n" . $exact_annotation, 'tests/Probe.php' ), 'Exact local annotation was falsely flagged as a blanket directive.' );
+	$ignore_file_probe   = ran_wp_branch_updater_write_probe( $workspace, 'tests/IgnoreFileProbe.php', "<?php\n// PHPCS:IGNOREfileXYZ\nclass IgnoreFileProbe { public function hiddenFileBadName() {} }\n" );
+	$inline_probe        = ran_wp_branch_updater_write_probe( $workspace, 'tests/InlineSuppressProbe.php', $inline_source . $exact_annotation );
+	[, $suppress_report] = ran_wp_branch_updater_naming_report( $root, array( $ignore_file_probe, $inline_probe ), '.phpcs.xml', array( '--sniffs=RANOwnedMethods.NamingConventions.ValidMethodName' ) );
+	ran_wp_branch_updater_assert( 0 === ( ran_wp_branch_updater_report_file( $suppress_report, $ignore_file_probe )['errors'] ?? 0 ) && 1 === $suppress_report['totals']['errors'] && 1 === ( ran_wp_branch_updater_report_file( $suppress_report, $inline_probe )['errors'] ?? -1 ) && ran_wp_branch_updater_report_has( $suppress_report, $inline_probe, $method_code, 'visibleBadName' ), 'Real suppression bypass or exact local annotation contract failed.' );
+
+	// Process-variable exemption at line 2 must never cover future function declarations.
+	$future_targets = array();
+	foreach ( array( 'tests/admitted-runner.php', 'tests/naming-enforcement.php' ) as $fixture_path ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the existing fixture in memory without executing or editing it.
+		$fixture_source = file_get_contents( $root . '/' . $fixture_path );
+		ran_wp_branch_updater_assert( false !== $fixture_source, 'Cannot read the naming fixture.' );
+		$future_targets[] = ran_wp_branch_updater_write_probe( $workspace, $fixture_path, $fixture_source . "\nfunction unprefixed_future_declaration() {}\n" );
+	}
+	[, $future_report] = ran_wp_branch_updater_naming_report( $root, $future_targets, '.phpcs.xml', array( '--sniffs=WordPress.NamingConventions.PrefixAllGlobals' ) );
+	foreach ( $future_targets as $target_file ) {
+		ran_wp_branch_updater_assert( 1 === ( ran_wp_branch_updater_report_file( $future_report, $target_file )['errors'] ?? -1 ), 'Process-variable exemption must not cover future declarations.' );
+	}
+
+	// Validate ruleset structure and PHP 8.3 compatibility target invariants across both profiles.
+	$profiles = array();
+	foreach ( array(
+		'.phpcs.xml'            => false,
+		'.phpcs-cli-compat.xml' => true,
+	) as $ruleset => $is_standalone ) {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the reviewed local ruleset command arguments without executing it.
+		$profile = file_get_contents( $root . '/' . $ruleset );
+		ran_wp_branch_updater_assert( false !== $profile && ! ran_wp_branch_updater_has_unreviewed_arguments( $profile, $is_standalone ), 'Review PHPCS conditional rules, path selectors and command arguments before certifying standards.' );
+		$profiles[ $ruleset ] = (string) $profile;
+		foreach ( array( '8.4-', '', '8.3-" phpcs-only="true' ) as $target ) {
+			ran_wp_branch_updater_assert( ran_wp_branch_updater_has_unreviewed_arguments( str_replace( 'value="8.3-"', 'value="' . $target . '"', (string) $profile ), $is_standalone ), 'Changed compatibility target escaped the profile guard.' );
+		}
+		ran_wp_branch_updater_assert( ran_wp_branch_updater_has_unreviewed_arguments( str_replace( '</ruleset>', '<config name="testVersion" value="8.4-"/></ruleset>', (string) $profile ), $is_standalone ), 'Duplicate compatibility target escaped the profile guard.' );
+	}
+	[, $raised_report] = ran_wp_branch_updater_naming_report( $root, array( $floor_probe ), '.phpcs.xml', array( '--sniffs=PHPCompatibility.FunctionUse.NewFunctions', '--runtime-set', 'testVersion', '8.4-' ) );
+	ran_wp_branch_updater_assert( 0 === $raised_report['totals']['errors'], 'PHP 8.4 mb_trim control must pass when testVersion is raised to 8.4-.' );
+
+	// Prove command-argument and diagnostic-hiding selector mutants hide real diagnostics and are rejected structurally.
+	$argument_probe_file = ran_wp_branch_updater_write_probe( $workspace, 'tests/ArgumentProbe.php', '<?php class Probe { public function badName() {} }' );
+	foreach ( array( '<arg name="exclude" value="RANOwnedMethods.NamingConventions.ValidMethodName"/>', '<arg name="sniffs" value="WordPress.PHP.YodaConditions"/>' ) as $argument ) {
+		$xml        = '<ruleset><rule ref="RANOwnedMethods"/>' . $argument . '</ruleset>';
+		[, $report] = ran_wp_branch_updater_naming_report( $root, array( $argument_probe_file ), ran_wp_branch_updater_write_probe( $workspace, 'standards-argument.xml', $xml ) );
+		ran_wp_branch_updater_assert( 0 === $report['totals']['errors'] && ran_wp_branch_updater_has_unreviewed_arguments( $xml, false ) && ran_wp_branch_updater_has_unreviewed_arguments( $xml, true ), 'Ruleset argument bypass escaped its independent guard.' );
+	}
+	foreach ( array(
+		'<exclude-pattern>*/src/unreviewed-future.php</exclude-pattern>',
+		'<rule ref="WordPress.WP.AlternativeFunctions.json_encode_json_encode"><include-pattern>^(?!*unreviewed-future[.]php)</include-pattern></rule>',
+		'<rule ref="WordPress.WP.AlternativeFunctions.json_encode_json_encode"><exclude-pattern>*/src/unreviewed-future.php</exclude-pattern></rule>',
+		'<rule ref="RANWordPressLibrary" phpcbf-only="true"/>',
+	) as $selector ) {
+		$is_phpcbf_only = str_contains( $selector, 'phpcbf-only' );
+		$xml            = $is_phpcbf_only ? str_replace( '<rule ref="RANWordPressLibrary"/>', $selector, $profiles['.phpcs.xml'] ) : str_replace( '</ruleset>', $selector . '</ruleset>', $profiles['.phpcs.xml'] );
+		[, $mutant]     = ran_wp_branch_updater_naming_report( $root, $is_phpcbf_only ? array( $unreviewed_probe ) : array( $unreviewed_probe, $adjacent_probe ), ran_wp_branch_updater_write_probe( $workspace, 'standards-selector.xml', $xml ) );
+		ran_wp_branch_updater_assert( ! ran_wp_branch_updater_report_has( $mutant, $unreviewed_probe, $json_code, null, $workspace ) && ran_wp_branch_updater_has_unreviewed_arguments( $xml, false ) && ran_wp_branch_updater_has_unreviewed_arguments( str_replace( '</ruleset>', $selector . '</ruleset>', $profiles['.phpcs-cli-compat.xml'] ), true ), 'A diagnostic-hiding selector escaped the structural profile guard. ' . $selector );
+		ran_wp_branch_updater_assert( $is_phpcbf_only || ran_wp_branch_updater_report_has( $mutant, $adjacent_probe, $json_code, null, $workspace ), 'The targeted selector control must leave the adjacent path checked.' );
+	}
+
+	// Standalone CLI compatibility discovery, PHP 8.3 floor, and WordPress-polyfill rejection controls.
+	$standalone = array_values( array_filter( $tracked, static fn( string $relative_path ): bool => str_starts_with( $relative_path, 'tests/' ) || str_starts_with( $relative_path, 'scripts/' ) ) );
+	foreach ( array( false, true ) as $exclude_scripts ) {
+		[, $discovery] = ran_wp_branch_updater_naming_report( $root, array(), '.phpcs-cli-compat.xml', $exclude_scripts ? array( '--ignore=*/scripts/*' ) : array() );
+		$selected      = $relative_keys( $discovery['files'] );
+		$expected      = $exclude_scripts ? array_filter( $standalone, static fn( string $relative_path ): bool => ! str_starts_with( $relative_path, 'scripts/' ) ) : $standalone;
+		ran_wp_branch_updater_assert( array() === array_diff( $expected, $selected ) && array() === array_diff( $selected, $expected ) && ( ! $exclude_scripts || count( $selected ) !== count( $standalone ) ), 'Standalone file discovery failed its positive or omitted-root control.' );
+	}
+	[, $compat_report] = ran_wp_branch_updater_naming_report( $root, array_merge( array( $floor_probe ), $compat_targets ), '.phpcs-cli-compat.xml' );
+	ran_wp_branch_updater_assert( ran_wp_branch_updater_report_has( $compat_report, $floor_probe, 'PHPCompatibility.FunctionUse.NewFunctions.mb_trimFound' ), 'PHP 8.4 mb_trim must remain incompatible with the supported PHP 8.3 floor in .phpcs-cli-compat.xml.' );
+	foreach ( $compat_targets as $compat_file ) {
+		ran_wp_branch_updater_assert( ran_wp_branch_updater_report_has( $compat_report, $compat_file, 'PHPCompatibility.FunctionUse.NewFunctions.array_findFound' ), 'Standalone compatibility must reject a WordPress-polyfilled future function.' );
+	}
+} finally {
+	if ( is_dir( $workspace ) ) {
+		foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $workspace, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $entry ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the isolated temporary probe workspace created above.
+			$entry->isDir() ? rmdir( $entry->getPathname() ) : unlink( $entry->getPathname() );
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove only the isolated temporary probe workspace created above.
+		rmdir( $workspace );
+	}
+}
+
 echo "PASS maintained PHP discovery, excluded-root control, comment-only suppression checks and standalone compatibility\n";
