@@ -9,7 +9,7 @@
 declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
-require_once __DIR__ . '/Support/WordPressErrorStub.php';
+require_once __DIR__ . '/Support/wordpress-function-stubs.php';
 
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner;
@@ -18,40 +18,8 @@ use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\Tests\Support\ConfigurableBranchHost;
 use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
+use RAN\WPBranchUpdater\V1\Tests\Support\WordPressStubState;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-
-final class RAN_WP_Branch_Updater_ArchHooks {
-	/** @var array<string,callable> */
-	public static array $filters = array();
-	/** @var array<string,callable> */
-	public static array $actions = array();
-}
-
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner sequence proof.
-function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-	RAN_WP_Branch_Updater_ArchHooks::$filters[ $hook_name ] = $callback;
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner sequence proof.
-function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool {
-	unset( RAN_WP_Branch_Updater_ArchHooks::$filters[ $hook_name ] );
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner sequence proof.
-function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-	RAN_WP_Branch_Updater_ArchHooks::$actions[ $hook_name ] = $callback;
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner sequence proof.
-function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool {
-	unset( RAN_WP_Branch_Updater_ArchHooks::$actions[ $hook_name ] );
-	return true;
-}
-/** @param callable|string|array<int,mixed>|false $callback */
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs for standalone runner sequence proof.
-function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
-	return isset( RAN_WP_Branch_Updater_ArchHooks::$actions[ $hook_name ] ) ? 10 : false;
-}
 
 $workspace   = TestWorkspace::create( 'ran-branch-arch-runner' );
 $custody     = $workspace->make_dir( 'custody' );
@@ -94,17 +62,11 @@ $core_success = static function ( string $action, string $type, string $archive_
 	if ( 'update' === $action ) {
 		$extra[ $type ] = 'plugin' === $type ? 'demo/demo.php' : 'demo';
 	}
-	$pre = RAN_WP_Branch_Updater_ArchHooks::$filters['upgrader_pre_download'] ?? null;
-	if ( is_callable( $pre ) ) {
-		$reply = $pre( false, $archive_path, null, $extra );
-		if ( $reply !== $archive_path ) {
-			return $reply;
-		}
+	$reply = WordPressStubState::apply_filters( 'upgrader_pre_download', false, $archive_path, null, $extra );
+	if ( $reply !== $archive_path ) {
+		return $reply;
 	}
-	$complete = RAN_WP_Branch_Updater_ArchHooks::$actions['upgrader_process_complete'] ?? null;
-	if ( is_callable( $complete ) ) {
-		$complete( new stdClass(), $extra );
-	}
+	WordPressStubState::do_action( 'upgrader_process_complete', new stdClass(), $extra );
 	return true;
 };
 

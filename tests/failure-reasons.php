@@ -9,7 +9,7 @@
 declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
-require_once __DIR__ . '/Support/WordPressErrorStub.php';
+require_once __DIR__ . '/Support/wordpress-function-stubs.php';
 
 use RAN\WPBranchUpdater\V1\Archive\PreparedArchive;
 use RAN\WPBranchUpdater\V1\GitHubFixtureProvider;
@@ -20,40 +20,8 @@ use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
 use RAN\WPBranchUpdater\V1\Runtime\Outcome;
 use RAN\WPBranchUpdater\V1\Tests\Support\ConfigurableBranchHost;
 use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
+use RAN\WPBranchUpdater\V1\Tests\Support\WordPressStubState;
 use RAN\WPBranchUpdater\V1\WordPress\WordPressCorePackageExecutor;
-
-final class RAN_WP_Branch_Updater_ReasonHooks {
-	/** @var array<string,callable> */
-	public static array $filters = array();
-	/** @var array<string,callable> */
-	public static array $actions = array();
-}
-
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
-function add_filter( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-	RAN_WP_Branch_Updater_ReasonHooks::$filters[ $hook_name ] = $callback;
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
-function remove_filter( string $hook_name, callable $callback, int $priority = 10 ): bool {
-	unset( RAN_WP_Branch_Updater_ReasonHooks::$filters[ $hook_name ] );
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
-function add_action( string $hook_name, callable $callback, int $priority = 10, int $accepted_args = 1 ): bool {
-	RAN_WP_Branch_Updater_ReasonHooks::$actions[ $hook_name ] = $callback;
-	return true;
-}
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
-function remove_action( string $hook_name, callable $callback, int $priority = 10 ): bool {
-	unset( RAN_WP_Branch_Updater_ReasonHooks::$actions[ $hook_name ] );
-	return true;
-}
-/** @param callable|string|array<int,mixed>|false $callback */
-// phpcs:ignore Universal.Files.SeparateFunctionsFromOO.Mixed, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound, Generic.CodeAnalysis.UnusedFunctionParameter.Found, Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WordPress hook stubs.
-function has_action( string $hook_name, callable|string|array|false $callback = false ): int|false {
-	return isset( RAN_WP_Branch_Updater_ReasonHooks::$actions[ $hook_name ] ) ? 10 : false;
-}
 
 $workspace   = TestWorkspace::create( 'ran-branch-failure-reasons' );
 $custody     = $workspace->make_dir( 'custody' );
@@ -116,14 +84,8 @@ $run_scenario = static function ( array $o = array() ) use ( $workspace, $custod
 		if ( null !== $id ) {
 			$extra[ $type ] = $id;
 		}
-		$pre = RAN_WP_Branch_Updater_ReasonHooks::$filters['upgrader_pre_download'] ?? null;
-		if ( is_callable( $pre ) ) {
-			$pre( false, $archive_path, null, $extra );
-		}
-		$complete = RAN_WP_Branch_Updater_ReasonHooks::$actions['upgrader_process_complete'] ?? null;
-		if ( is_callable( $complete ) ) {
-			$complete( new stdClass(), $extra );
-		}
+		WordPressStubState::apply_filters( 'upgrader_pre_download', false, $archive_path, null, $extra );
+		WordPressStubState::do_action( 'upgrader_process_complete', new stdClass(), $extra );
 		return true;
 	};
 	$executor  = new WordPressCorePackageExecutor( $core_op );
