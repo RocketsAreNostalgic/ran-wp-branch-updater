@@ -1,5 +1,12 @@
 <?php
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Standalone process-local variables never enter WordPress runtime; declarations remain checked.
+/**
+ * Standalone proofs for PreparedArchive custody, staging permissions, I/O budgets, and zero-inode fallbacks.
+ *
+ * Verifies private construction, taint-latched cleanup, exclusive x+b staging, symlink staging
+ * refusal, the 2-SHA256 / 0-rescan budget, and RegularFileStat zero-inode fallback semantics.
+ */
+
 declare(strict_types=1);
 
 require dirname( __DIR__ ) . '/vendor/autoload.php';
@@ -9,29 +16,14 @@ use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
 use RAN\WPBranchUpdater\V1\Runtime\FailureReason;
+use RAN\WPBranchUpdater\V1\Tests\Support\TestWorkspace;
 
-$assert = static function ( bool $actual, string $message ): void {
-	if ( ! $actual ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI assertion diagnostics are not HTML; preserve the actual failing fixture detail.
-		throw new RuntimeException( 'FAIL: ' . $message );
-	}
-};
-
-$tmp  = realpath( sys_get_temp_dir() );
-$root = ( is_string( $tmp ) ? $tmp : sys_get_temp_dir() ) . '/ran-branch-prepared-archive-facts-' . bin2hex( random_bytes( 4 ) );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI proof creates or cleans only its isolated local fixture files with native filesystem semantics.
-if ( ! mkdir( $root . '/archives', 0700, true ) ) {
-	throw new RuntimeException( 'Cannot create prepared archive fixture directory.' );
-}
+$workspace = TestWorkspace::create( 'ran-branch-prepared-archive-facts' );
+$root      = $workspace->root();
+$archives  = $workspace->make_dir( 'archives' );
 
 $contents = "<?php\n/*\nPlugin Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.3\n*/\n" . str_repeat( 'A', 4096 );
-$source   = $root . '/source.zip';
-$zip      = new ZipArchive();
-if ( true !== $zip->open( $source, ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) {
-	throw new RuntimeException( 'Cannot create prepared archive fixture ZIP.' );
-}
-$zip->addFromString( 'repository/demo/demo.php', $contents );
-$zip->close();
+$source   = $workspace->make_zip( array( 'repository/demo/demo.php' => $contents ), 'source.zip' );
 
 $target     = new BranchTarget( 'plugin', 'demo', 'install', 'demo' );
 $copy_from  = static function ( string $fixture ): Closure {
@@ -49,24 +41,18 @@ foreach ( array(
 	'plugin' => 'custom-main.php',
 	'theme'  => 'style.css',
 ) as $package_type => $main ) {
-	$zip->open( $source, ZipArchive::CREATE | ZipArchive::OVERWRITE );
-	$zip->addFromString( 'repository/packages/demo/' . $main, 'plugin' === $package_type ? $contents : "/*\nTheme Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.3\nTemplate: parent-theme\n*/" );
-	$zip->close();
+	$pkg_zip       = $workspace->make_zip(
+		array( 'repository/packages/demo/' . $main => 'plugin' === $package_type ? $contents : "/*\nTheme Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.3\nTemplate: parent-theme\n*/" )
+	);
 	$exact         = new BranchTarget( $package_type, 'demo', 'install', 'packages/demo', expected_identifier: 'plugin' === $package_type ? 'demo/' . $main : 'demo' );
-	$exact_archive = $archive_of( $exact, $source, $root . '/archives' );
-	$assert( '1.2.3' === $exact_archive->version && '1.2.3' === $exact_archive->get_expected_version() && '8.3' === $exact_archive->requires_php, 'exact target exposes version and requires_php' );
-	$assert( ( 'theme' === $package_type ? 'parent-theme' : null ) === $exact_archive->theme_template, 'theme_template is exposed on PreparedArchive for themes' );
+	$exact_archive = $archive_of( $exact, $pkg_zip, $archives );
+	TestWorkspace::assert_that( '1.2.3' === $exact_archive->version && '1.2.3' === $exact_archive->get_expected_version() && '8.3' === $exact_archive->requires_php, 'exact target exposes version and requires_php' );
+	TestWorkspace::assert_that( ( 'theme' === $package_type ? 'parent-theme' : null ) === $exact_archive->theme_template, 'theme_template is exposed on PreparedArchive for themes' );
 	$exact_archive->cleanup();
 }
-$zip->open( $source, ZipArchive::CREATE | ZipArchive::OVERWRITE );
-$zip->addFromString( 'repository/demo/demo.php', $contents );
-$zip->close();
 
 // 2. Typed int $maximum_artifact_bytes and expanded-size ceiling.
-$transport = $root . '/transport.zip';
-$assert( true === $zip->open( $transport, ZipArchive::CREATE | ZipArchive::OVERWRITE ), 'transport-limit fixture ZIP opens' );
-$zip->addFromString( 'repository/demo/demo.php', "<?php\n/* Plugin Name: Demo\nVersion: 1.2.3 */\n" );
-$zip->close();
+$transport       = $workspace->make_zip( array( 'repository/demo/demo.php' => "<?php\n/* Plugin Name: Demo\nVersion: 1.2.3 */\n" ), 'transport.zip' );
 $transport_bytes = filesize( $transport );
 $compressed      = filesize( $source );
 if ( false === $transport_bytes || $transport_bytes < 2 || false === $compressed || $compressed < 1 || strlen( $contents ) <= 4 * $compressed ) {
@@ -85,107 +71,62 @@ $bound       = static function ( string $fixture ) use ( $limit_state ): Closure
 		}
 	};
 };
-$bounded     = PreparedArchive::download_and_validate( 'abc123', $bound( $transport ), $target, $root . '/archives', $transport_bytes );
+$bounded     = PreparedArchive::download_and_validate( 'abc123', $bound( $transport ), $target, $archives, $transport_bytes );
 $bounded->cleanup();
 foreach ( array( 0, -1, intdiv( PHP_INT_MAX, 4 ) + 1 ) as $invalid_limit ) {
-	try {
-		PreparedArchive::download_and_validate( 'abc123', $bound( $transport ), $target, $root . '/archives', $invalid_limit );
-		throw new LogicException( 'Invalid configured ceiling was admitted.' );
-	} catch ( InvalidArgumentException ) {
-		$rejected_limit = true;
-	}
+	TestWorkspace::assert_throws(
+		static fn () => PreparedArchive::download_and_validate( 'abc123', $bound( $transport ), $target, $archives, $invalid_limit ),
+		InvalidArgumentException::class,
+		'Invalid configured ceiling was admitted.'
+	);
 }
-try {
-	PreparedArchive::download_and_validate( 'abc123', $bound( $source ), $target, $root . '/archives', $compressed );
-	throw new LogicException( 'Archive exceeding its expanded ceiling was admitted.' );
-} catch ( BranchFailure $expected ) {
-	$assert( FailureReason::EXPANDED_TOO_LARGE === $expected->reason, 'configured compressed ceiling also binds expanded size' );
-}
-$assert( array( $transport_bytes, $compressed ) === $limit_state->limits && array() === glob( $root . '/archives/*' ), 'invalid ceilings never reach acquisition and rejected archives leave no staged files' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove transport fixture archive.
-unlink( $transport );
+$expanded_err = TestWorkspace::assert_throws(
+	static fn () => PreparedArchive::download_and_validate( 'abc123', $bound( $source ), $target, $archives, $compressed ),
+	BranchFailure::class,
+	'Archive exceeding its expanded ceiling was admitted.'
+);
+TestWorkspace::assert_that( FailureReason::EXPANDED_TOO_LARGE === $expanded_err->reason, 'configured compressed ceiling also binds expanded size' );
+TestWorkspace::assert_that( array( $transport_bytes, $compressed ) === $limit_state->limits && array() === glob( $archives . '/*' ), 'invalid ceilings never reach acquisition and rejected archives leave no staged files' );
 
 // 3. Interface contract, O(1) get_path(), taint latch, and idempotent cleanup.
 $archive_type = new ReflectionClass( PreparedArchive::class );
 $constructor  = $archive_type->getConstructor();
-$assert( null !== $constructor && $constructor->isPrivate(), 'PreparedArchive constructor is private' );
-$assert( array( PreparedPackageArtifact::class ) === $archive_type->getInterfaceNames(), 'PreparedArchive implements only PreparedPackageArtifact' );
-$artifact = $archive_of( $target, $source, $root . '/archives' );
-$assert( strlen( $contents ) === $artifact->expanded_bytes && 'abc123' === $artifact->resolved_ref && '1.2.3' === $artifact->version, 'PreparedArchive exposes immutable metadata properties' );
+TestWorkspace::assert_that( null !== $constructor && $constructor->isPrivate(), 'PreparedArchive constructor is private' );
+TestWorkspace::assert_that( array( PreparedPackageArtifact::class ) === $archive_type->getInterfaceNames(), 'PreparedArchive implements only PreparedPackageArtifact' );
+$artifact = $archive_of( $target, $source, $archives );
+TestWorkspace::assert_that( strlen( $contents ) === $artifact->expanded_bytes && 'abc123' === $artifact->resolved_ref && '1.2.3' === $artifact->version, 'PreparedArchive exposes immutable metadata properties' );
 $clone = clone $artifact;
 $artifact->cleanup();
 $artifact->cleanup();
-$assert( 'abc123' === $artifact->resolved_ref && '1.2.3' === $artifact->version, 'immutable metadata survives idempotent cleanup' );
-try {
-	$artifact->get_path();
-	$assert( false, 'cleaned archive must not expose a usable path' );
-} catch ( BranchFailure $expected ) {
-	$assert( FailureReason::ARCHIVE_CUSTODY_CHANGED === $expected->reason && 'cleaned' === $expected->detail, 'get_path refuses cleaned archive with detail cleaned' );
-}
-try {
-	$clone->cleanup();
-	$assert( false, 'cloned owner must not share original cleanup state' );
-} catch ( BranchFailure $expected ) {
-	$assert( FailureReason::ARCHIVE_CUSTODY_CHANGED === $expected->reason && 'identity' === $expected->detail, 'clone detects removed file as identity custody change' );
-}
+TestWorkspace::assert_that( 'abc123' === $artifact->resolved_ref && '1.2.3' === $artifact->version, 'immutable metadata survives idempotent cleanup' );
+$cleaned_err = TestWorkspace::assert_throws( static fn () => $artifact->get_path(), BranchFailure::class, 'cleaned archive must not expose a usable path' );
+TestWorkspace::assert_that( FailureReason::ARCHIVE_CUSTODY_CHANGED === $cleaned_err->reason && 'cleaned' === $cleaned_err->detail, 'get_path refuses cleaned archive with detail cleaned' );
+$clone_err = TestWorkspace::assert_throws( static fn () => $clone->cleanup(), BranchFailure::class, 'cloned owner must not share original cleanup state' );
+TestWorkspace::assert_that( FailureReason::ARCHIVE_CUSTODY_CHANGED === $clone_err->reason && 'identity' === $clone_err->detail, 'clone detects removed file as identity custody change' );
 
 // Taint latch: once custody drift is detected, subsequent get_path() and cleanup() fail closed and never unlink the tampered file.
-$tampered = $archive_of( $target, $source, $root . '/archives' );
+$tampered = $archive_of( $target, $source, $archives );
 // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Standalone CLI fixture variable does not share WordPress runtime globals.
 $path = $tampered->get_path();
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper with staged archive bytes.
 file_put_contents( $path, 'changed' );
-try {
-	$tampered->assert_stat_unchanged();
-	$assert( false, 'tampered archive must fail assert_stat_unchanged()' );
-} catch ( BranchFailure $expected ) {
-	$assert( FailureReason::ARCHIVE_CUSTODY_CHANGED === $expected->reason && 'identity' === $expected->detail, 'size drift fails assert_stat_unchanged as identity' );
-}
-try {
-	$tampered->get_path();
-	$assert( false, 'tainted archive must refuse get_path()' );
-} catch ( BranchFailure $expected ) {
-	$assert( FailureReason::ARCHIVE_CUSTODY_CHANGED === $expected->reason && 'identity' === $expected->detail, 'taint latch blocks subsequent get_path()' );
-}
-try {
-	$tampered->cleanup();
-	$assert( false, 'tainted archive must not be silently removed by cleanup' );
-} catch ( BranchFailure $expected ) {
-	$assert( FailureReason::ARCHIVE_CUSTODY_CHANGED === $expected->reason && is_file( $path ), 'cleanup preserves tampered archive' );
-}
-// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up tampered fixture file.
-unlink( $path );
+$stat_err = TestWorkspace::assert_throws( static fn () => $tampered->assert_stat_unchanged(), BranchFailure::class, 'tampered archive must fail assert_stat_unchanged()' );
+TestWorkspace::assert_that( FailureReason::ARCHIVE_CUSTODY_CHANGED === $stat_err->reason && 'identity' === $stat_err->detail, 'size drift fails assert_stat_unchanged as identity' );
+$tainted_path_err = TestWorkspace::assert_throws( static fn () => $tampered->get_path(), BranchFailure::class, 'tainted archive must refuse get_path()' );
+TestWorkspace::assert_that( FailureReason::ARCHIVE_CUSTODY_CHANGED === $tainted_path_err->reason && 'identity' === $tainted_path_err->detail, 'taint latch blocks subsequent get_path()' );
+$tainted_clean_err = TestWorkspace::assert_throws( static fn () => $tampered->cleanup(), BranchFailure::class, 'tainted archive must not be silently removed by cleanup' );
+TestWorkspace::assert_that( FailureReason::ARCHIVE_CUSTODY_CHANGED === $tainted_clean_err->reason && is_file( $path ), 'cleanup preserves tampered archive' );
 
-// 4. Non-directory staging path refusal and isolated subprocess proofs.
-$run_child = static function ( string $code, string ...$arguments ) use ( $assert ): string {
-	$descriptors = array(
-		0 => array( 'pipe', 'r' ),
-		1 => array( 'pipe', 'w' ),
-		2 => array( 'pipe', 'w' ),
-	);
-	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Run isolated PHP process to instrument namespace-scoped filesystem functions.
-	$process = proc_open( array_values( array_merge( array( PHP_BINARY, '-r', $code, '--' ), $arguments ) ), $descriptors, $pipes );
-	if ( ! is_resource( $process ) ) {
-		throw new RuntimeException( 'FAIL: isolated staging proof subprocess must start' );
-	}
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close unused child stdin pipe.
-	fclose( $pipes[0] );
-	$stdout = (string) stream_get_contents( $pipes[1] );
-	$stderr = (string) stream_get_contents( $pipes[2] );
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child output pipe.
-	fclose( $pipes[1] );
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child error pipe.
-	fclose( $pipes[2] );
-	$exit_code = proc_close( $process );
-	$assert( 0 === $exit_code, 'isolated staging proof failed: ' . trim( $stderr . "\n" . $stdout ) );
-	return trim( $stdout );
+// 4. Isolated subprocess runner helper for namespace-scoped filesystem instrumentation.
+$run_child = static function ( string $code, string ...$arguments ): string {
+	$result = TestWorkspace::run_php_child( array_values( array_merge( array( '-r', $code, '--' ), $arguments ) ) );
+	TestWorkspace::assert_that( 0 === $result['exit_code'], 'isolated staging proof failed: ' . trim( $result['stderr'] . "\n" . $result['stdout'] ) );
+	return $result['stdout'];
 };
 $autoload  = dirname( __DIR__ ) . '/vendor/autoload.php';
 
 // 5. Best-effort 0700/0600 custody proof: tolerates failed chmod and non-exact masks (Windows / setgid / ACL) while enforcing symlink refusal, exclusive x+b, and RegularFileStat identity.
-$best_effort_dir = $root . '/best-effort-perms';
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create 0755 staging directory for best-effort permission proof.
-mkdir( $best_effort_dir, 0755, true );
+$best_effort_dir = $workspace->make_dir( 'best-effort-perms' );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Ensure non-0700 mask.
 chmod( $best_effort_dir, 0755 );
 $best_effort_out = $run_child(
@@ -236,34 +177,21 @@ PHP,
 	$best_effort_dir,
 	$source
 );
-$assert( 'OK' === $best_effort_out && array() === glob( $best_effort_dir . '/*' ), 'best-effort 0700/0600 custody tolerates non-exact masks while still catching post-creation identity drift' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove best-effort fixture directory.
-rmdir( $best_effort_dir );
+TestWorkspace::assert_that( 'OK' === $best_effort_out && array() === glob( $best_effort_dir . '/*' ), 'best-effort 0700/0600 custody tolerates non-exact masks while still catching post-creation identity drift' );
 
 // 6. Symlink staging directory and exclusive creation collision (EEXIST) still fail closed.
-$symlink_target = $root . '/real-dir';
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real symlink target directory.
-mkdir( $symlink_target, 0700, true );
+$symlink_target = $workspace->make_dir( 'real-dir' );
 symlink( $symlink_target, $root . '/symlink-dir' );
-$symlink_err = null;
-try {
-	$archive_of( $target, $source, $root . '/symlink-dir' );
-} catch ( BranchFailure $expected ) {
-	$symlink_err = $expected;
-}
-$assert( $symlink_err instanceof BranchFailure && FailureReason::ARCHIVE_PREPARE_FAILED === $symlink_err->reason, 'symlink staging directory fails closed with ARCHIVE_PREPARE_FAILED' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove symlink fixture.
-unlink( $root . '/symlink-dir' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove symlink target fixture directory.
-rmdir( $symlink_target );
+$symlink_err = TestWorkspace::assert_throws(
+	static fn () => $archive_of( $target, $source, $root . '/symlink-dir' ),
+	BranchFailure::class,
+	'symlink staging directory fails closed'
+);
+TestWorkspace::assert_that( FailureReason::ARCHIVE_PREPARE_FAILED === $symlink_err->reason, 'symlink staging directory fails closed with ARCHIVE_PREPARE_FAILED' );
 
-$collision_dir = $root . '/exclusive-collision';
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create collision fixture directory.
-mkdir( $collision_dir, 0700, true );
-$collision_file = $collision_dir . '/ran-branch-' . str_repeat( '00', 16 );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Create colliding file sentinel.
-file_put_contents( $collision_file, 'sentinel' );
-$collision_out = $run_child(
+$collision_dir  = $workspace->make_dir( 'exclusive-collision' );
+$collision_file = $workspace->write_file( 'exclusive-collision/ran-branch-' . str_repeat( '00', 16 ), 'sentinel' );
+$collision_out  = $run_child(
 	<<<'PHP'
 namespace RAN\WPBranchUpdater\V1\Archive {
 	function random_bytes( int $length ): string {
@@ -300,20 +228,11 @@ PHP,
 	$collision_dir
 );
 // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Confirm sentinel untouched.
-$assert( 'OK' === $collision_out && 'sentinel' === file_get_contents( $collision_file ), 'exclusive x+b creation collision fails closed without touching sentinel' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove colliding sentinel.
-unlink( $collision_file );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove collision directory.
-rmdir( $collision_dir );
+TestWorkspace::assert_that( 'OK' === $collision_out && 'sentinel' === file_get_contents( $collision_file ), 'exclusive x+b creation collision fails closed without touching sentinel' );
 
 // 7. 2-hash & 1-scan POSIX proof + in-place digest tamper caught at upgrader_pre_download.
-$theme_source = $root . '/theme-source.zip';
-$zip->open( $theme_source, ZipArchive::CREATE | ZipArchive::OVERWRITE );
-$zip->addFromString( 'repository/demo/style.css', "/*\nTheme Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.3\n*/\n" );
-$zip->close();
-$io_dir = $root . '/io-proof';
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated directory for 2-hash/1-scan proof.
-mkdir( $io_dir, 0700, true );
+$theme_source = $workspace->make_zip( array( 'repository/demo/style.css' => "/*\nTheme Name: Demo\nVersion: 1.2.3\nRequires PHP: 8.3\n*/\n" ), 'theme-source.zip' );
+$io_dir       = $workspace->make_dir( 'io-proof' );
 $io_proof_out = $run_child(
 	<<<'PHP'
 namespace RAN\WPBranchUpdater\V1\Archive {
@@ -394,37 +313,22 @@ namespace {
 				return true;
 			}
 		);
-		$host = new class( $fixture, $target, $dir, $installed_id ) implements \RAN\WPBranchUpdater\V1\Contract\BranchHost {
-			public ?\RAN\WPBranchUpdater\V1\Runtime\Outcome $finished = null;
-			public function __construct( private string $fixture, private \RAN\WPBranchUpdater\V1\Runtime\BranchTarget $target, private string $dir, private string $id ) {}
-			public function acquire_archive(): \RAN\WPBranchUpdater\V1\Archive\PreparedArchive {
-				$f = $this->fixture;
-				return \RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate(
-					'abc123',
-					static function ( string $dest, int $max ) use ( $f ): void {
-						unset( $max );
-						copy( $f, $dest );
-					},
-					$this->target,
-					$this->dir
-				);
-			}
-			public function verify_current_head(): void {}
-			public function read_target( string $phase ): ?array {
-				return array( 'identifier' => $this->id, 'version' => 'installed' === $phase ? '1.2.3' : '1.0.0', 'active' => false );
-			}
-			public function assert_mutation_allowed(): void {}
-			public function adopt_managed( string $identifier ): bool { unset( $identifier ); return true; }
-			public function with_lock( callable $operation ): mixed { return $operation(); }
-			public function record_resolved_ref( string $ref ): void { unset( $ref ); }
-			public function mark_mutation_started(): void {}
-			public function finish( \RAN\WPBranchUpdater\V1\Runtime\Outcome|string $outcome, ?\RAN\WPBranchUpdater\V1\Runtime\FailureReason $reason = null, ?string $detail = null, bool $cleanup_failed = false ): void {
-				unset( $reason, $detail, $cleanup_failed );
-				if ( $outcome instanceof \RAN\WPBranchUpdater\V1\Runtime\Outcome ) {
-					$this->finished = $outcome;
-				}
-			}
-		};
+		$host = new \RAN\WPBranchUpdater\V1\Tests\Support\ConfigurableBranchHost(
+			static fn (): \RAN\WPBranchUpdater\V1\Archive\PreparedArchive => \RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate(
+				'abc123',
+				static function ( string $dest, int $max ) use ( $fixture ): void {
+					unset( $max );
+					copy( $fixture, $dest );
+				},
+				$target,
+				$dir
+			),
+			read_target: static fn ( string $phase ): array => array(
+				'identifier' => $installed_id,
+				'version'    => 'installed' === $phase ? '1.2.3' : '1.0.0',
+				'active'     => false,
+			),
+		);
 		$runner  = new \RAN\WPBranchUpdater\V1\Runtime\BranchDeploymentRunner(
 			$executor,
 			$dir . '/.maintenance-absent',
@@ -472,16 +376,10 @@ PHP,
 	$source,
 	$theme_source
 );
-$assert( 'OK' === $io_proof_out && array() === glob( $io_dir . '/*' ), 'POSIX Branch plugin and theme deploys run exactly 2 SHA-256 hashes and catch in-place digest tamper at upgrader_pre_download' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove theme fixture archive.
-unlink( $theme_source );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove io-proof directory.
-rmdir( $io_dir );
+TestWorkspace::assert_that( 'OK' === $io_proof_out && array() === glob( $io_dir . '/*' ), 'POSIX Branch plugin and theme deploys run exactly 2 SHA-256 hashes and catch in-place digest tamper at upgrader_pre_download' );
 
 // 8. Zero-inode (ino === 0) custody and cleanup fallback semantics.
-$zero_ino_dir = $root . '/zero-inode';
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create zero-inode fixture directory.
-mkdir( $zero_ino_dir, 0700, true );
+$zero_ino_dir = $workspace->make_dir( 'zero-inode' );
 $zero_ino_out = $run_child(
 	<<<'PHP'
 namespace RAN\UpdaterSupport\V1 {
@@ -661,15 +559,6 @@ PHP,
 	$zero_ino_dir,
 	$source
 );
-$assert( 'OK' === $zero_ino_out && array() === glob( $zero_ino_dir . '/*' ), 'zero-inode custody and fallback cleanup semantics hold' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove zero-inode fixture directory.
-rmdir( $zero_ino_dir );
-
-// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up fixture source ZIP.
-unlink( $source );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up fixture archives directory.
-rmdir( $root . '/archives' );
-// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up fixture root directory.
-rmdir( $root );
+TestWorkspace::assert_that( 'OK' === $zero_ino_out && array() === glob( $zero_ino_dir . '/*' ), 'zero-inode custody and fallback cleanup semantics hold' );
 
 echo "PASS prepared archive custody, best-effort permissions, 2-hash/1-scan proof, and zero-inode fallback\n";
