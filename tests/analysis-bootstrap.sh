@@ -188,6 +188,13 @@ rm "$fixture/archive-outside"
 printf 'PK\003\004<div><?php function ran_branch_fake_archive(): int { return "invalid"; }' > "$fixture/tests/build/fake-archive.tpl"
 expect_coverage_fail 'PHP outside lowercase .php' "$fixture" --maintained
 rm "$fixture/tests/build/fake-archive.tpl"
+mkdir -p "$fixture/.phpunit.cache"
+printf '{"version":2,"defects":[],"times":{"ExampleTest::test_case with data set \\"<?php\\"":0.001}}' > "$fixture/.phpunit.cache/test-results"
+php "$root/tests/analysis-coverage.php" "$fixture"
+php "$root/tests/analysis-coverage.php" "$fixture" --maintained
+printf '<div><?php echo 1;' > "$fixture/.phpunit.cache/test-results"
+expect_coverage_fail 'PHP outside lowercase .php' "$fixture" --maintained
+rm -rf "$fixture/.phpunit.cache"
 printf '<div><? echo "invalid"; ?>' > "$fixture/tests/short-tag.tpl"
 expect_coverage_fail 'PHP outside lowercase .php' "$fixture" --maintained
 rm "$fixture/tests/short-tag.tpl"

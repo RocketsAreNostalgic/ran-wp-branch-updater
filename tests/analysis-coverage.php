@@ -94,10 +94,18 @@ foreach ( new RecursiveIteratorIterator( $iterator ) as $entry ) {
 		$inert = 'md' === strtolower( $entry->getExtension() )
 			|| ( 'sh' === strtolower( $entry->getExtension() ) && 1 === preg_match( '~\A#!(?:/usr/bin/env[ \t]+bash|/bin/bash)(?:[ \t][^\r\n]*)?\r?\n~', $header ) );
 		// Generated archive proofs contain PHP payloads in ZIP bytes; do not exempt other source in this directory.
-		if ( str_starts_with( substr( $entry->getPathname(), strlen( $root ) + 1 ), 'tests/build/' ) && str_starts_with( $header, "PK\x03\x04" ) ) {
+		$relative = substr( $entry->getPathname(), strlen( $root ) + 1 );
+		if ( str_starts_with( $relative, 'tests/build/' ) && str_starts_with( $header, "PK\x03\x04" ) ) {
 			$archive = new ZipArchive();
 			if ( true === $archive->open( $entry->getPathname(), ZipArchive::RDONLY ) ) {
 				$archive->close();
+				continue;
+			}
+		}
+		// PHPUnit result caches store test and dataset names as JSON metadata; do not exempt other files in this directory.
+		if ( '.phpunit.cache/test-results' === $relative ) {
+			$cache = json_decode( $header, true );
+			if ( is_array( $cache ) && 3 === count( $cache ) && is_int( $cache['version'] ?? null ) && is_array( $cache['defects'] ?? null ) && is_array( $cache['times'] ?? null ) ) {
 				continue;
 			}
 		}
