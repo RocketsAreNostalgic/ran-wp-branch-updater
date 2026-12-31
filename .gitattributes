@@ -16,6 +16,7 @@
 /docs export-ignore
 /phpstan-maintained.neon export-ignore
 /phpstan.neon export-ignore
+/phpunit.xml export-ignore
 /release-please-config.json export-ignore
 /scripts export-ignore
 /tests export-ignore
