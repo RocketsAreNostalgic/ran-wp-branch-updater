@@ -327,7 +327,7 @@ try {
 
 	// Process-variable exemption at line 2 must never cover future function declarations.
 	$future_targets = array();
-	foreach ( array( 'tests/admitted-runner.php', 'tests/naming-enforcement.php' ) as $fixture_path ) {
+	foreach ( array( 'tests/consumer-install.php', 'tests/naming-enforcement.php' ) as $fixture_path ) {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the existing fixture in memory without executing or editing it.
 		$fixture_source = file_get_contents( $root . '/' . $fixture_path );
 		ran_wp_branch_updater_assert( false !== $fixture_source, 'Cannot read the naming fixture.' );

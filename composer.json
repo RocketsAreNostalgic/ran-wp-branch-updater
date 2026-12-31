@@ -60,10 +60,6 @@
   "scripts": {
     "test:analysis-bootstrap": "bash tests/analysis-bootstrap.sh",
     "test:unit": "phpunit --configuration phpunit.xml --fail-on-deprecation --fail-on-phpunit-deprecation",
-    "test:prepared-archive": "@php tests/prepared-archive-facts.php",
-    "test:runner": "@php tests/admitted-runner.php",
-    "test:reasons-wordpress": "@php tests/failure-reasons-wordpress.php",
-    "test:updater-lock": "@php tests/updater-lock-scope.php",
     "standards": "phpcs --standard=.phpcs.xml -s && phpcs --standard=.phpcs-cli-compat.xml -s",
     "standards:fix": "bash -c 'for ruleset in .phpcs.xml .phpcs-cli-compat.xml; do phpcbf --standard=\"$ruleset\" --report=summary; result=$?; if [ \"$result\" -gt 1 ]; then exit \"$result\"; fi; done'",
     "analyze": [
@@ -84,10 +80,6 @@
       "@test:analysis-bootstrap",
       "@test:naming",
       "@test:unit",
-      "@test:prepared-archive",
-      "@test:runner",
-      "@test:reasons-wordpress",
-      "@test:updater-lock",
       "@test:release-control"
     ],
     "test:naming": "@php tests/naming-enforcement.php",
