@@ -4,6 +4,9 @@
 	bootstrap="tests/bootstrap.php"
 	cacheDirectory=".phpunit.cache"
 	colors="true"
+	failOnDeprecation="true"
+	failOnPhpunitDeprecation="true"
+	failOnNotice="true"
 	failOnWarning="true"
 	failOnRisky="true"
 	beStrictAboutOutputDuringTests="true">

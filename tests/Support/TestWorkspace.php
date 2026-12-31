@@ -96,7 +96,7 @@ final class TestWorkspace {
 	 *
 	 * Pass null as an entry value to add an empty directory; pass a string to add file bytes.
 	 *
-	 * @param array<string,string|null>        $entries
+	 * @param array<int|string,string|null>    $entries
 	 * @param (Closure(ZipArchive): void)|null $configure
 	 */
 	public function make_zip( array $entries, ?string $filename = null, ?Closure $configure = null ): string {
@@ -107,7 +107,7 @@ final class TestWorkspace {
 	/**
 	 * Write a ZIP archive to an exact path and return that path.
 	 *
-	 * @param array<string,string|null>        $entries
+	 * @param array<int|string,string|null>    $entries
 	 * @param (Closure(ZipArchive): void)|null $configure
 	 */
 	public static function write_zip( string $archive_path, array $entries, ?Closure $configure = null ): string {
