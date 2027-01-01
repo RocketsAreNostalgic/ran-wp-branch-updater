@@ -19,7 +19,7 @@ $cases = array(
 	array( 'src/Archive/PreparedArchive.php', 'final class PreparedArchive implements PreparedPackageArtifact {', 'final class PreparedArchive implements PreparedPackageArtifact { public function silence_probe(): void { @strlen( "probe" ); }', 'WordPress.PHP.NoSilencedErrors.Discouraged' ),
 	array( 'src/Archive/PreparedArchive.php', 'public function silence_probe(): void { @strlen( "probe" ); }', 'public function silence_probe(): void { @strlen( "probe" ); } public function native_operation_probe(): void { json_encode( array() ); }', $json_code ),
 	array( 'src/Archive/PreparedArchive.php', 'function download_and_validate(', 'function downloadAndValidate(', $method_code, 'downloadAndValidate' ),
-	array( 'src/Archive/PreparedArchive.php', '1 !== $stat[\'nlink\']', '$stat[\'nlink\'] !== 1', $yoda_code ),
+	array( 'src/Archive/PreparedArchive.php', 'null !== $this->tainted', '$this->tainted !== null', $yoda_code ),
 	array( 'src/Archive/ArchiveValidator.php', 'final class ArchiveValidator {', 'final class ArchiveValidator { public function native_operation_probe(): void { json_encode( array() ); }', $json_code ),
 	array( 'src/Archive/ArchiveValidator.php', 'function assert_package_identity(', 'function assertPackageIdentity(', $method_code, 'assertPackageIdentity' ),
 	array( 'src/Runtime/BranchDeploymentRunner.php', 'final class BranchDeploymentRunner {', 'final class BranchDeploymentRunner { public function native_operation_probe(): void { json_encode( array() ); }', $json_code ),

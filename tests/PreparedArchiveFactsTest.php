@@ -158,6 +158,12 @@ final class PreparedArchiveFactsTest extends TestCase {
 
 		$output = $this->run_child(
 			<<<'PHP'
+namespace RAN\UpdaterSupport\V1 {
+	function chmod( string $filename, int $permissions ): bool {
+		unset( $filename, $permissions );
+		return false;
+	}
+}
 namespace RAN\WPBranchUpdater\V1\Archive {
 	function chmod( string $filename, int $permissions ): bool {
 		unset( $filename, $permissions );
@@ -221,7 +227,7 @@ PHP,
 		$collision_file = $this->workspace->write_file( 'exclusive-collision/ran-branch-' . str_repeat( '00', 16 ), 'sentinel' );
 		$collision_out  = $this->run_child(
 			<<<'PHP'
-namespace RAN\WPBranchUpdater\V1\Archive {
+namespace RAN\UpdaterSupport\V1 {
 	function random_bytes( int $length ): string {
 		return str_repeat( "\0", $length );
 	}
@@ -266,10 +272,12 @@ PHP,
 
 		$io_proof_out = $this->run_child(
 			<<<'PHP'
-namespace RAN\WPBranchUpdater\V1\Archive {
-	function hash_file( string $algo, string $filename, bool $binary = false ): string|false {
-		$GLOBALS['ran_hash_calls'] = (int) ( $GLOBALS['ran_hash_calls'] ?? 0 ) + 1;
-		return \hash_file( $algo, $filename, $binary );
+namespace RAN\UpdaterSupport\V1 {
+	function hash_init( string $algo, int $flags = 0, string $key = '', array $options = array() ): \HashContext {
+		if ( 'sha256' === $algo ) {
+			$GLOBALS['ran_hash_calls'] = (int) ( $GLOBALS['ran_hash_calls'] ?? 0 ) + 1;
+		}
+		return \hash_init( $algo, $flags, $key, $options );
 	}
 }
 namespace RAN\WPBranchUpdater\V1\WordPress {
@@ -335,6 +343,9 @@ namespace {
 		}
 	}
 
+	if ( microtime( true ) - floor( microtime( true ) ) > 0.85 ) {
+		usleep( 160000 );
+	}
 	$tamper_target = new \RAN\WPBranchUpdater\V1\Runtime\BranchTarget( 'plugin', 'demo', 'update', 'demo', 'demo/demo.php' );
 	$tamper_art    = \RAN\WPBranchUpdater\V1\Archive\PreparedArchive::download_and_validate(
 		'abc123',

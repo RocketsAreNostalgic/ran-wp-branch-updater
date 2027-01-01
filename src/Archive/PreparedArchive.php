@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\RuntimeVersion;
 use RAN\UpdaterSupport\V1\TemporaryArchive;
+use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\WPBranchUpdater\V1\Contract\PreparedPackageArtifact;
 use RAN\WPBranchUpdater\V1\Runtime\BranchFailure;
 use RAN\WPBranchUpdater\V1\Runtime\BranchTarget;
@@ -17,11 +18,10 @@ use Throwable;
 /**
  * Exact-byte local archive custody from provider download through WordPress handoff.
  *
- * Uses best-effort 0700/0600 permissions, exclusive creation, O(1) RegularFileStat checks,
- * and at most two SHA-256 passes on POSIX (plus a fallback hash during zero-inode cleanup).
+ * Uses best-effort 0700/0600 permissions, shared exclusive TemporaryArchive staging, O(1) stat
+ * verification, and at most two SHA-256 passes on POSIX (plus fallback hashes on zero-inode).
  *
  * @phpstan-type FileStat array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}
- * @phpstan-type FileIdentity array{dev:int,ino:int,size:int,mode:int,nlink:int,uid?:int,gid?:int,mtime?:int,ctime?:int}
  */
 final class PreparedArchive implements PreparedPackageArtifact {
 	public const DEFAULT_MAXIMUM_ARTIFACT_BYTES = 52428800;
@@ -29,7 +29,7 @@ final class PreparedArchive implements PreparedPackageArtifact {
 	private bool $cleaned    = false;
 	private ?string $tainted = null;
 
-	/** @param FileIdentity $identity */
+	/** @param FileStat $identity */
 	private function __construct(
 		private string $path,
 		public readonly string $resolved_ref,
@@ -60,64 +60,36 @@ final class PreparedArchive implements PreparedPackageArtifact {
 		}
 		$maximum_expanded_bytes = ArchiveSafety::maximum_expanded_bytes( $maximum_artifact_bytes );
 		$resolved_directory     = self::prepare_directory( $directory );
+		/** @var ?string $staged_path */
+		$staged_path = null;
 		try {
-			$path = $resolved_directory . DIRECTORY_SEPARATOR . 'ran-branch-' . bin2hex( random_bytes( 16 ) );
+			$staged = TemporaryArchive::stage_exclusive(
+				$resolved_directory,
+				'ran-branch-',
+				static function ( string $path, int $limit ) use ( $acquire, &$staged_path ): void {
+					$staged_path = $path;
+					$acquire( $path, $limit );
+				},
+				$maximum_artifact_bytes
+			);
 		} catch ( Throwable $failure ) {
-			self::fail_prepare( 'Cannot create private archive file.', $failure );
+			$mapped = $failure instanceof TemporaryArchiveException ? self::map_stage_failure( $failure ) : $failure;
+			if ( null !== $staged_path && ! TemporaryArchive::is_absent( $staged_path ) ) {
+				self::fail_cleanup( 'Rejected archive could not be cleaned safely.', $mapped );
+			}
+			throw $mapped;
 		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Exclusively create the private archive file without tempnam fallback.
-		$handle = @fopen( $path, 'x+b' );
-		if ( false === $handle ) {
-			self::fail_prepare( 'Cannot create private archive file.' );
-		}
-		$handle_open  = true;
-		$created      = null;
-		$owned        = null;
-		$owned_digest = null;
+
+		$path   = $staged['path'];
+		$stat   = $staged['stat'];
+		$digest = $staged['sha256'];
 		try {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort private permissions; tolerates Windows, ACL, and setgid environments.
-			@chmod( $path, 0600 );
-			$fstat   = fstat( $handle );
-			$created = TemporaryArchive::read_stat( $path );
-			if ( ! is_array( $fstat ) || null === $created || 0 !== $created['size'] || ! self::same_handle_stat( $fstat, $created ) ) {
-				$created = null;
-				self::fail_prepare( 'Private archive identity is invalid.' );
-			}
-			$owned = $created;
-			$acquire( $path, $maximum_artifact_bytes );
-			$after_fstat = fstat( $handle );
-			$written     = TemporaryArchive::read_stat( $path );
-			if ( ! is_array( $after_fstat ) || null === $written
-				|| ! self::same_handle_stat( $after_fstat, $written )
-				|| $written['dev'] !== $created['dev'] || $written['ino'] !== $created['ino']
-				|| ( 0 === $created['ino'] && ( $written['uid'] !== $created['uid'] || $written['gid'] !== $created['gid'] ) ) ) {
-				throw new BranchFailure( 'Archive file identity is invalid.', FailureReason::ARCHIVE_CUSTODY_CHANGED, null, 'identity' );
-			}
-			$owned = $written;
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the verified descriptor after post-acquire descriptor-to-path identity is established.
-			$closed      = fclose( $handle );
-			$handle_open = false;
-			if ( ! $closed ) {
-				self::fail_prepare( 'Cannot create private archive file.' );
-			}
-			if ( $written['size'] < 1 ) {
-				throw new BranchFailure( 'Archive file is empty.', FailureReason::ZIP_INVALID );
-			}
-			if ( $written['size'] > $maximum_artifact_bytes ) {
-				throw new BranchFailure( 'The archive size is invalid.', FailureReason::COMPRESSED_TOO_LARGE );
-			}
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal or read failure during initial fingerprinting fails closed cleanly.
-			$digest = @hash_file( 'sha256', $path );
-			if ( ! is_string( $digest ) || TemporaryArchive::read_stat( $path ) !== $written ) {
-				throw new BranchFailure( 'Cannot fingerprint archive.', FailureReason::ARCHIVE_CUSTODY_CHANGED, null, 'digest' );
-			}
-			$owned_digest = $digest;
-			$wp_version   = RuntimeVersion::raw_wordpress();
-			$inspection   = ( new ArchiveValidator() )->validate( $path, $target, $maximum_artifact_bytes, $maximum_expanded_bytes, $wp_version );
-			$archive      = new self(
+			$wp_version = RuntimeVersion::raw_wordpress();
+			$inspection = ( new ArchiveValidator() )->validate( $path, $target, $maximum_artifact_bytes, $maximum_expanded_bytes, $wp_version );
+			$archive    = new self(
 				$path,
 				$resolved_ref,
-				self::identity_from_stat( $written ),
+				$stat,
 				$digest,
 				$inspection['expected_version'],
 				$inspection['expanded'],
@@ -127,21 +99,8 @@ final class PreparedArchive implements PreparedPackageArtifact {
 			$archive->assert_stat_unchanged();
 			return $archive;
 		} catch ( Throwable $failure ) {
-			if ( $handle_open ) {
-				if ( null !== $created ) {
-					$catch_fstat = fstat( $handle );
-					$current     = TemporaryArchive::read_stat( $path );
-					if ( is_array( $catch_fstat ) && null !== $current
-						&& self::same_handle_stat( $catch_fstat, $current )
-						&& $current['dev'] === $created['dev'] && $current['ino'] === $created['ino'] ) {
-						$owned = $current;
-					}
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the exclusively created descriptor before identity-checked cleanup.
-				fclose( $handle );
-			}
-			if ( null !== $owned ) {
-				self::cleanup_matching_file( $path, $owned, $owned_digest, $failure );
+			if ( ! TemporaryArchive::delete_owned( $path, $stat, 0 === $stat['ino'] ? $digest : null ) ) {
+				self::fail_cleanup( 'Rejected archive could not be cleaned safely.', $failure );
 			}
 			throw $failure;
 		}
@@ -159,20 +118,22 @@ final class PreparedArchive implements PreparedPackageArtifact {
 
 	/** Verify O(1) RegularFileStat identity without re-hashing the archive bytes. */
 	public function assert_stat_unchanged(): void {
-		$this->verified_stat();
+		$this->assert_usable();
+		if ( null === TemporaryArchive::verify_stat( $this->path, $this->identity ) ) {
+			$this->tainted = 'identity';
+			self::fail_custody( 'identity' );
+		}
 	}
 
 	/** Verify RegularFileStat identity and full SHA-256 digest before handoff. */
 	public function assert_unchanged(): void {
-		$this->verified_stat();
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Concurrent removal or read failure during custody fingerprinting fails closed as a digest mismatch.
-		$current_digest = @hash_file( 'sha256', $this->path );
-		if ( ! is_string( $current_digest ) || ! hash_equals( $this->digest, $current_digest ) ) {
-			$this->tainted = 'digest';
-			self::fail_custody( 'digest' );
-		}
-		if ( 0 === $this->identity['ino'] ) {
-			$this->verified_stat();
+		$this->assert_stat_unchanged();
+		try {
+			TemporaryArchive::fingerprint( $this->path, $this->identity['size'], $this->digest, $this->identity['size'], $this->identity );
+		} catch ( TemporaryArchiveException $failure ) {
+			$cause         = 'archive_identity_changed' === $failure->reason() ? 'identity' : 'digest';
+			$this->tainted = $cause;
+			self::fail_custody( $cause );
 		}
 	}
 
@@ -183,23 +144,13 @@ final class PreparedArchive implements PreparedPackageArtifact {
 		}
 		if ( 0 === $this->identity['ino'] ) {
 			$this->assert_unchanged();
+		} else {
+			$this->assert_stat_unchanged();
 		}
-		$stat = $this->verified_stat();
-		if ( ! TemporaryArchive::delete_owned( $this->path, $stat, 0 === $this->identity['ino'] ? $this->digest : null ) ) {
+		if ( ! TemporaryArchive::delete_owned( $this->path, $this->identity, 0 === $this->identity['ino'] ? $this->digest : null ) ) {
 			self::fail_cleanup( 'Cannot safely remove archive.' );
 		}
 		$this->cleaned = true;
-	}
-
-	/** @return FileStat */
-	private function verified_stat(): array {
-		$this->assert_usable();
-		$stat = TemporaryArchive::read_stat( $this->path );
-		if ( null === $stat || 1 !== $stat['nlink'] || self::identity_from_stat( $stat ) !== $this->identity ) {
-			$this->tainted = 'identity';
-			self::fail_custody( 'identity' );
-		}
-		return $stat;
 	}
 
 	private function assert_usable(): void {
@@ -245,60 +196,15 @@ final class PreparedArchive implements PreparedPackageArtifact {
 		return $resolved;
 	}
 
-	/** @param FileStat $owned */
-	private static function cleanup_matching_file( string $path, array $owned, ?string $digest, Throwable $cause ): void {
-		$current = TemporaryArchive::read_stat( $path );
-		if ( null !== $current && 1 === $current['nlink'] && $current['dev'] === $owned['dev'] && $current['ino'] === $owned['ino'] && ( 0 !== $owned['ino'] || $current === $owned ) ) {
-			$expected_digest = $digest;
-			if ( 0 === $owned['ino'] && $current['size'] > 0 && null === $expected_digest ) {
-				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Hash verified zero-inode file once so TemporaryArchive::delete_owned() can remove it safely.
-				$hashed          = @hash_file( 'sha256', $path );
-				$expected_digest = is_string( $hashed ) ? $hashed : null;
-			}
-			if ( ! TemporaryArchive::delete_owned( $path, $current, 0 === $owned['ino'] ? $expected_digest : null ) ) {
-				self::fail_cleanup( 'Rejected archive could not be cleaned safely.', $cause );
-			}
-			return;
-		}
-		if ( null === $current && TemporaryArchive::is_absent( $path ) ) {
-			return;
-		}
-		self::fail_cleanup( 'Rejected archive replacement could not be cleaned safely.', $cause );
-	}
-
-	/**
-	 * @param array<int|string,int> $fstat
-	 * @param FileStat              $stat
-	 */
-	private static function same_handle_stat( array $fstat, array $stat ): bool {
-		return ( $fstat['mode'] & 0170000 ) === 0100000
-			&& 1 === $stat['nlink']
-			&& $fstat['dev'] === $stat['dev']
-			&& $fstat['ino'] === $stat['ino']
-			&& $fstat['nlink'] === $stat['nlink']
-			&& $fstat['size'] === $stat['size']
-			&& ( 0 !== $stat['ino'] || ( $fstat['uid'] === $stat['uid'] && $fstat['gid'] === $stat['gid'] && $fstat['mtime'] === $stat['mtime'] ) );
-	}
-
-	/**
-	 * @param FileStat $stat
-	 * @return FileIdentity
-	 */
-	private static function identity_from_stat( array $stat ): array {
-		$identity = array(
-			'dev'   => $stat['dev'],
-			'ino'   => $stat['ino'],
-			'size'  => $stat['size'],
-			'mode'  => $stat['mode'],
-			'nlink' => $stat['nlink'],
-		);
-		if ( 0 === $stat['ino'] ) {
-			$identity['uid']   = $stat['uid'];
-			$identity['gid']   = $stat['gid'];
-			$identity['mtime'] = $stat['mtime'];
-			$identity['ctime'] = $stat['ctime'];
-		}
-		return $identity;
+	private static function map_stage_failure( TemporaryArchiveException $failure ): BranchFailure {
+		return match ( $failure->reason() ) {
+			'archive_identity_changed' => new BranchFailure( 'Archive file identity is invalid.', FailureReason::ARCHIVE_CUSTODY_CHANGED, null, 'identity', false, false, $failure ),
+			'archive_empty'            => new BranchFailure( 'Archive file is empty.', FailureReason::ZIP_INVALID, null, null, false, false, $failure ),
+			'archive_size_exceeded'    => new BranchFailure( 'The archive size is invalid.', FailureReason::COMPRESSED_TOO_LARGE, null, null, false, false, $failure ),
+			'read_failed'              => new BranchFailure( 'Cannot fingerprint archive.', FailureReason::ARCHIVE_CUSTODY_CHANGED, null, 'digest', false, false, $failure ),
+			'cleanup_failed'           => new BranchFailure( 'Rejected archive could not be cleaned safely.', FailureReason::CLEANUP_ALSO_FAILED, null, null, false, true, $failure ),
+			default                    => new BranchFailure( 'Cannot create private archive file.', FailureReason::ARCHIVE_PREPARE_FAILED, null, null, false, false, $failure ),
+		};
 	}
 
 	private static function fail_custody( string $cause ): never {
@@ -306,9 +212,9 @@ final class PreparedArchive implements PreparedPackageArtifact {
 		throw new BranchFailure( 'Prepared archive changed before use.', FailureReason::ARCHIVE_CUSTODY_CHANGED, null, $cause );
 	}
 
-	private static function fail_prepare( string $message, ?Throwable $previous = null ): never {
+	private static function fail_prepare( string $message ): never {
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed internal custody diagnostic; never rendered directly.
-		throw new BranchFailure( $message, FailureReason::ARCHIVE_PREPARE_FAILED, null, null, false, false, $previous );
+		throw new BranchFailure( $message, FailureReason::ARCHIVE_PREPARE_FAILED );
 	}
 
 	private static function fail_cleanup( string $message, ?Throwable $previous = null ): never {
