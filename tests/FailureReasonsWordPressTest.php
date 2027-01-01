@@ -211,7 +211,7 @@ final class FailureReasonsWordPressTest extends TestCase {
 		$workspace = $this->workspace();
 
 		foreach ( array( 'install', 'update' ) as $pre_download_action ) {
-			[, $pre_download_artifact] = $this->prepared( 'plugin', self::PLUGIN_ENTRIES );
+			[, $pre_download_artifact] = $this->prepared_for_same_second_tamper( $pre_download_action );
 			$pre_download_path         = $pre_download_artifact->get_path();
 			$active_filters            = array();
 			$in_maintenance            = false;
@@ -313,25 +313,34 @@ final class FailureReasonsWordPressTest extends TestCase {
 				remove_filter( 'unzip_file_use_ziparchive', $disable_ziparchive, 10 );
 			}
 
-			$uz_tamper_res = ( new WordPressCorePackageExecutor(
-				static function ( string $action, string $type, string $archive_path ) use ( $harden_path ): mixed {
-					WordPressStubState::apply_filters(
-						'upgrader_pre_download',
-						false,
-						$archive_path,
-						null,
-						array(
-							'type'   => $type,
-							'action' => $action,
-							'plugin' => 'demo/demo.php',
-						)
-					);
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper archive bytes in place between download and unzip.
-					file_put_contents( $harden_path, str_repeat( 'z', (int) filesize( $harden_path ) ) );
-					return WordPressStubState::apply_filters( 'pre_unzip_file', null, $archive_path );
+			[, $uz_tamper_art] = $this->prepared_for_same_second_tamper( 'update' );
+			$uz_tamper_path    = $uz_tamper_art->get_path();
+			try {
+				$uz_tamper_res = ( new WordPressCorePackageExecutor(
+					static function ( string $action, string $type, string $archive_path ) use ( $uz_tamper_path ): mixed {
+						WordPressStubState::apply_filters(
+							'upgrader_pre_download',
+							false,
+							$archive_path,
+							null,
+							array(
+								'type'   => $type,
+								'action' => $action,
+								'plugin' => 'demo/demo.php',
+							)
+						);
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Tamper archive bytes in place between download and unzip.
+						file_put_contents( $uz_tamper_path, str_repeat( 'z', (int) filesize( $uz_tamper_path ) ) );
+						return WordPressStubState::apply_filters( 'pre_unzip_file', null, $archive_path );
+					}
+				) )->update_plugin( $uz_tamper_art, 'demo', 'demo', 'demo/demo.php' );
+				self::assertSame( array( FailureReason::CORE_INVALID_REQUEST, 'archive_changed_digest' ), array( $uz_tamper_res->get_failure(), $uz_tamper_res->get_detail() ) );
+			} finally {
+				if ( is_file( $uz_tamper_path ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up tampered fixture archive.
+					unlink( $uz_tamper_path );
 				}
-			) )->update_plugin( $harden_art, 'demo', 'demo', 'demo/demo.php' );
-			self::assertSame( array( FailureReason::CORE_INVALID_REQUEST, 'archive_changed_digest' ), array( $uz_tamper_res->get_failure(), $uz_tamper_res->get_detail() ) );
+			}
 
 			$polyglot_path       = $workspace->make_polyglot_zip( 'repository/demo/CON.php', 'repository/demo/ok1.php', "<?php\n/* Plugin Name: Demo\n * Version: 1.2.3 */\n", 'polyglot-pre-unzip.zip' );
 			$polyglot_theme_path = $workspace->make_polyglot_zip( 'repository/demo/CON.1.css', 'repository/demo/style.css', "/*\nTheme Name: Demo\nVersion: 1.2.3\n*/\n", 'polyglot-theme-header.zip' );
@@ -984,6 +993,14 @@ final class FailureReasonsWordPressTest extends TestCase {
 	private function workspace(): TestWorkspace {
 		self::assertNotNull( $this->workspace );
 		return $this->workspace;
+	}
+
+	/** @return array{0:BranchTarget,1:PreparedArchive} */
+	private function prepared_for_same_second_tamper( string $operation ): array {
+		if ( microtime( true ) - floor( microtime( true ) ) > 0.85 ) {
+			usleep( 160000 );
+		}
+		return $this->prepared( 'plugin', self::PLUGIN_ENTRIES, $operation );
 	}
 
 	/**
