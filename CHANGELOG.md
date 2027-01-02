@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.26](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/compare/v1.0.0-beta.25...v1.0.0-beta.26) (2027-01-01)
+
+
+### Dependencies
+
+* **archive:** adopt updater-support beta.24 custody ([#228](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/issues/228)) ([7865cdb](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/commit/7865cdba92cf7eac126cc03fde3e532930f7c0e5))
+
 ## [1.0.0-beta.25](https://github.com/RocketsAreNostalgic/ran-wp-branch-updater/compare/v1.0.0-beta.24...v1.0.0-beta.25) (2026-12-27)
 
 
